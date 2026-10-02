@@ -6,3 +6,4 @@ dist
 .git
 .angular
 *.md
+okta.env

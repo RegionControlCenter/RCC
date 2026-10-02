@@ -58,6 +58,10 @@ export interface TotpEnrollment {
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly sessionKey = 'opensphere.supabase.session';
+  // This worktree builds the independent CC1 console. Okta is the sole
+  // interactive identity provider; Supabase remains the local session/data
+  // authority after its custom OIDC provider completes the code exchange.
+  readonly oktaMode = true;
   private accessToken = '';
 
   readonly user = signal('');
@@ -94,7 +98,27 @@ export class AuthService {
   accountUrl(): string { return '/me?tab=security'; }
 
   async init(): Promise<void> {
-    if (await this.refreshInitialSetup()) return;
+    if (!this.oktaMode && await this.refreshInitialSetup()) return;
+    if (this.oktaMode && window.location.hash) {
+      const callback = new URLSearchParams(window.location.hash.slice(1));
+      const error = callback.get('error_description') || callback.get('error');
+      if (error) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        throw new Error(`Okta 로그인 실패: ${error}`);
+      }
+      const accessToken = callback.get('access_token');
+      const refreshToken = callback.get('refresh_token');
+      if (accessToken && refreshToken) {
+        const expiresIn = Number(callback.get('expires_in') || 0);
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        await this.activateSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+          ...(expiresIn > 0 ? { expires_at: Math.floor(Date.now() / 1000) + expiresIn } : {}),
+        });
+        return;
+      }
+    }
     const existing = this.loadSession();
     if (existing) {
       const exp = Number(existing.expires_at || this.jwtExp(existing.access_token) || 0);
@@ -113,6 +137,11 @@ export class AuthService {
     }
     this.clearSession();
     this.loginRequired.set(true);
+  }
+
+  loginWithOkta(): void {
+    const redirect = `${window.location.origin}/`;
+    window.location.assign(`/auth/v1/authorize?provider=custom:okta&redirect_to=${encodeURIComponent(redirect)}`);
   }
 
   async login(email: string, password: string): Promise<void> {

@@ -3,7 +3,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { createHmac, createHash, randomBytes, randomUUID, timingSafeEqual, createPublicKey, verify: verifySignature } = require('crypto');
-const { createSupabaseVerifier } = require('./supabase-auth');
+const { createSupabaseVerifier, verifyHs256Jwt } = require('./supabase-auth');
 const { enforcePatRequestScope, normalizePatScope, validatePatTTL } = require('./cli-token-policy');
 const { createNotificationApi } = require('./notification-api');
 const { createExternalChannelApi } = require('./external-channel-api');
@@ -134,6 +134,8 @@ const CONSOLE_ROLE_GROUPS = new Set(
     .filter(Boolean),
 );
 const AUTH_PROVIDER = process.env.AUTH_PROVIDER || 'supabase';
+const RCC_AUTH_MODE = process.env.RCC_AUTH_MODE || 'supabase';
+const OKTA_ADMIN_EMAIL = String(process.env.OKTA_ADMIN_EMAIL || '').trim().toLowerCase();
 let verifySupabaseToken = null;
 if (AUTH_PROVIDER === 'supabase' || AUTH_PROVIDER === 'dual') {
   try {
@@ -478,7 +480,13 @@ async function verifyAuthed(req) {
       const claims = b64urlParsePayload(match[1]);
       if (claims?.iss !== SUPABASE_AUTH_ISSUER) throw { code: 401, msg: 'unsupported token issuer' };
     }
-    return verifySupabaseToken(match[1]);
+    try {
+      return await verifySupabaseToken(match[1]);
+    } catch (error) {
+      if (RCC_AUTH_MODE !== 'okta' || error?.msg !== 'operator inactive or unknown') throw error;
+      await provisionOktaAdministrator(match[1]);
+      return verifySupabaseToken(match[1]);
+    }
   }
   return verifySupabaseToken(match[1]);
 }
@@ -2267,11 +2275,13 @@ function bootstrapInput(body) {
 }
 
 async function bootstrapStatus() {
+  if (RCC_AUTH_MODE === 'okta') return { state: 'complete' };
   const operators = await listOperators();
   return { state: operators.length ? 'complete' : 'required' };
 }
 
 async function bootstrapInitialOperator(body) {
+  if (RCC_AUTH_MODE === 'okta') throw { code: 403, msg: 'local administrator bootstrap disabled for Okta' };
   if ((await listOperators()).length) throw { code: 409, msg: 'setup complete' };
   const input = bootstrapInput(body);
   const created = await createAuthUser(input.email, input.displayName, input);
@@ -2304,6 +2314,48 @@ async function bootstrapInitialOperator(body) {
     await authAdminRequest(`/admin/users/${created.id}`, { method: 'DELETE' }).catch(() => undefined);
     throw error;
   }
+}
+
+async function provisionOktaAdministrator(token) {
+  if (!OKTA_ADMIN_EMAIL) throw { code: 503, msg: 'Okta administrator email not configured' };
+  const claims = verifyHs256Jwt(token, {
+    issuer: SUPABASE_AUTH_ISSUER,
+    audience: SUPABASE_AUTH_AUDIENCE,
+    jwtSecret: SUPABASE_JWT_SECRET,
+  });
+  if (String(claims.email || '').trim().toLowerCase() !== OKTA_ADMIN_EMAIL) {
+    throw { code: 403, msg: 'not the designated Okta administrator' };
+  }
+  const authUser = await getAuthUser(claims.sub);
+  const providers = [authUser?.app_metadata?.provider, ...(authUser?.app_metadata?.providers || [])];
+  if (!providers.includes('custom:okta') ||
+      String(authUser?.email || '').trim().toLowerCase() !== OKTA_ADMIN_EMAIL) {
+    throw { code: 403, msg: 'verified Okta identity required' };
+  }
+  // Initial enrollment is deliberately single-user and fail-closed. A second
+  // operator can only be granted via the existing governed administrator flow.
+  if ((await listOperators()).length) throw { code: 403, msg: 'Okta administrator enrollment closed' };
+  const adminRole = (await listRoles()).find((role) => role.code === SUPABASE_BACKEND_ROLE);
+  if (!adminRole?.id) throw { code: 503, msg: `canonical role missing: ${SUPABASE_BACKEND_ROLE}` };
+  await upsertOperator(claims.sub, OKTA_ADMIN_EMAIL, true);
+  await restRequest('operator_role', {
+    method: 'POST',
+    query: 'on_conflict=user_id,role_id',
+    body: [{ user_id: claims.sub, role_id: adminRole.id, granted_by: null, reason: 'Okta RCC administrator enrollment' }],
+    prefer: 'return=minimal,resolution=merge-duplicates',
+  });
+  await restRequest('operator_control_center', {
+    method: 'POST',
+    query: 'on_conflict=user_id,control_center_id',
+    body: CONTROL_CENTER_IDS.map((controlCenterId) => ({
+      user_id: claims.sub,
+      control_center_id: controlCenterId,
+      access_level: 'admin',
+      granted_by: null,
+      reason: 'Okta RCC administrator enrollment',
+    })),
+    prefer: 'return=minimal,resolution=merge-duplicates',
+  });
 }
 
 async function createRecoveryLink(email) {
@@ -3107,6 +3159,9 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, await bootstrapStatus());
     }
     if (p === '/api/identity/bootstrap' && req.method === 'POST') {
+      if (RCC_AUTH_MODE === 'okta') {
+        return json(res, 403, { error: 'local administrator bootstrap disabled for Okta' });
+      }
       return json(res, 201, await bootstrapInitialOperator(await readBody(req)));
     }
     // Supabase-owned OS CLI device flow.  The create/poll pair carries no

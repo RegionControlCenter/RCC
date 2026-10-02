@@ -67,3 +67,6 @@ Thumbs.db
 # Crash journal the mutation sweep uses to restore a source it was interrupted
 # while mutating. Present only between an aborted run and the next one.
 /.stage4-sweep-restore.json
+
+# Local Okta application credentials; never commit or package.
+/okta.env
