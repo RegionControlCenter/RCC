@@ -94,6 +94,8 @@ interface BbssStatus {
   overall: {
     state: BbssState;
     runtimeAvailability: BbssState;
+    reachableServices: number;
+    deployedServices: number;
     resilience: BbssState;
     applicationTelemetry: BbssState;
     reason: string;
@@ -182,9 +184,7 @@ const PRODUCT_LOGO: Record<BbssService['id'], string> = {
             <strong [class]="stateClass(current.overall.runtimeAvailability)">{{
               stateLabel(current.overall.runtimeAvailability)
             }}</strong>
-            <small
-              >{{ current.summary.healthy }}/{{ current.summary.services }} service healthy</small
-            >
+            <small>{{ current.overall.reachableServices }}/{{ current.overall.deployedServices }} 설치 서비스 도달 확인</small>
           </div>
           <div class="rail-cell">
             <span>운영 복원력</span>
@@ -221,8 +221,7 @@ const PRODUCT_LOGO: Record<BbssService['id'], string> = {
           >
             <clr-alert-item>
               <span class="alert-text">
-                현재 서비스 도달성과 장기 운영 준비도는 다릅니다. 아래 공통 의존성에서 닫히지 않은
-                gate를 확인하세요.
+                설치 서비스 {{ current.overall.reachableServices }}/{{ current.overall.deployedServices }} 도달 확인. 전체 운영 상태는 {{ stateLabel(current.overall.state) }}입니다. 아래에서 미구성 서비스와 복원력·업무 지표 근거를 확인하세요.
               </span>
             </clr-alert-item>
           </clr-alert>

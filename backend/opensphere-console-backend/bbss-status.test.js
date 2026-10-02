@@ -130,6 +130,41 @@ test('healthy live services remain overall degraded when resilience and applicat
   assert.equal(status.dependencies.find((item) => item.id === 'persistent-storage').state, 'Degraded');
 });
 
+test('single-node CC1 separates deployed API reachability from unconfigured controls', () => {
+  const status = buildBbssStatus({
+    supabase: ok({
+      meta: { checkedAt: NOW },
+      components: [{ key: 'auth', name: 'Auth', ready: true, detail: 'HTTP 200' }],
+      roles: [],
+      buckets: [],
+    }),
+    gitea: ok({
+      meta: { checkedAt: NOW },
+      state: 'Degraded',
+      checks: [
+        { id: 'gitea-api', name: 'Gitea API', state: 'Healthy', detail: 'HTTP 200' },
+        { id: 'governed-change', name: 'Governed change', state: 'Degraded', detail: 'not configured' },
+      ],
+    }),
+    beszel: ok({ configured: false }),
+    namespaces: {
+      supabase: namespace('polyon-rcc-data', 'polyon-supabase'),
+      gitea: namespace('polyon-rcc-change', 'polyon-gitea'),
+      beszel: summarizeNamespace({ namespace: 'beszel-system', observedAt: NOW }),
+    },
+    telemetry: { state: 'NotConfigured', reason: 'application series not verified' },
+    recovery: { available: false },
+    generatedAt: NOW,
+  });
+
+  assert.equal(status.overall.runtimeAvailability, 'Healthy');
+  assert.equal(status.overall.reachableServices, 2);
+  assert.equal(status.overall.deployedServices, 2);
+  assert.equal(status.overall.state, 'Degraded');
+  assert.equal(status.overall.applicationTelemetry, 'NotConfigured');
+  assert.equal(status.dependencies.find((item) => item.id === 'disruption-budget').state, 'NotConfigured');
+});
+
 test('one unavailable mandatory owner path makes BBSS unavailable without erasing healthy peers', () => {
   const status = buildBbssStatus({
     supabase: ok({

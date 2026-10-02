@@ -410,7 +410,18 @@ function buildBbssStatus({
     projectGitea(gitea, runtime.gitea),
     projectBeszel(beszel, runtime.beszel),
   ];
-  const runtimeState = worstState(services.map((service) => service.state), 'Unavailable');
+  const serviceState = worstState(services.map((service) => service.state), 'Unavailable');
+  // Reachability is not the same as the owner feature's readiness. For example,
+  // Gitea's API can be reachable while governed-change projection is degraded.
+  const deployedServices = services.filter((service) => service.components.length > 0);
+  const reachability = deployedServices.map((service) => {
+    const ownerChecks = service.checks.filter((check) => check.id !== 'governed-change');
+    return ownerChecks.length
+      ? worstState([...service.components.map((item) => item.state), ...ownerChecks.map((item) => item.state)])
+      : 'Degraded';
+  });
+  const runtimeState = deployedServices.length ? worstState(reachability) : 'Unavailable';
+  const reachableServices = reachability.filter((state) => state === 'Healthy').length;
   const allNodes = [...new Set(Object.values(runtime)
     .flatMap((item) => Array.isArray(item?.nodes) ? item.nodes : []))].sort();
   const claims = Object.values(runtime).flatMap((item) =>
@@ -418,10 +429,12 @@ function buildBbssStatus({
   const localClaims = claims.filter((claim) => /local/i.test(String(claim?.storageClass || '')));
   const pdbCount = Object.values(runtime).reduce((sum, item) => sum + finiteNumber(item?.pdbCount, 0), 0);
   const restoreState = recoveryState(recovery);
+  const disruptionState = allNodes.length < 2
+    ? 'NotConfigured' : (pdbCount > 0 ? 'Healthy' : 'Degraded');
   const resilienceStates = [
     allNodes.length >= 2 ? 'Healthy' : 'Degraded',
     localClaims.length ? 'Degraded' : 'Healthy',
-    pdbCount > 0 ? 'Healthy' : 'Degraded',
+    disruptionState,
     restoreState,
   ];
   const resilienceState = worstState(resilienceStates) === 'NotConfigured'
@@ -430,8 +443,8 @@ function buildBbssStatus({
     ? telemetry.state : 'NotConfigured';
 
   let overallState = 'Healthy';
-  if (runtimeState === 'Unavailable') overallState = 'Unavailable';
-  else if (runtimeState !== 'Healthy' || resilienceState !== 'Healthy' || telemetryState !== 'Healthy') {
+  if (runtimeState === 'Unavailable' || serviceState === 'Unavailable') overallState = 'Unavailable';
+  else if (serviceState !== 'Healthy' || runtimeState !== 'Healthy' || resilienceState !== 'Healthy' || telemetryState !== 'Healthy') {
     overallState = 'Degraded';
   }
 
@@ -455,8 +468,10 @@ function buildBbssStatus({
     {
       id: 'disruption-budget',
       name: 'Disruption protection',
-      state: pdbCount > 0 ? 'Healthy' : 'Degraded',
-      detail: `${pdbCount} PDB(s) across BBSS namespaces`,
+      state: disruptionState,
+      detail: allNodes.length < 2
+        ? `${pdbCount} PDB(s); single-node operation means a PDB cannot protect against node failure`
+        : `${pdbCount} PDB(s) across BBSS namespaces`,
     },
     {
       id: 'recovery',
@@ -480,6 +495,8 @@ function buildBbssStatus({
     overall: {
       state: overallState,
       runtimeAvailability: runtimeState,
+      reachableServices,
+      deployedServices: deployedServices.length,
       resilience: resilienceState,
       applicationTelemetry: telemetryState,
       reason: overallState === 'Healthy'

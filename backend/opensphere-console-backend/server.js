@@ -1708,11 +1708,14 @@ async function bbssTelemetryEvidence() {
       workloads: [],
     };
   }
-  const state = hasPrometheusCrd && readyWorkloads.length ? 'Healthy' : 'Degraded';
+  const stackReady = hasPrometheusCrd && readyWorkloads.length > 0;
+  // Ready monitoring workloads prove infrastructure availability, not that
+  // Supabase/Gitea application series exist and can be queried end to end.
+  const state = stackReady ? 'NotConfigured' : 'Degraded';
   return {
     state,
-    reason: state === 'Healthy'
-      ? `${readyWorkloads.length} observability workload(s) ready`
+    reason: stackReady
+      ? `${readyWorkloads.length} observability workload(s) ready; Supabase/Gitea application time-series not verified`
       : 'Observability resources exist but a ready Prometheus-compatible store was not proven',
     workloads: workloadItems.map((workload) => ({
       namespace: safeBbssText(workload?.metadata?.namespace, 128),
