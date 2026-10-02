@@ -4,10 +4,11 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { AuthService, TotpEnrollment } from '../core/auth.service';
 import { HttpService } from '../core/http.service';
+import { ManageCapabilityService } from '../core/manage-capability.service';
 import { PerspectiveService } from '../core/perspective.service';
 import { OsPanel } from '../os/os-panel';
 
-type ProfileTab = 'details' | 'access' | 'requests' | 'resources' | 'credentials' | 'security' | 'activity';
+type ProfileTab = 'details' | 'access' | 'resources' | 'credentials' | 'security' | 'activity';
 
 interface IdUser {
   id: string;
@@ -137,8 +138,10 @@ interface AuditEvent {
                 <h2>기능</h2>
                 <dl class="kv-list compact">
                   <div><dt>콘솔 로그인</dt><dd>사용 가능</dd></div>
-                  <div><dt>CLI 장치 키</dt><dd>{{ activeDeviceCount() ? '사용 가능' : '등록 필요' }}</dd></div>
-                  <div><dt>자동화 API 토큰</dt><dd>사용 가능</dd></div>
+                  @if (capabilities.isNavigable('cli')) {
+                    <div><dt>CLI 장치 키</dt><dd>{{ activeDeviceCount() ? '사용 가능' : '등록 필요' }}</dd></div>
+                    <div><dt>자동화 API 토큰</dt><dd>사용 가능</dd></div>
+                  }
                   <div><dt>역할 기반 접근</dt><dd>{{ auth.groups().length ? '적용됨' : '없음' }}</dd></div>
                 </dl>
               </section>
@@ -196,20 +199,6 @@ interface AuditEvent {
         </clr-tab>
 
         <clr-tab>
-          <button clrTabLink (click)="selectTab('requests')">내 요청</button>
-          <clr-tab-content *clrIfActive="tab() === 'requests'">
-            <section class="tab-section">
-              <h2>내 접근 요청</h2>
-              <clr-datagrid>
-                <clr-dg-column>요청</clr-dg-column><clr-dg-column>근거</clr-dg-column><clr-dg-column>생성</clr-dg-column><clr-dg-column>상태</clr-dg-column>
-                <clr-dg-placeholder>진행 중인 접근 요청이 없습니다</clr-dg-placeholder>
-                <clr-dg-footer>0개 요청</clr-dg-footer>
-              </clr-datagrid>
-            </section>
-          </clr-tab-content>
-        </clr-tab>
-
-        <clr-tab>
           <button clrTabLink (click)="selectTab('resources')">내 리소스</button>
           <clr-tab-content *clrIfActive="tab() === 'resources'">
             <section class="tab-section">
@@ -229,6 +218,7 @@ interface AuditEvent {
           </clr-tab-content>
         </clr-tab>
 
+        @if (capabilities.isNavigable('cli')) {
         <clr-tab>
           <button clrTabLink (click)="selectTab('credentials')">자격 증명</button>
           <clr-tab-content *clrIfActive="tab() === 'credentials'">
@@ -382,6 +372,7 @@ interface AuditEvent {
             </section>
           </clr-tab-content>
         </clr-tab>
+        }
 
         <clr-tab>
           <button clrTabLink (click)="selectTab('security')">보안</button>
@@ -612,6 +603,7 @@ export class MyInfo {
   readonly auth = inject(AuthService);
   readonly psp = inject(PerspectiveService);
   private readonly http = inject(HttpService);
+  readonly capabilities = inject(ManageCapabilityService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
 
@@ -674,6 +666,13 @@ export class MyInfo {
   });
 
   constructor() {
+    void this.capabilities.load().then(() => {
+      if (this.capabilities.isNavigable('cli')) {
+        if (this.tab() === 'credentials') void this.loadCredentials();
+      } else if (this.tab() === 'credentials') {
+        this.tab.set('details');
+      }
+    });
     this.route.queryParamMap.subscribe((params) => {
       const requested = params.get('tab') as ProfileTab | null;
       if (requested && this.validTab(requested)) this.tab.set(requested);
@@ -688,6 +687,7 @@ export class MyInfo {
   }
 
   selectTab(tab: ProfileTab): void {
+    if (tab === 'credentials' && !this.capabilities.isNavigable('cli')) return;
     this.tab.set(tab);
     void this.router.navigate([], { relativeTo: this.route, queryParams: { tab }, queryParamsHandling: 'merge', replaceUrl: true });
     if (tab === 'credentials') void this.loadCredentials();
@@ -695,7 +695,11 @@ export class MyInfo {
   }
 
   async refresh(): Promise<void> {
-    await Promise.all([this.loadIdentity(), this.loadCredentials(), this.loadAuthPolicy(), this.loadActivity()]);
+    await Promise.all([
+      this.loadIdentity(),
+      this.capabilities.isNavigable('cli') ? this.loadCredentials() : Promise.resolve(),
+      this.loadAuthPolicy(), this.loadActivity(),
+    ]);
   }
 
   private async loadIdentity(): Promise<void> {
@@ -711,6 +715,7 @@ export class MyInfo {
   }
 
   async loadCredentials(): Promise<void> {
+    if (!this.capabilities.isNavigable('cli')) return;
     this.credentialsLoading.set(true);
     this.credentialError.set('');
     try {
@@ -800,11 +805,16 @@ export class MyInfo {
   async loadActivity(): Promise<void> {
     this.activityLoading.set(true);
     try {
-      const response = await this.http.request('/api/admin/plugins/events');
+      const response = await this.http.request('/api/identity/audit');
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const body = (await response.json()) as { items?: AuditEvent[] };
       const username = this.auth.user();
-      this.activities.set((body.items ?? []).filter((event) => event.actor === username || String(event.target || '').includes(username)).slice(0, 50));
+      const subject = this.auth.subject();
+      this.activities.set((body.items ?? []).filter((event) =>
+        event.actor === username || event.actor === subject ||
+        String(event.target || '').includes(username) ||
+        (subject && String(event.target || '').includes(subject)),
+      ).slice(0, 50));
     } catch {
       this.activities.set([]);
     } finally {
@@ -1042,6 +1052,6 @@ export class MyInfo {
   }
 
   private validTab(tab: string): tab is ProfileTab {
-    return ['details', 'access', 'requests', 'resources', 'credentials', 'security', 'activity'].includes(tab);
+    return ['details', 'access', 'resources', 'credentials', 'security', 'activity'].includes(tab);
   }
 }

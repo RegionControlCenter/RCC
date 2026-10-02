@@ -11,6 +11,7 @@ import {
 } from '@angular/core';
 import { Router } from '@angular/router';
 import { SearchService, SearchSections } from '../core/search.service';
+import { ManageCapabilityService } from '../core/manage-capability.service';
 import { SearchResult } from '../core/search.types';
 import { CarbonIcon } from './carbon-icon';
 import Search16 from '@carbon/icons/es/search/16';
@@ -96,7 +97,9 @@ interface SecView {
             </div>
           </div>
           <div class="os-search-foot">
-            <a class="os-adv" (click)="go('/manage/catalog')">Advanced resource query</a>
+            @if (capabilities.isNavigable('catalog')) {
+              <a class="os-adv" (click)="go('/manage/catalog')">Advanced resource query</a>
+            }
             @if (loading()) { <span class="os-foot-loading">검색 중…</span> }
           </div>
         </div>
@@ -172,6 +175,7 @@ interface SecView {
 })
 export class OsSearch {
   private search = inject(SearchService);
+  readonly capabilities = inject(ManageCapabilityService);
   private router = inject(Router);
   private box = viewChild<ElementRef<HTMLInputElement>>('box');
   readonly searchIcon = Search16;
@@ -185,9 +189,9 @@ export class OsSearch {
     { title: 'Resources', items: this.sections().resources, viewAll: null },
   ]);
   readonly rightSecs = computed<SecView[]>(() => [
-    { title: 'Services', items: this.sections().services, viewAll: '/manage/catalog' },
+    { title: 'Services', items: this.sections().services, viewAll: this.capabilities.isNavigable('catalog') ? '/manage/catalog' : null },
     { title: 'Documentation', items: this.sections().documentation, viewAll: null },
-    { title: 'Marketplace', items: this.sections().marketplace, viewAll: '/manage/apis' },
+    { title: 'Marketplace', items: this.sections().marketplace, viewAll: this.capabilities.isNavigable('apis') ? '/manage/apis' : null },
   ]);
 
   constructor() {

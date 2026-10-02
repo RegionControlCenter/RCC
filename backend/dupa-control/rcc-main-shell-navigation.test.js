@@ -50,6 +50,7 @@ test('CC1 host navigation stays local and retains legacy regional parsing', asyn
 test('CC1 observability navigation belongs to Console Management', () => {
   const shell = read('src/app/os/os-shell.ts');
   const admin = read('src/app/pages/admin-layout.ts');
+  const kubernetes = read('src/app/features/kubernetes/kubernetes-console-page.ts');
   const search = read('src/app/core/search.service.ts');
   const landing = read('src/app/pages/landing.ts');
   const overview = read('src/app/pages/rcc-overview.ts');
@@ -59,8 +60,9 @@ test('CC1 observability navigation belongs to Console Management', () => {
 
   assert.match(shell, /navigationForPlugin\(p, controlCenterId\)/);
   assert.doesNotMatch(shell, /label: 'Kubernetes'/);
-  assert.match(admin, /label: 'Kubernetes', route: '\/cc\/kubernetes'/);
-  assert.match(admin, /label: 'Linux 호스트', route: '\/cc\/hosts'/);
+  assert.match(admin, /id: 'kubernetes',[\s\S]*?label: 'Kubernetes',[\s\S]*?route: '\/cc\/kubernetes'/);
+  assert.match(admin, /id: 'linux-hosts',[\s\S]*?label: 'Linux 호스트',[\s\S]*?route: '\/cc\/hosts'/);
+  assert.doesNotMatch(kubernetes, /aria-label="Kubernetes 보조 메뉴"/);
   assert.match(shell, /private controlCenter = inject\(ControlCenterContextService\)/);
   assert.doesNotMatch(shell, /os-plugin-badge/);
 
@@ -87,8 +89,8 @@ test('operator-facing navigation labels use one language and hide implementation
   for (const label of ['개발 도구', '콘솔 및 접근', '플랫폼 제어', '운영 및 증거']) {
     assert.ok(admin.includes(label), `${label} admin group is required`);
   }
-  assert.match(kubernetes, />\s*개요\s*</);
-  assert.match(kubernetes, />읽기 전용</);
+  assert.match(admin, /\{ label: '개요', route: '\/cc\/kubernetes' \}/);
+  assert.doesNotMatch(kubernetes, /Kubernetes 보조 메뉴/);
   for (const label of ['워크로드', '네트워크', '구성 및 스토리지', '클러스터', '접근 제어']) {
     assert.ok(kubernetesNav.includes(`group: '${label}'`), `${label} Kubernetes group is required`);
   }
@@ -144,7 +146,7 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   assert.match(admin, /\{ label: '개요', route: '\/manage\/bbss' \}/);
   assert.match(admin, /\{ label: 'Supabase', route: '\/manage\/bbss\/supabase' \}/);
   assert.match(admin, /\{ label: 'Gitea', route: '\/manage\/bbss\/gitea' \}/);
-  assert.match(admin, /\{ label: 'Beszel', route: '\/manage\/bbss\/beszel' \}/);
+  assert.match(admin, /\{ label: 'Beszel', route: '\/manage\/bbss\/beszel', feature: 'beszel' \}/);
   assert.match(
     admin,
     /\{[\s\S]*?label: 'Console Extensions',[\s\S]*?route: '\/manage\/extensions',[\s\S]*?icon: Application16,[\s\S]*?feature: 'extensions',[\s\S]*?\}/,
@@ -198,6 +200,8 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     'console-access',
     'platform-control',
     'operations-evidence',
+    'kubernetes',
+    'linux-hosts',
   ]);
 
   for (const route of [
@@ -240,7 +244,8 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     );
   }
   assert.match(capability, /response\.status === 404[\s\S]*?phase: 'not-configured'/);
-  assert.match(admin, /aria-disabled="true"/);
+  assert.match(admin, /hasVisibleItems\(group\)/);
+  assert.doesNotMatch(admin, /aria-disabled="true"/);
   assert.match(admin, /cm-capability-badge/);
 });
 

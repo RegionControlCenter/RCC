@@ -20,6 +20,7 @@ import CheckmarkFilled16 from '@carbon/icons/es/checkmark--filled/16';
 import Renew16 from '@carbon/icons/es/renew/16';
 import WarningAltFilled16 from '@carbon/icons/es/warning--alt--filled/16';
 import { HttpService } from '../core/http.service';
+import { ManageCapabilityService } from '../core/manage-capability.service';
 import { BackendUnavailable } from '../os/backend-unavailable';
 import { CarbonIcon } from '../os/carbon-icon';
 import { OsPageHeader } from '../os/os-page-header';
@@ -320,9 +321,11 @@ const RANGE_LABEL: Record<BeszelRange, string> = {
           </div>
           <div class="page-actions">
             <span>{{ formatDate(status()?.generatedAt) }}</span>
-            <a class="btn btn-sm btn-link" [routerLink]="config.ownerRoute">{{
+            @if (productId !== 'gitea' || capabilities.isNavigable('giteaChange')) {
+            <a class="btn btn-sm btn-link" [routerLink]="ownerRoute()">{{
               config.ownerLabel
             }}</a>
+            }
             <button
               class="icon-button"
               type="button"
@@ -1603,6 +1606,7 @@ export class AdminBbssService implements OnInit, OnDestroy {
   readonly range = signal<BeszelRange>('1h');
 
   private readonly http = inject(HttpService);
+  readonly capabilities = inject(ManageCapabilityService);
   private readonly route = inject(ActivatedRoute);
   readonly productId = this.route.snapshot.data['bbssService'] as BbssProductId;
   readonly config = PRODUCT[this.productId] || PRODUCT.supabase;
@@ -1694,16 +1698,25 @@ export class AdminBbssService implements OnInit, OnDestroy {
     return RANGE_LABEL[range];
   }
 
+  ownerRoute(): string {
+    if (this.productId !== 'beszel') return this.config.ownerRoute;
+    return window.location.hostname.startsWith('rcc.cc2.') ? '/cc/cc2/hosts' : '/cc/hosts';
+  }
+
+  private controlCenterLabel(): string {
+    return window.location.hostname.startsWith('rcc.cc2.') ? 'CC2' : 'CC1';
+  }
+
   telemetryTitle(): string {
     return this.productId === 'beszel'
       ? 'Beszel 호스트 시계열'
-      : `${this.serviceName()} · 공통 CC2 호스트 시계열`;
+      : `${this.serviceName()} · 공통 ${this.controlCenterLabel()} 호스트 시계열`;
   }
 
   telemetryDescription(): string {
     return this.productId === 'beszel'
-      ? 'Beszel이 직접 소유하는 CC2 호스트 운영 시계열입니다.'
-      : '이 제품이 동작하는 단일 CC2 호스트의 부하·포화도·I/O 환경입니다.';
+      ? `Beszel이 직접 소유하는 ${this.controlCenterLabel()} 호스트 운영 시계열입니다.`
+      : `이 제품이 동작하는 ${this.controlCenterLabel()} 호스트의 부하·포화도·I/O 환경입니다.`;
   }
 
   formatCpu(value: number | null): string {

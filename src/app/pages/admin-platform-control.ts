@@ -118,7 +118,7 @@ interface JourneyStep { column: string; source: 'Supabase' | 'Gitea' | 'Kubernet
             </section>
 
             <section class="authority-panel">
-              <div class="section-header"><div><os-cicon [icon]="icons.commit" [size]="18" /><span><strong>Declarative Change · Gitea</strong><small>Desired-state authority</small></span></div><a routerLink="/manage/change-control">상세 관리</a></div>
+              <div class="section-header"><div><os-cicon [icon]="icons.commit" [size]="18" /><span><strong>Declarative Change · Gitea</strong><small>Desired-state authority</small></span></div><a [routerLink]="gitea() ? '/manage/change-control' : '/manage/bbss/gitea'">{{ gitea() ? '상세 관리' : 'Gitea 현황' }}</a></div>
               @if (gitea(); as changeState) {
                 <dl class="property-list">
                   <div><dt>Repository</dt><dd>{{ changeState.supplyChain?.repository || 'inventory unavailable' }}</dd></div>
@@ -157,7 +157,7 @@ interface JourneyStep { column: string; source: 'Supabase' | 'Gitea' | 'Kubernet
             <div class="section-header"><div><os-cicon [icon]="icons.flow" [size]="18" /><span><strong>Recent governed activity</strong><small>Supabase request → Gitea evidence → Kubernetes receipt</small></span></div><button type="button" (click)="activeTab.set('journey')">Open journey</button></div>
             <div class="table-scroll"><table><thead><tr><th>Time</th><th>Request</th><th>Target</th><th>Gitea PR / commit</th><th>Outbox</th><th>Reconcile / observed</th><th>Status</th></tr></thead><tbody>
               @for (change of recentChanges(); track change.request_id) { <tr><td>{{ relativeTime(change.created_at) }}</td><td><code>{{ shortId(change.request_id) }}</code></td><td><strong>{{ change.action }}</strong><small>{{ change.target }}</small></td><td>{{ change.execution?.pull_number ? 'PR #' + change.execution?.pull_number : 'Awaiting PR' }}<small>{{ shortId(change.execution?.merge_revision || change.execution?.desired_revision || '') || '—' }}</small></td><td>{{ change.outbox?.status || 'Not queued' }}<small>attempts {{ change.outbox?.attempts || 0 }}</small></td><td>{{ change.execution?.reconciler_status || 'Awaiting consumer' }}<small>{{ change.k8s_operation_id || 'receipt 없음' }}</small></td><td><span [class]="statusClass(changeVerdict(change))">{{ changeVerdict(change) }}</span></td></tr> }
-              @empty { <tr><td colspan="7"><div class="table-empty"><strong>Governed change가 아직 없습니다.</strong><span>변경이 생성되면 request ID를 기준으로 Supabase 감사, Gitea PR/commit과 Kubernetes receipt가 이곳에 연결됩니다.</span><a routerLink="/manage/change-control">첫 선언형 변경 만들기</a></div></td></tr> }
+              @empty { <tr><td colspan="7"><div class="table-empty"><strong>Governed change가 아직 없습니다.</strong><span>변경이 생성되면 request ID를 기준으로 Supabase 감사, Gitea PR/commit과 Kubernetes receipt가 이곳에 연결됩니다.</span>@if (gitea()) { <a routerLink="/manage/change-control">첫 선언형 변경 만들기</a> }</div></td></tr> }
             </tbody></table></div>
           </section>
         </div>
@@ -193,7 +193,7 @@ interface JourneyStep { column: string; source: 'Supabase' | 'Gitea' | 'Kubernet
 
       @if (activeTab() === 'journey') {
         <div class="journey-workspace" role="tabpanel">
-          <section class="next-action"><div><os-cicon [icon]="icons.pending" [size]="18" /><span><small>Next governed action</small><strong>{{ journeyNextAction() }}</strong></span></div><p>{{ journeyNextDetail() }}</p><a routerLink="/manage/change-control" class="btn btn-primary btn-sm">Change Control 열기</a></section>
+          <section class="next-action"><div><os-cicon [icon]="icons.pending" [size]="18" /><span><small>Next governed action</small><strong>{{ journeyNextAction() }}</strong></span></div><p>{{ journeyNextDetail() }}</p>@if (gitea()) { <a routerLink="/manage/change-control" class="btn btn-primary btn-sm">Change Control 열기</a> }</section>
           <div class="journey-main">
             <section class="journey-board">
               <div class="section-header"><div><span>Correlation ID</span><code>{{ selectedChange()?.request_id || 'no active request' }}</code></div><div><span>Elapsed</span><strong>{{ selectedChange() ? relativeTime(selectedChange()?.created_at || null) : '—' }}</strong></div><span [class]="statusClass(selectedChange() ? changeVerdict(selectedChange()!) : 'Awaiting first change')">{{ selectedChange() ? changeVerdict(selectedChange()!) : 'Awaiting first change' }}</span></div>
@@ -365,8 +365,8 @@ export class AdminPlatformControl implements OnInit, OnDestroy {
   private assertionChecks(assertions: string[]): RecoveryCheck[] { return assertions.map((assertion) => { const match = assertion.match(/^(.+?)=(.*)$/); const key = match?.[1]?.trim() || assertion; const observed = match?.[2]?.trim() || 'recorded'; const requiresPositive = /^(auth\.users|console\.operator|audit\.event|restored object files|users|repositories)$/i.test(key); const insufficient = requiresPositive && Number(observed) <= 0; return { assertion: key, expected: requiresPositive ? '>=1' : 'recorded', observed, verdict: insufficient ? 'InsufficientEvidence' : 'Verified' }; }); }
   private checkVerdict(check: RecoveryCheck, unit?: RecoveryUnit): Verdict { if (check.verdict === 'Failed') return 'Failed'; if (check.verdict !== 'Verified' || (unit && this.unitNeedsAttention(unit) && !unit.checks?.length)) return 'Attention required'; return 'Verified'; }
 
-  journeyNextAction(): string { const selected = this.selectedChange(); if (!selected) return 'Create the first governed change'; const verdict = this.changeVerdict(selected); if (verdict === 'Failed') return 'Resolve the failed delivery or reconcile step'; if (verdict === 'Awaiting consumer') return 'Register or verify the consumer reconciler'; if (verdict === 'Attention required') return 'Complete the Gitea review and approval gate'; return 'Review observed state and close the evidence loop'; }
-  journeyNextDetail(): string { const selected = this.selectedChange(); if (!selected) return '변경을 생성하면 Supabase intent, Gitea PR·서명·승인, outbox와 Kubernetes receipt가 하나의 상관관계로 추적됩니다.'; return this.changeVerdict(selected) === 'Awaiting consumer' ? '서명과 merge가 완료돼도 consumer receipt가 없으면 적용 완료가 아닙니다.' : '현재 단계의 원본 증거와 다음 정책 게이트를 확인하세요.'; }
+  journeyNextAction(): string { if (!this.gitea()) return '변경 통제 연결 필요'; const selected = this.selectedChange(); if (!selected) return 'Create the first governed change'; const verdict = this.changeVerdict(selected); if (verdict === 'Failed') return 'Resolve the failed delivery or reconcile step'; if (verdict === 'Awaiting consumer') return 'Register or verify the consumer reconciler'; if (verdict === 'Attention required') return 'Complete the Gitea review and approval gate'; return 'Review observed state and close the evidence loop'; }
+  journeyNextDetail(): string { if (!this.gitea()) return 'Gitea 서비스 자체는 BBSS에서 확인할 수 있지만, 선언형 변경 권위 API는 아직 사용할 수 없습니다.'; const selected = this.selectedChange(); if (!selected) return '변경을 생성하면 Supabase intent, Gitea PR·서명·승인, outbox와 Kubernetes receipt가 하나의 상관관계로 추적됩니다.'; return this.changeVerdict(selected) === 'Awaiting consumer' ? '서명과 merge가 완료돼도 consumer receipt가 없으면 적용 완료가 아닙니다.' : '현재 단계의 원본 증거와 다음 정책 게이트를 확인하세요.'; }
   laneDescription(lane: JourneyStep['source']): string { return lane === 'Supabase' ? 'data & audit authority' : lane === 'Gitea' ? 'declaration authority' : 'observed runtime truth'; }
   private buildJourneySteps(change: ChangeRequest | null): JourneyStep[] {
     if (!change) return [

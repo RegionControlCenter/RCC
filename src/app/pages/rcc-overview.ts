@@ -38,7 +38,7 @@ import { ClarityModule } from '@clr/angular';
         <h2 id="contracts-title">운영 계약</h2>
         <ul>
           <li>사용자와 권한의 기준은 Supabase입니다.</li>
-          <li>운영 변경은 Gitea 검토·승인 경로만 사용합니다.</li>
+          <li>Gitea 서비스는 동작하지만 변경 통제 API는 아직 준비되지 않았습니다.</li>
           <li>Kubernetes 직접 화면은 1차에서 읽기 전용입니다.</li>
           <li>Secret, exec, port-forward와 범용 쓰기는 차단합니다.</li>
         </ul>

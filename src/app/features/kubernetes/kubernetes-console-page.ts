@@ -1,6 +1,9 @@
 import { CommonModule } from '@angular/common';
-import { Component, ViewEncapsulation, signal, computed, inject, OnDestroy } from '@angular/core';
+import { Component, ViewEncapsulation, signal, computed, inject, OnDestroy, DestroyRef } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
+import { filter } from 'rxjs';
 import { NAV, NavItem, NavGroup, ManagementView } from './nav';
 import { NAV_ICON } from './nav-icons';
 import { OverviewComponent } from './resources/overview.component';
@@ -8,8 +11,7 @@ import { K8sService } from './core/k8s.service';
 
 // None 인캡슐레이션 → Clarity의 전역 테마를 유지하면서 동적 자식 리소스에도
 // Cluster Manager 공통 스타일을 전달한다. 디자인 토큰은 컴포넌트 호스트에만 둔다.
-// 인덱스 = Cluster Overview. 사이드바 = 표준 2단 보조 내비(.cc-secondbar, /containers/overview 템플릿).
-// 관리 관점(Kubernetes / Ceph / HIS): 서로 다른 운영 책임을 하나의 메뉴 트리로 섞지 않는다.
+// 인덱스 = Cluster Overview. 메뉴는 상위 AdminLayout 하나가 소유한다.
 // KubeVirt는 Kubernetes 관점 안에서 capability-gate로 노출한다.
 @Component({
   selector: 'polyon-kubernetes-console',
@@ -18,38 +20,6 @@ import { K8sService } from './core/k8s.service';
   encapsulation: ViewEncapsulation.None,
   styleUrls: ['./kubernetes-console-page.css'],
   styles: [`
-    /* ── 표준 2단 보조 내비 — OpenSphere AI Hub(/p/ai) 방식: Clarity clr-vertical-nav, 흰 배경, 왼쪽 blue bar active ── */
-    .cm-nav { min-height: 100vh; background: #ffffff; }
-    .cm-nav clr-vertical-nav-group,
-    .cm-nav .nav-group,
-    .cm-nav .nav-group-content,
-    .cm-nav .nav-group-children { background: transparent; }
-    .cm-nav a[clrVerticalNavLink],
-    .cm-nav .nav-link,
-    .cm-nav .nav-trigger { color: var(--clr-vertical-nav-item-color, #1b2438); font-size: 0.72rem; }
-    .cm-nav a[clrVerticalNavLink]:hover,
-    .cm-nav .nav-link:hover,
-    .cm-nav .nav-trigger:hover { color: #1b2438; background: rgba(0, 0, 0, 0.04); }
-    /* active = 왼쪽 blue bar 하나만(중복/외곽 표시 제거) */
-    .cm-nav a[clrVerticalNavLink]::before,
-    .cm-nav .nav-link::before { display: none !important; content: none !important; }
-    .cm-nav a[clrVerticalNavLink].active,
-    .cm-nav .nav-link.active {
-      color: #1b2438; font-weight: 600;
-      background: rgba(76, 111, 255, 0.10);
-      box-shadow: inset 3px 0 0 #4c6fff;
-    }
-
-    .cm-brand { display: flex; align-items: center; gap: 0.35rem; min-height: 3.05rem; padding: 0.55rem 0.9rem; color: #1b2438; border-bottom: 1px solid #e0e0e0; }
-    .cm-brand strong { font-size: 0.78rem; font-weight: 600; }
-    .cm-brand .label { font-size: 0.58rem; }
-
-    /* 관리 관점 = Clarity Select(clr-select-wrapper + clr-select). 항상 노출, 풀폭. */
-    .cm-scope { padding: 0.5rem 0.9rem 0.45rem; }
-    .cm-scope-label { display: block; margin-bottom: 0.2rem; color: #666; font-size: 0.58rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
-    .cm-scope .clr-select-wrapper { width: 100%; }
-    .cm-scope .clr-select { width: 100%; }
-
     /* 페이지 경로 — AI Hub 표준: 상단 회색 박스 바(좌우 풀폭). negative margin = .os-content 패딩(1.1rem 1.4rem)과 동일. */
     .cc-crumbs {
       display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; min-height: 2rem;
@@ -65,33 +35,6 @@ import { K8sService } from './core/k8s.service';
   `],
   template: `
     <div class="os-shell">
-      <!-- 표준 2단 보조 내비 — AI Hub(/p/ai) 방식: Clarity clr-vertical-nav(흰 배경, 12rem, 왼쪽 blue bar) -->
-      <clr-vertical-nav class="cm-nav" [clrVerticalNavCollapsible]="false" aria-label="Kubernetes 보조 메뉴">
-        <!-- 브랜드 -->
-        <div class="cm-brand">
-          <strong>{{ controlCenterId().toUpperCase() }} Kubernetes</strong>
-          <span class="label label-info">읽기 전용</span>
-        </div>
-
-        <a clrVerticalNavLink [class.active]="active().id === 'overview'"
-           (click)="select(OVERVIEW)" (keydown.enter)="select(OVERVIEW)">
-          개요
-        </a>
-
-        <!-- 현재 스코프 그룹(filteredNav) — clr-vertical-nav-group -->
-        <clr-vertical-nav-group *ngFor="let g of filteredNav()"
-            [clrVerticalNavGroupExpanded]="isOpen(g.group)"
-            (clrVerticalNavGroupExpandedChange)="setOpen(g.group, $event)">
-          <svg viewBox="0 0 24 24" class="os-tree-ic" clrVerticalNavIcon><path [attr.d]="secIcon(g.group)"/></svg>
-          {{ g.group }}
-          <clr-vertical-nav-group-children>
-            <a *ngFor="let it of g.items" clrVerticalNavLink
-               [class.active]="active().id === it.id"
-               (click)="select(it)" (keydown.enter)="select(it)">{{ it.label }}</a>
-          </clr-vertical-nav-group-children>
-        </clr-vertical-nav-group>
-      </clr-vertical-nav>
-
       <section class="os-content">
         <!-- 페이지 경로(breadcrumb) — 비-현재 크럼브는 링크(AI Hub 방식). -->
         <nav class="cc-crumbs" aria-label="페이지 경로">
@@ -110,6 +53,8 @@ import { K8sService } from './core/k8s.service';
 })
 export class KubernetesConsolePage implements OnDestroy {
   private k8s = inject(K8sService);
+  private router = inject(Router);
+  private destroyRef = inject(DestroyRef);
   private readonly onPopState = () => this.applyUrlState();
   readonly controlCenterId = signal(this.currentControlCenterId());
 
@@ -155,6 +100,10 @@ export class KubernetesConsolePage implements OnDestroy {
   }
 
   constructor() {
+    this.router.events.pipe(
+      filter((event): event is NavigationEnd => event instanceof NavigationEnd),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe(() => this.applyUrlState());
     // CRD 디스커버리 → 전체 CRD의 spec.group 집합으로 capability-gate(item.requires).
     // (bare GET /apis는 백엔드 k8s 프록시가 400 거부 → 프록시가 허용하는 CRD 목록을 사용. requires는 전부 CRD apiGroup이라 충분.)
     this.k8s

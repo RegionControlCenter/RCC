@@ -3,6 +3,7 @@ import { ExtensionHostService } from './extension-host.service';
 import { ControlCenterContextService } from './control-center-context.service';
 import { PerspectiveService } from './perspective.service';
 import { ApiService, CatalogEntity } from './api.service';
+import { ManageCapabilityService, ManageFeature } from './manage-capability.service';
 import { ManualService } from './manual.service';
 import { SearchResult, SearchProvider } from './search.types';
 import { navigationForPlugin, routeForPlugin } from './perspectives';
@@ -37,7 +38,26 @@ export class SearchService {
   private controlCenter = inject(ControlCenterContextService);
   private psp = inject(PerspectiveService);
   private api = inject(ApiService);
+  private capabilities = inject(ManageCapabilityService);
   private manual = inject(ManualService);
+  private readonly featureForPath: Readonly<Record<string, ManageFeature>> = {
+    '/manage/extensions': 'extensions',
+    '/manage/cli': 'cli',
+    '/manage/oaa': 'oaa',
+    '/manage/observability': 'observability',
+    '/manage/catalog': 'catalog',
+    '/manage/apis': 'apis',
+    '/manage/bbss/beszel': 'beszel',
+    '/manage/change-control': 'giteaChange',
+    '/manage/external-channels': 'externalChannels',
+  };
+
+  constructor() { void this.capabilities.load(); }
+
+  private available(result: SearchResult): boolean {
+    const feature = this.featureForPath[result.path];
+    return !feature || this.capabilities.isNavigable(feature);
+  }
   /** 데이터층/셸 provider(예: OpenSearch). 런타임 플러그인 provider는 ext가 소유(search:contribute). */
   private dataProviders: SearchProvider[] = [];
 
@@ -78,7 +98,7 @@ export class SearchService {
 
   /** 즉시 로컬 인덱스(정적 + 동적 플러그인 페이지 + 워크스페이스) — "이동" 표면 */
   readonly index = computed<SearchResult[]>(() => [
-    ...this.STATIC,
+    ...this.STATIC.filter((result) => this.available(result)),
     ...this.ext.pages().map((p) => {
       const target = navigationForPlugin(p, this.controlCenter.id());
       return {
@@ -174,7 +194,7 @@ export class SearchService {
     if (!s) return empty;
 
     const resources = this.queryLocal(q).slice(0, 8);
-    const documentation = this.DOCS.filter(
+    const documentation = this.DOCS.filter((result) => this.available(result)).filter(
       (d) => d.label.toLowerCase().includes(s) || d.sublabel.toLowerCase().includes(s),
     ).slice(0, 6);
     documentation.push(...this.queryManualContributions(q));

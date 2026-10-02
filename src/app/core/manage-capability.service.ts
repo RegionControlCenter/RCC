@@ -1,7 +1,8 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { HttpService } from './http.service';
 
-export type ManageFeature = 'extensions' | 'cli' | 'oaa' | 'observability';
+export type ManageFeature = 'extensions' | 'cli' | 'oaa' | 'observability'
+  | 'catalog' | 'apis' | 'beszel' | 'giteaChange' | 'externalChannels';
 export type ManageFeaturePhase =
   | 'checking'
   | 'available'
@@ -26,6 +27,11 @@ const PROBES: readonly FeatureProbe[] = [
   { feature: 'cli', path: '/api/cli/index.json' },
   { feature: 'oaa', path: '/api/oaa/health' },
   { feature: 'observability', path: '/api/admin/observability/status' },
+  { feature: 'catalog', path: '/api/catalog/entities?limit=1' },
+  { feature: 'apis', path: '/api/catalog/entities?filter=kind=api&limit=1' },
+  { feature: 'beszel', path: '/api/admin/bbss/status' },
+  { feature: 'giteaChange', path: '/api/platform/gitea/status' },
+  { feature: 'externalChannels', path: '/api/external-channels/summary' },
 ];
 
 const INITIAL_STATE: Readonly<Record<ManageFeature, ManageFeatureState>> = Object.freeze({
@@ -53,6 +59,11 @@ const INITIAL_STATE: Readonly<Record<ManageFeature, ManageFeatureState>> = Objec
     detail: 'HIS Binding 소비 API를 확인하고 있습니다.',
     observedAt: '',
   },
+  catalog: { phase: 'checking', label: '확인 중', detail: 'Catalog 자산을 확인하고 있습니다.', observedAt: '' },
+  apis: { phase: 'checking', label: '확인 중', detail: 'API 자산을 확인하고 있습니다.', observedAt: '' },
+  beszel: { phase: 'checking', label: '확인 중', detail: 'Beszel 배포 상태를 확인하고 있습니다.', observedAt: '' },
+  giteaChange: { phase: 'checking', label: '확인 중', detail: '변경 통제 상태를 확인하고 있습니다.', observedAt: '' },
+  externalChannels: { phase: 'checking', label: '확인 중', detail: '외부 채널 상태를 확인하고 있습니다.', observedAt: '' },
 });
 
 /**
@@ -65,14 +76,17 @@ const INITIAL_STATE: Readonly<Record<ManageFeature, ManageFeatureState>> = Objec
 export class ManageCapabilityService {
   private readonly http = inject(HttpService);
   private inFlight: Promise<void> | null = null;
+  private lastLoadedAt = 0;
 
   readonly states = signal<Readonly<Record<ManageFeature, ManageFeatureState>>>(INITIAL_STATE);
 
   load(): Promise<void> {
     if (this.inFlight) return this.inFlight;
+    if (Date.now() - this.lastLoadedAt < 60_000) return Promise.resolve();
     this.inFlight = Promise.all(PROBES.map((probe) => this.probe(probe)))
       .then((results) => {
         this.states.set(Object.fromEntries(results) as Record<ManageFeature, ManageFeatureState>);
+        this.lastLoadedAt = Date.now();
       })
       .finally(() => {
         this.inFlight = null;
@@ -126,6 +140,26 @@ export class ManageCapabilityService {
             observedAt,
           },
         ];
+      }
+
+      if (probe.feature === 'catalog' || probe.feature === 'apis') {
+        const items = await response.clone().json().catch(() => []);
+        if (!Array.isArray(items) || items.length === 0) {
+          return [probe.feature, {
+            phase: 'not-configured', label: '미구성',
+            detail: '현재 배포에 조회 가능한 자산이 없습니다.', observedAt,
+          }];
+        }
+      }
+      if (probe.feature === 'beszel') {
+        const body = await response.clone().json().catch(() => ({}));
+        const service = body?.services?.find?.((entry: { id?: string }) => entry.id === 'beszel');
+        if (!service || service.state === 'NotConfigured') {
+          return [probe.feature, {
+            phase: 'not-configured', label: '미구성',
+            detail: '이 제어센터에는 Beszel 수집기가 설치되지 않았습니다.', observedAt,
+          }];
+        }
       }
 
       if (probe.feature === 'oaa') {

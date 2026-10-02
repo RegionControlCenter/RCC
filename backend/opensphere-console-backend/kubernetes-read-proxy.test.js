@@ -138,8 +138,8 @@ test('RCC Kubernetes UI shares scoped host styles with resource views and report
   assert.match(page, /encapsulation:\s*ViewEncapsulation\.None/);
   assert.match(styles, /^polyon-kubernetes-console\s*\{/m);
   assert.doesNotMatch(styles, /^:host\s*\{/m);
-  assert.match(styles, /@media \(max-width: 760px\)[\s\S]*?\.os-shell\s*\{\s*grid-template-columns: minmax\(0, 1fr\)/);
-  assert.match(styles, /@media \(max-width: 760px\)[\s\S]*?\.cm-nav\s*\{[\s\S]*?width: 100% !important/);
+  assert.match(styles, /polyon-kubernetes-console \.os-shell \{ display: block/);
+  assert.doesNotMatch(page, /<clr-vertical-nav/);
   assert.match(styles, /@media \(max-width: 760px\)[\s\S]*?\.os-drawer\s*\{\s*width: 100% !important/);
   assert.doesNotMatch(overview, /const safe = .*catchError/);
   assert.match(overview, /nodes:\s*this\.k8s\.list\('\/api\/v1\/nodes'\)/);

@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { ClarityModule } from '@clr/angular';
 import { forkJoin, of } from 'rxjs';
-import { catchError } from 'rxjs/operators';
+import { catchError, map, switchMap } from 'rxjs/operators';
 import { K8sService } from '../core/k8s.service';
 
 const isReady = (n: any) => !!n.status?.conditions?.find((c: any) => c.type === 'Ready' && c.status === 'True');
@@ -90,8 +90,14 @@ export class NodeWorkloadsComponent implements OnInit {
     forkJoin({
       nodes: safe('/api/v1/nodes'),
       pods: safe('/api/v1/pods'),
-      vmis: safe('/apis/kubevirt.io/v1/virtualmachineinstances'),
-    }).subscribe(r => {
+      crds: this.k8s.get<{ items?: Array<{ spec?: { group?: string } }> }>(
+        '/apis/apiextensions.k8s.io/v1/customresourcedefinitions',
+      ).pipe(catchError(() => of({ items: [] as Array<{ spec?: { group?: string } }> }))),
+    }).pipe(switchMap(result => {
+      const hasKubeVirt = (result.crds.items || []).some(crd => crd.spec?.group === 'kubevirt.io');
+      return (hasKubeVirt ? safe('/apis/kubevirt.io/v1/virtualmachineinstances') : of({ items: [] as any[] }))
+        .pipe(map(vmis => ({ ...result, vmis })));
+    })).subscribe(r => {
       this.nodes.set(r.nodes.items || []); this.pods.set(r.pods.items || []); this.vmis.set(r.vmis.items || []);
       this.loaded.set(true);
     });

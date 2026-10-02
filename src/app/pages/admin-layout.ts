@@ -13,11 +13,16 @@ import Dashboard16 from '@carbon/icons/es/dashboard/16';
 import Kubernetes16 from '@carbon/icons/es/kubernetes/16';
 import HybridNetworking16 from '@carbon/icons/es/hybrid-networking/16';
 import { ManageCapabilityService, ManageFeature } from '../core/manage-capability.service';
+import { K8sService } from '../features/kubernetes/core/k8s.service';
+import { NAV } from '../features/kubernetes/nav';
 
 interface AdminItem {
   label: string;
   route: string;
   feature?: ManageFeature;
+  section?: string;
+  resourceSection?: string;
+  requiresApiGroup?: string;
 }
 
 interface AdminDirectItem extends AdminItem {
@@ -71,20 +76,11 @@ interface AdminGroup {
                 }}</span>
               }
             </a>
-          } @else {
-            <span
-              class="cm-unavailable-item cm-direct-unavailable"
-              aria-disabled="true"
-              [title]="capabilities.state(item.feature).detail"
-            >
-              <os-cicon [icon]="item.icon" [size]="16" />
-              <span>{{ item.label }}</span>
-              <span class="cm-capability-badge">{{ capabilities.state(item.feature).label }}</span>
-            </span>
           }
         }
         <div class="cm-section-divider" aria-hidden="true"></div>
         @for (group of groups; track group.id) {
+          @if (hasVisibleItems(group)) {
           <clr-vertical-nav-group
             [clrVerticalNavGroupExpanded]="isGroupExpanded(group.id)"
             (clrVerticalNavGroupExpandedChange)="setGroupExpanded(group.id, $event)"
@@ -93,41 +89,42 @@ interface AdminGroup {
             {{ group.label }}
             <clr-vertical-nav-group-children>
               @for (item of group.items; track item.route) {
-                @if (!item.feature || capabilities.isNavigable(item.feature)) {
-                  <a
-                    clrVerticalNavLink
-                    [routerLink]="item.route"
-                    routerLinkActive="active"
-                    ariaCurrentWhenActive="page"
-                    [routerLinkActiveOptions]="{
-                      paths: 'exact',
-                      queryParams: 'ignored',
-                      matrixParams: 'ignored',
-                      fragment: 'ignored',
-                    }"
-                  >
-                    {{ item.label }}
-                    @if (item.feature && capabilities.state(item.feature).phase !== 'available') {
-                      <span class="cm-capability-badge">{{
-                        capabilities.state(item.feature).label
-                      }}</span>
-                    }
-                  </a>
+                @if (item.requiresApiGroup && !availableK8sGroups().has(item.requiresApiGroup)) {
+                  <!-- Hide resources whose API group is absent from this cluster. -->
                 } @else {
-                  <span
-                    class="cm-unavailable-item"
-                    aria-disabled="true"
-                    [title]="capabilities.state(item.feature).detail"
-                  >
-                    <span>{{ item.label }}</span>
-                    <span class="cm-capability-badge">{{
-                      capabilities.state(item.feature).label
-                    }}</span>
-                  </span>
+                  @if (item.section) {
+                    <button class="cm-resource-section" type="button"
+                      [attr.aria-expanded]="isResourceSectionExpanded(item.section)"
+                      (click)="toggleResourceSection(item.section)">{{ item.section }}</button>
+                  }
+                  @if (!item.resourceSection || isResourceSectionExpanded(item.resourceSection)) {
+                    @if (!item.feature || capabilities.isNavigable(item.feature)) {
+                      <a
+                        clrVerticalNavLink
+                        [routerLink]="item.route"
+                        routerLinkActive="active"
+                        ariaCurrentWhenActive="page"
+                        [routerLinkActiveOptions]="{
+                          paths: 'exact',
+                          queryParams: 'ignored',
+                          matrixParams: 'ignored',
+                          fragment: 'ignored',
+                        }"
+                      >
+                        {{ item.label }}
+                        @if (item.feature && capabilities.state(item.feature).phase !== 'available') {
+                          <span class="cm-capability-badge">{{
+                            capabilities.state(item.feature).label
+                          }}</span>
+                        }
+                      </a>
+                    }
+                  }
                 }
               }
             </clr-vertical-nav-group-children>
           </clr-vertical-nav-group>
+          }
         }
       </clr-vertical-nav>
       <div class="cc-content"><router-outlet /></div>
@@ -158,6 +155,20 @@ interface AdminGroup {
       .cm-direct-item {
         font-weight: 500;
       }
+      .cm-resource-section {
+        display: block;
+        width: 100%;
+        padding: 0.65rem 0.75rem 0.15rem 2.15rem;
+        border: 0;
+        background: transparent;
+        color: var(--os-ink-subtle);
+        font-size: 0.63rem;
+        font-weight: 600;
+        text-align: left;
+        cursor: pointer;
+      }
+      .cm-resource-section::after { content: '▸'; float: right; }
+      .cm-resource-section[aria-expanded='true']::after { content: '▾'; }
       .cm-section-divider {
         height: 1px;
         margin: 0.5rem 0.75rem;
@@ -209,13 +220,14 @@ interface AdminGroup {
 export class AdminLayout {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly k8s = inject(K8sService);
   readonly capabilities = inject(ManageCapabilityService);
+  readonly availableK8sGroups = signal<ReadonlySet<string>>(new Set());
 
   readonly expandedGroups = signal<ReadonlySet<string>>(new Set());
+  readonly expandedResourceSections = signal<ReadonlySet<string>>(new Set());
   readonly directItems: readonly AdminDirectItem[] = [
     { label: '개요', route: '/manage', icon: Dashboard16 },
-    { label: 'Kubernetes', route: '/cc/kubernetes', icon: Kubernetes16 },
-    { label: 'Linux 호스트', route: '/cc/hosts', icon: HybridNetworking16 },
     {
       label: 'Console Extensions',
       route: '/manage/extensions',
@@ -232,7 +244,7 @@ export class AdminLayout {
         { label: '개요', route: '/manage/bbss' },
         { label: 'Supabase', route: '/manage/bbss/supabase' },
         { label: 'Gitea', route: '/manage/bbss/gitea' },
-        { label: 'Beszel', route: '/manage/bbss/beszel' },
+        { label: 'Beszel', route: '/manage/bbss/beszel', feature: 'beszel' },
       ],
     },
     {
@@ -240,8 +252,8 @@ export class AdminLayout {
       label: '개발 도구',
       icon: Catalog16,
       items: [
-        { label: '개발자 카탈로그', route: '/manage/catalog' },
-        { label: 'API', route: '/manage/apis' },
+        { label: '개발자 카탈로그', route: '/manage/catalog', feature: 'catalog' },
+        { label: 'API', route: '/manage/apis', feature: 'apis' },
         { label: '콘솔 CLI', route: '/manage/cli', feature: 'cli' },
       ],
     },
@@ -261,7 +273,7 @@ export class AdminLayout {
       items: [
         { label: '제어 평면', route: '/manage/platform-control' },
         { label: '데이터 및 신원', route: '/manage/data-identity' },
-        { label: '변경 통제', route: '/manage/change-control' },
+        { label: '변경 통제', route: '/manage/change-control', feature: 'giteaChange' },
         { label: 'OAA', route: '/manage/oaa', feature: 'oaa' },
         { label: 'HIS Observability', route: '/manage/observability', feature: 'observability' },
       ],
@@ -272,14 +284,43 @@ export class AdminLayout {
       icon: Activity16,
       items: [
         { label: '알림', route: '/manage/notifications' },
-        { label: '외부 채널', route: '/manage/external-channels' },
+        { label: '외부 채널', route: '/manage/external-channels', feature: 'externalChannels' },
         { label: '감사 로그', route: '/manage/audit' },
       ],
+    },
+    {
+      id: 'kubernetes',
+      label: 'Kubernetes',
+      icon: Kubernetes16,
+      items: [
+        { label: '개요', route: '/cc/kubernetes' },
+        ...NAV.flatMap((group) => group.items.map((item, index) => ({
+          label: item.label,
+          route: `/cc/kubernetes/${item.id}`,
+          ...(index === 0 ? { section: group.group } : {}),
+          resourceSection: group.group,
+          ...(item.requires ? { requiresApiGroup: item.requires } : {}),
+        }))),
+      ],
+    },
+    {
+      id: 'linux-hosts',
+      label: 'Linux 호스트',
+      icon: HybridNetworking16,
+      items: [{ label: '호스트 현황', route: '/cc/hosts' }],
     },
   ];
 
   constructor() {
     void this.capabilities.load();
+    this.k8s.get<{ items?: Array<{ spec?: { group?: string } }> }>(
+      '/apis/apiextensions.k8s.io/v1/customresourcedefinitions',
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (result) => this.availableK8sGroups.set(new Set(
+        (result.items ?? []).map((item) => item.spec?.group).filter((group): group is string => !!group),
+      )),
+      error: () => this.availableK8sGroups.set(new Set()),
+    });
     const capabilityTimer = window.setInterval(() => void this.capabilities.load(), 60_000);
     this.destroyRef.onDestroy(() => window.clearInterval(capabilityTimer));
     this.expandGroupForUrl(this.router.url);
@@ -295,6 +336,12 @@ export class AdminLayout {
     return this.expandedGroups().has(groupId);
   }
 
+  hasVisibleItems(group: AdminGroup): boolean {
+    return group.items.some((item) =>
+      (!item.feature || this.capabilities.isNavigable(item.feature)) &&
+      (!item.requiresApiGroup || this.availableK8sGroups().has(item.requiresApiGroup)));
+  }
+
   setGroupExpanded(groupId: string, expanded: boolean): void {
     this.expandedGroups.update((current) => {
       const next = new Set(current);
@@ -304,11 +351,33 @@ export class AdminLayout {
     });
   }
 
+  isResourceSectionExpanded(section: string): boolean {
+    return this.expandedResourceSections().has(section);
+  }
+
+  toggleResourceSection(section: string): void {
+    this.expandedResourceSections.update((current) => {
+      const next = new Set(current);
+      if (next.has(section)) next.delete(section);
+      else next.add(section);
+      return next;
+    });
+  }
+
   private expandGroupForUrl(url: string): void {
     const path = (url.split(/[?#]/, 1)[0] || '/').replace(/\/+$/, '') || '/';
     const activeGroup = this.groups.find((group) =>
       group.items.some((item) => path === item.route || path.startsWith(`${item.route}/`)),
     );
-    if (activeGroup) this.setGroupExpanded(activeGroup.id, true);
+    if (activeGroup) {
+      this.setGroupExpanded(activeGroup.id, true);
+      const activeItem = activeGroup.items.find((item) => path === item.route)
+        ?? [...activeGroup.items]
+          .sort((a, b) => b.route.length - a.route.length)
+          .find((item) => path.startsWith(`${item.route}/`));
+      if (activeItem?.resourceSection) {
+        this.expandedResourceSections.update((current) => new Set(current).add(activeItem.resourceSection!));
+      }
+    }
   }
 }

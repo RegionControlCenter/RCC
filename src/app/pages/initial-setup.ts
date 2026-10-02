@@ -88,7 +88,7 @@ interface BeginResponse {
         }
       </section>
       <aside class="setup-context" aria-label="PolyON RCC 소개">
-        <div><p>Welcome to</p><h2>PolyON RCC</h2><span>CC1·CC2 Kubernetes 운영을 위한 통합 관리 Console</span></div>
+        <div><p>Welcome to</p><h2>PolyON RCC</h2><span>독립 클러스터 Kubernetes 운영 콘솔</span></div>
       </aside>
     </main>
   `,
