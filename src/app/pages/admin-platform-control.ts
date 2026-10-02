@@ -49,6 +49,14 @@ interface ChangeControlState {
   supplyChain: { repository: string; defaultBranch: string; protected: boolean; requiredApprovals: number; directPushEnabled: boolean; signedCommitsRequired: boolean; blockRejectedReviews: boolean } | null;
   recovery?: { available: boolean; reason?: string; generatedAt?: string | null; gitea?: RecoveryUnit };
 }
+interface GiteaRuntimeStatus {
+  generatedAt: string;
+  services: {
+    id: string; state: string; version: string | null; observedAt: string | null;
+    components: { desired: number; ready: number }[];
+    checks: { id: string; name: string; state: string; detail: string }[];
+  }[];
+}
 interface EvidenceRow {
   id: string; authority: EvidenceFilter; source: string; assertion: string; expected: string; observed: string;
   time: string | null; verdict: Verdict; detail: string; correlation: string;
@@ -75,7 +83,7 @@ interface JourneyStep { column: string; source: 'Supabase' | 'Gitea' | 'Kubernet
       @if (supabaseDown() || giteaDown()) {
         <div class="source-alerts" role="status">
           @if (supabaseDown()) { <p><strong>Supabase status unavailable</strong><span>{{ supabaseDown() }}</span></p> }
-          @if (giteaDown()) { <p><strong>Gitea status unavailable</strong><span>{{ giteaDown() }}</span></p> }
+          @if (giteaDown()) { <p><strong>Gitea 변경 통제 미구성</strong><span>{{ giteaDown() }}</span></p> }
         </div>
       }
 
@@ -138,7 +146,17 @@ interface JourneyStep { column: string; source: 'Supabase' | 'Gitea' | 'Kubernet
                   <div><dt>Management path</dt><dd [class]="statusClass(changeState.managementReady ? 'Ready' : 'Attention required')">{{ changeState.managementReady ? 'Ready' : 'Attention required' }}</dd></div>
                   <div><dt>Last observed change</dt><dd>{{ latestChangeLabel(changeState) }}</dd></div>
                 </dl>
-              } @else { <div class="panel-empty">Gitea 상태를 읽을 수 없습니다.</div> }
+              } @else if (giteaRuntime(); as runtime) {
+                <dl class="property-list">
+                  <div><dt>Gitea 서비스</dt><dd [class]="statusClass(runtime.state)">{{ runtime.state }}</dd></div>
+                  <div><dt>버전</dt><dd>{{ runtime.version || '확인되지 않음' }}</dd></div>
+                  <div><dt>구성 요소</dt><dd>{{ runtimeReady() }}/{{ runtimeDesired() }} Ready</dd></div>
+                  <div><dt>변경 통제</dt><dd [class]="statusClass('Not configured')">미구성 · 변경 요청 및 승인 증거 없음</dd></div>
+                </dl>
+                @for (check of runtime.checks; track check.id) {
+                  <div class="service-row"><span>{{ check.name }}</span><strong [class]="statusClass(check.state)">{{ check.state }}</strong><small>{{ check.detail }}</small></div>
+                }
+              } @else { <div class="panel-empty">Gitea 서비스 상태도 조회할 수 없습니다. 변경 통제 상태는 확인되지 않았습니다.</div> }
             </section>
           </div>
 
@@ -150,7 +168,7 @@ interface JourneyStep { column: string; source: 'Supabase' | 'Gitea' | 'Kubernet
               </div>
             }
             <div class="inspector-section"><h3>Sources of truth</h3><dl><div><dt>Data & identity</dt><dd>Supabase</dd></div><div><dt>Change declaration</dt><dd>Gitea</dd></div><div><dt>Runtime truth</dt><dd>Kubernetes observed state</dd></div></dl></div>
-            <div class="inspector-section"><h3>Connection state</h3><dl><div><dt>Supabase</dt><dd [class]="statusClass(supabase() ? 'Connected' : 'Unavailable')">{{ supabase() ? 'Connected' : 'Unavailable' }}</dd></div><div><dt>Gitea</dt><dd [class]="statusClass(gitea()?.ready ? 'Connected' : 'Unavailable')">{{ gitea()?.ready ? 'Connected' : 'Unavailable' }}</dd></div><div><dt>HIS Binding</dt><dd [class]="statusClass(hisBinding())">{{ hisBinding() }}</dd></div></dl></div>
+            <div class="inspector-section"><h3>Connection state</h3><dl><div><dt>Supabase</dt><dd [class]="statusClass(supabase() ? 'Connected' : 'Unavailable')">{{ supabase() ? 'Connected' : 'Unavailable' }}</dd></div><div><dt>Gitea 서비스</dt><dd [class]="statusClass(giteaRuntime()?.state || (gitea()?.ready ? 'Connected' : 'Unavailable'))">{{ giteaRuntime()?.state || (gitea()?.ready ? 'Connected' : 'Unavailable') }}</dd></div><div><dt>변경 통제</dt><dd [class]="statusClass(gitea()?.managementReady ? 'Ready' : 'Not configured')">{{ gitea()?.managementReady ? 'Ready' : 'Not configured' }}</dd></div><div><dt>HIS Binding</dt><dd [class]="statusClass(hisBinding())">{{ hisBinding() }}</dd></div></dl></div>
           </aside>
 
           <section class="timeline-panel">
@@ -231,6 +249,7 @@ export class AdminPlatformControl implements OnInit, OnDestroy {
   readonly selectedChangeId = signal('');
   readonly supabase = signal<SupabaseStatus | null>(null);
   readonly gitea = signal<ChangeControlState | null>(null);
+  readonly giteaRuntime = signal<GiteaRuntimeStatus['services'][number] | null>(null);
   readonly supabaseDown = signal('');
   readonly giteaDown = signal('');
   readonly busy = signal(false);
@@ -243,9 +262,11 @@ export class AdminPlatformControl implements OnInit, OnDestroy {
   readonly stageLabels = ['Request', 'Audit', 'Signed PR', 'Approval', 'Merge', 'Outbox', 'Observed'];
   readonly journeyLanes: JourneyStep['source'][] = ['Supabase', 'Gitea', 'Kubernetes'];
 
-  readonly lastChecked = computed(() => this.latestTime(this.supabase()?.meta.checkedAt, this.gitea()?.meta.checkedAt));
-  readonly serviceCount = computed(() => (this.supabase()?.components.length || 0) + (this.gitea() ? 1 : 0));
-  readonly readyServiceCount = computed(() => (this.supabase()?.components.filter((item) => item.ready).length || 0) + (this.gitea()?.ready ? 1 : 0));
+  readonly lastChecked = computed(() => this.latestTime(this.supabase()?.meta.checkedAt, this.gitea()?.meta.checkedAt, this.giteaRuntime()?.observedAt));
+  readonly serviceCount = computed(() => (this.supabase()?.components.length || 0) + (this.gitea() || this.giteaRuntime() ? 1 : 0));
+  readonly readyServiceCount = computed(() => (this.supabase()?.components.filter((item) => item.ready).length || 0) + (this.gitea()?.ready || this.giteaRuntime()?.state === 'Healthy' ? 1 : 0));
+  readonly runtimeReady = computed(() => this.giteaRuntime()?.components.reduce((total, item) => total + item.ready, 0) || 0);
+  readonly runtimeDesired = computed(() => this.giteaRuntime()?.components.reduce((total, item) => total + item.desired, 0) || 0);
   readonly inFlight = computed(() => { const value = this.gitea(); return value ? (value.byStatus['intent'] || 0) + (value.byStatus['authorized'] || 0) + (value.byStatus['committed'] || 0) : 0; });
   readonly overallVerdict = computed(() => !this.supabase() || !this.gitea()?.ready ? 'Attention' : (this.readyServiceCount() === this.serviceCount() ? 'Healthy' : 'Attention'));
   readonly recentChanges = computed(() => (this.gitea()?.changes || []).slice(0, 8));
@@ -272,7 +293,11 @@ export class AdminPlatformControl implements OnInit, OnDestroy {
   async refresh(silent = false): Promise<void> {
     if (!silent) this.busy.set(true);
     const load = async <T>(path: string): Promise<T> => { const response = await this.http.request(path, { cache: 'no-store' }); if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json() as Promise<T>; };
-    const [supabase, gitea] = await Promise.allSettled([load<SupabaseStatus>('/api/identity/supabase/status'), load<ChangeControlState>('/api/platform/gitea/status')]);
+    const [supabase, gitea, runtime] = await Promise.allSettled([
+      load<SupabaseStatus>('/api/identity/supabase/status'),
+      load<ChangeControlState>('/api/platform/gitea/status'),
+      load<GiteaRuntimeStatus>('/api/admin/bbss/status'),
+    ]);
     if (supabase.status === 'fulfilled') {
       this.supabase.set(supabase.value);
       this.supabaseDown.set('');
@@ -285,8 +310,9 @@ export class AdminPlatformControl implements OnInit, OnDestroy {
       this.giteaDown.set('');
     } else {
       this.gitea.set(null);
-      this.giteaDown.set(String(gitea.reason));
+      this.giteaDown.set('변경 요청·승인 데이터가 이 CC1 환경에 아직 구성되지 않았습니다. 아래에는 별도로 확인한 Gitea 서비스 상태를 표시합니다.');
     }
+    this.giteaRuntime.set(runtime.status === 'fulfilled' ? runtime.value.services.find((service) => service.id === 'gitea') || null : null);
     this.busy.set(false);
   }
 

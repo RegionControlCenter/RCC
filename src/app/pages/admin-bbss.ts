@@ -110,9 +110,9 @@ interface BbssStatus {
 }
 
 const PRODUCT_LOGO: Record<BbssService['id'], string> = {
-  supabase: 'https://cdn.statically.io/gh/openplatform-labs/images@main/logos/supabase-2.svg',
-  gitea: 'https://cdn.statically.io/gh/openplatform-labs/images@main/logos/gitea.svg',
-  beszel: 'https://cdn.statically.io/gh/openplatform-labs/images@main/logos/beszel-light.svg',
+  supabase: '/brand/services/supabase.svg',
+  gitea: '/brand/services/gitea.svg',
+  beszel: '/brand/services/beszel.svg',
 };
 
 /**

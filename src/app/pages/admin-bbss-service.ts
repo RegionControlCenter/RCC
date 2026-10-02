@@ -238,7 +238,7 @@ const PRODUCT = {
     description: 'RCC 인증·권한·업무 데이터·감사·객체 저장 권위의 가용성과 용량 근거입니다.',
     ownerRoute: '/manage/data-identity',
     ownerLabel: 'Data & Identity 운영 화면',
-    logo: 'https://cdn.statically.io/gh/openplatform-labs/images@main/logos/supabase-2.svg',
+    logo: '/brand/services/supabase.svg',
     logoAlt: 'Supabase',
   },
   gitea: {
@@ -247,7 +247,7 @@ const PRODUCT = {
     description: '선언형 변경 정본, 보호 브랜치, webhook과 reconcile 증거의 가용성입니다.',
     ownerRoute: '/manage/change-control',
     ownerLabel: 'Change Control 운영 화면',
-    logo: 'https://cdn.statically.io/gh/openplatform-labs/images@main/logos/gitea.svg',
+    logo: '/brand/services/gitea.svg',
     logoAlt: 'Gitea',
   },
   beszel: {
@@ -256,7 +256,7 @@ const PRODUCT = {
     description: '호스트 상태와 CPU·메모리·디스크·네트워크 시계열의 수집 신선도입니다.',
     ownerRoute: '/cc/cc2/hosts',
     ownerLabel: 'Linux Host Metrics 화면',
-    logo: 'https://cdn.statically.io/gh/openplatform-labs/images@main/logos/beszel-light.svg',
+    logo: '/brand/services/beszel.svg',
     logoAlt: 'Beszel',
   },
 } as const;
