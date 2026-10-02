@@ -12,7 +12,7 @@
   "designSystem": "clarity",
   "renderMode": "esm",
   "entry": "entry.js",
-  "entrySha256": "c3c38175db728ecd104d98268589205033255ebbe2cb3371b58819dabc3a0b1f",
+  "entrySha256": "da0d026b28d84ffeb299d03ebff42194cde1ea57847fcd3702dd8c593ed18cf9",
   "permissions": [
     "page:register",
     "api:proxy"

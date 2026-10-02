@@ -509,6 +509,14 @@ async function renderFleetList(list) {
   }
 }
 
+test('a single host uses the full-width detail without a duplicate fleet list', async () => {
+  const rendered = await renderFleetList({
+    items: fleetOf(1), truncated: false, limit: 200, generatedAt: '2026-08-01T12:00:00.000Z',
+  });
+  assert.doesNotMatch(rendered, /Fleet \(1\)/);
+  assert.match(rendered, /node-a|node-000/, 'the selected host detail remains visible');
+});
+
 test('a fleet cut off at the page bound says so instead of counting up to it', async () => {
   // The API stops at 200 and reports truncated. Rendering a bare "Fleet (200)"
   // makes a cut-off page indistinguishable from a region that has exactly 200

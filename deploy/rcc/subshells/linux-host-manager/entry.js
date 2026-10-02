@@ -503,6 +503,7 @@ function styleText() {
   return `
     ${ELEMENT_TAG} { display: block; }
     ${ELEMENT_TAG} .os-host-layout { display: grid; grid-template-columns: minmax(18rem, 24rem) 1fr; gap: 1rem; align-items: start; }
+    ${ELEMENT_TAG} .os-host-layout--single { grid-template-columns: minmax(0, 1fr); }
     ${ELEMENT_TAG} .os-host-card { border: 1px solid var(--clr-color-neutral-400, #cccccc); border-radius: 0.15rem; padding: 0.75rem; background: var(--clr-global-app-background, #fafafa); }
     ${ELEMENT_TAG} .os-host-row { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0.25rem; border-bottom: 1px solid var(--clr-color-neutral-300, #e8e8e8); cursor: pointer; }
     ${ELEMENT_TAG} .os-host-row:last-child { border-bottom: none; }
@@ -1005,8 +1006,9 @@ function createElementClass(ctx) {
         return;
       }
 
-      const layout = el('div', 'os-host-layout');
-      layout.appendChild(this.renderFleet());
+      const showFleet = this._hosts.length !== 1 || this._fleetTruncated;
+      const layout = el('div', showFleet ? 'os-host-layout' : 'os-host-layout os-host-layout--single');
+      if (showFleet) layout.appendChild(this.renderFleet());
       layout.appendChild(this.renderDetail());
       this.appendChild(layout);
     }
