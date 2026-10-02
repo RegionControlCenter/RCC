@@ -11,10 +11,17 @@ function kubernetesConsoleMatcher(segments: UrlSegment[]): UrlMatchResult | null
   if (
     segments.length < 3
     || segments[0].path !== 'cc'
-    || !/^[a-z0-9-]+$/.test(segments[1].path)
+    || segments[1].path !== 'cc1'
     || segments[2].path !== 'kubernetes'
   ) return null;
   return { consumed: segments, posParams: { ccId: segments[1] } };
+}
+
+function cc1FeatureMatcher(feature: string) {
+  return (segments: UrlSegment[]): UrlMatchResult | null =>
+    segments.length > 0 && segments[0].path === feature
+      ? { consumed: segments }
+      : null;
 }
 
 /**
@@ -54,6 +61,19 @@ function pluginHostMatcher(segments: UrlSegment[]): UrlMatchResult | null {
 export const routes: Routes = [
   { path: '', component: RccOverviewPage, canActivate: [authenticatedGuard] },
   { path: 'me', component: MyInfo },
+  {
+    path: 'cc',
+    component: AdminLayout,
+    canActivate: [authenticatedGuard],
+    children: [
+      { matcher: cc1FeatureMatcher('kubernetes'), component: KubernetesConsolePage },
+      {
+        matcher: cc1FeatureMatcher('hosts'),
+        component: PluginHost,
+        data: { pluginId: 'linux-host-manager' },
+      },
+    ],
+  },
   {
     matcher: kubernetesConsoleMatcher,
     component: KubernetesConsolePage,

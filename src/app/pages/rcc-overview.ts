@@ -10,36 +10,27 @@ import { ClarityModule } from '@clr/angular';
     <div class="rcc-overview">
       <section class="hero">
         <p class="eyebrow">PolyON Region Control Center</p>
-        <h1>CC1·CC2 통합 운영</h1>
-        <p>Supabase 신원과 Gitea 변경 통제를 유지하면서 각 Control Center의 현재 상태를 한곳에서 확인합니다.</p>
+        <h1>CC1 운영</h1>
+        <p>CC1 서비스 현황과 콘솔 관리 기능을 이 클러스터에서 독립적으로 확인합니다.</p>
       </section>
 
       <section aria-labelledby="control-centers-title">
-        <h2 id="control-centers-title">Control Centers</h2>
+        <h2 id="control-centers-title">콘솔 관리</h2>
         <div class="cards">
           <article class="card">
             <div class="card-block">
               <div class="card-title-row">
-                <h3>CC2</h3>
-                <span class="label label-success">연결 대상</span>
+                <h3>CC1</h3>
+                <span class="label label-success">연결됨</span>
               </div>
-              <p>CC2 Kubernetes와 Linux 호스트 상태를 한 지역 문맥에서 조회합니다.</p>
+              <p>CC1 Kubernetes와 Linux 호스트 상태를 이 클러스터에서 조회합니다.</p>
               <div class="card-actions">
-                <a class="btn btn-sm btn-primary" routerLink="/cc/cc2/kubernetes">Kubernetes</a>
-                <a class="btn btn-sm btn-outline" routerLink="/cc/cc2/hosts">Linux 호스트</a>
+                <a class="btn btn-sm btn-primary" routerLink="/cc/kubernetes">Kubernetes</a>
+                <a class="btn btn-sm btn-outline" routerLink="/cc/hosts">Linux 호스트</a>
               </div>
             </div>
           </article>
 
-          <article class="card is-disabled" aria-disabled="true">
-            <div class="card-block">
-              <div class="card-title-row">
-                <h3>CC1</h3>
-                <span class="label">후속 연결</span>
-              </div>
-              <p>CC2 인수 검증 뒤 같은 계약으로 연결합니다.</p>
-            </div>
-          </article>
         </div>
       </section>
 

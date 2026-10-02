@@ -21,7 +21,7 @@ export class K8sService {
 
   private controlCenterId(): string {
     const match = window.location.pathname.match(/^\/cc\/([a-z0-9-]+)\/kubernetes(?:\/|$)/);
-    return match?.[1] || 'cc2';
+    return match?.[1] || 'cc1';
   }
 
   private base(): string {

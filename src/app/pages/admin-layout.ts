@@ -10,6 +10,7 @@ import Layers16 from '@carbon/icons/es/layers/16';
 import Activity16 from '@carbon/icons/es/activity/16';
 import Application16 from '@carbon/icons/es/application/16';
 import Dashboard16 from '@carbon/icons/es/dashboard/16';
+import Kubernetes16 from '@carbon/icons/es/kubernetes/16';
 import HybridNetworking16 from '@carbon/icons/es/hybrid-networking/16';
 import { ManageCapabilityService, ManageFeature } from '../core/manage-capability.service';
 
@@ -213,6 +214,8 @@ export class AdminLayout {
   readonly expandedGroups = signal<ReadonlySet<string>>(new Set());
   readonly directItems: readonly AdminDirectItem[] = [
     { label: '개요', route: '/manage', icon: Dashboard16 },
+    { label: 'Kubernetes', route: '/cc/kubernetes', icon: Kubernetes16 },
+    { label: 'Linux 호스트', route: '/cc/hosts', icon: HybridNetworking16 },
     {
       label: 'Console Extensions',
       route: '/manage/extensions',

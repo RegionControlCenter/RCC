@@ -17,17 +17,20 @@ async function navigationContract() {
   return import(`${url}?navigation-contract=${Date.now()}`);
 }
 
-test('Linux Host Manager menu keeps the selected control-center context', async () => {
+test('CC1 host navigation stays local and retains legacy regional parsing', async () => {
   const { controlCenterIdFromUrl, navigationForPlugin, routeForPlugin } =
     await navigationContract();
 
   assert.equal(controlCenterIdFromUrl('/cc/cc2/kubernetes/pods?namespace=default'), 'cc2');
   assert.equal(controlCenterIdFromUrl('/cc/region-7/hosts#updates'), 'region-7');
   assert.equal(controlCenterIdFromUrl('/p/linux-host-manager'), null);
+  assert.equal(controlCenterIdFromUrl('/cc/kubernetes'), null);
+  assert.equal(controlCenterIdFromUrl('/cc/hosts'), null);
   assert.equal(controlCenterIdFromUrl('/cc/CC2/hosts'), null);
 
   assert.equal(routeForPlugin('linux-host-manager', 'region-7'), '/cc/region-7/hosts');
-  assert.equal(routeForPlugin('linux-host-manager', '../unsafe'), '/cc/cc2/hosts');
+  assert.equal(routeForPlugin('linux-host-manager', 'cc1'), '/cc/hosts');
+  assert.equal(routeForPlugin('linux-host-manager', '../unsafe'), '/cc/hosts');
   assert.equal(routeForPlugin('ordinary-plugin', 'region-7'), '/p/ordinary-plugin');
 
   assert.deepEqual(
@@ -44,8 +47,9 @@ test('Linux Host Manager menu keeps the selected control-center context', async 
   );
 });
 
-test('Main Shell, search, home, and Extension status use one regional navigation contract', () => {
+test('CC1 observability navigation belongs to Console Management', () => {
   const shell = read('src/app/os/os-shell.ts');
+  const admin = read('src/app/pages/admin-layout.ts');
   const search = read('src/app/core/search.service.ts');
   const landing = read('src/app/pages/landing.ts');
   const overview = read('src/app/pages/rcc-overview.ts');
@@ -54,16 +58,19 @@ test('Main Shell, search, home, and Extension status use one regional navigation
   const entry = read('deploy/rcc/subshells/linux-host-manager/entry.js');
 
   assert.match(shell, /navigationForPlugin\(p, controlCenterId\)/);
-  assert.match(shell, /`\/cc\/\$\{controlCenterId\}\/kubernetes`/);
+  assert.doesNotMatch(shell, /label: 'Kubernetes'/);
+  assert.match(admin, /label: 'Kubernetes', route: '\/cc\/kubernetes'/);
+  assert.match(admin, /label: 'Linux 호스트', route: '\/cc\/hosts'/);
   assert.match(shell, /private controlCenter = inject\(ControlCenterContextService\)/);
   assert.doesNotMatch(shell, /os-plugin-badge/);
 
   assert.match(search, /navigationForPlugin\(p, this\.controlCenter\.id\(\)\)/);
   assert.match(landing, /navigationForPlugin\(p, this\.controlCenter\.id\(\)\)/);
-  assert.match(overview, /routerLink="\/cc\/cc2\/hosts"/);
+  assert.match(overview, /routerLink="\/cc\/hosts"/);
   assert.match(extensions, /this\.controlCenter\.pluginRoute\(r\.name\)/);
 
   assert.match(routes, /data: \{ pluginId: 'linux-host-manager' \}/);
+  assert.match(routes, /path: 'cc',[\s\S]*?component: AdminLayout,[\s\S]*?cc1FeatureMatcher\('kubernetes'\)/);
   assert.match(entry, /title: 'Linux 호스트'/);
   assert.match(entry, /navBand: '운영'/);
 });

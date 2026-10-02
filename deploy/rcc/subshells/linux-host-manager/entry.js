@@ -697,6 +697,7 @@ function createElementClass(ctx) {
     }
 
     _resolveControlCenterId() {
+      if (/^\/cc\/hosts(?:\/|$)/.test(window.location.pathname)) return 'cc1';
       // Main Shell의 사용자 메뉴는 /cc/<region>/hosts 안정 별칭을 사용한다.
       // 오래된 /p/linux-host-manager 북마크처럼 지역이 없는 경로에서는
       // 권한이 있는 지역을 추측하지 않는다.

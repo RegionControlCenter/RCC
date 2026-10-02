@@ -38,12 +38,15 @@ export class ControlCenterContextService {
     } catch {
       // sessionStorage를 사용할 수 없는 브라우저에서도 기본 지역으로 안전하게 시작한다.
     }
-    return fromRouter ?? fromLocation ?? fromSession ?? DEFAULT_CONTROL_CENTER_ID;
+    // CC1 is a standalone RCC. Old browser session storage and historical CC2
+    // deep links must not select a different cluster inside this deployment.
+    return [fromRouter, fromLocation, fromSession].find((id) => id === 'cc1')
+      ?? DEFAULT_CONTROL_CENTER_ID;
   }
 
   private capture(url: string): void {
     const next = controlCenterIdFromUrl(url);
-    if (!next || next === this.id()) return;
+    if (next !== 'cc1' || next === this.id()) return;
     this.id.set(next);
     try {
       sessionStorage.setItem(SESSION_KEY, next);

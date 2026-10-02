@@ -412,10 +412,10 @@ export class OsShell {
     const aclBands = new Set(this.psp.all.flatMap((w) => w.bands)); // ACL에 정의된 밴드(역할 게이트 대상)
 
     // 밴드 → 항목 수집(하드코딩 빈 밴드 없음 — native + 등록 플러그인에서만)
-    const byBand = new Map<string, NavItem[]>([
-      ['운영', [{ path: `/cc/${controlCenterId}/kubernetes`, label: 'Kubernetes' }]],
-    ]);
+    const byBand = new Map<string, NavItem[]>();
     for (const p of this.ext.pages()) {
+      // 관측 화면은 콘솔 관리의 보조 메뉴가 소유한다.
+      if (p.id === 'linux-host-manager') continue;
       const target = navigationForPlugin(p, controlCenterId);
       if (trees[p.id]) {
         if (!byBand.has(target.band)) byBand.set(target.band, []); // 트리만 기여하는 밴드도 등장
@@ -447,7 +447,7 @@ export class OsShell {
     const trees = this.ext.navTrees();
     return this.ext
       .pages()
-      .filter((p) => canonicalNavBand(p.navBand) === band && trees[p.id])
+      .filter((p) => p.id !== 'linux-host-manager' && canonicalNavBand(p.navBand) === band && trees[p.id])
       .flatMap((p) => trees[p.id]);
   }
 }

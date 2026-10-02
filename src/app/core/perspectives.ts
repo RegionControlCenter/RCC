@@ -1,4 +1,4 @@
-export const DEFAULT_CONTROL_CENTER_ID = 'cc2';
+export const DEFAULT_CONTROL_CENTER_ID = 'cc1';
 
 const CONTROL_CENTER_ID_RE = /^[a-z0-9-]+$/;
 
@@ -34,6 +34,7 @@ export interface PluginNavigationTarget {
 /** URL 안의 `/cc/<id>/...` 문맥만 허용한다. 임의 문자열은 제어센터 ID가 될 수 없다. */
 export function controlCenterIdFromUrl(url: string): string | null {
   const pathname = String(url || '').split(/[?#]/, 1)[0];
+  if (/(?:^|\/)cc\/(?:kubernetes|hosts)(?:\/|$)/.test(pathname)) return null;
   const match = /(?:^|\/)cc\/([a-z0-9-]+)(?:\/|$)/.exec(pathname);
   return match && CONTROL_CENTER_ID_RE.test(match[1]) ? match[1] : null;
 }
@@ -62,7 +63,7 @@ export function routeForPlugin(id: string, controlCenterId = DEFAULT_CONTROL_CEN
     const ccId = CONTROL_CENTER_ID_RE.test(controlCenterId)
       ? controlCenterId
       : DEFAULT_CONTROL_CENTER_ID;
-    return `/cc/${ccId}/hosts`;
+    return ccId === 'cc1' ? '/cc/hosts' : `/cc/${ccId}/hosts`;
   }
   return `/p/${id}`;
 }

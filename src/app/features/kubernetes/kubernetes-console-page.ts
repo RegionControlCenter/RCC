@@ -198,16 +198,13 @@ export class KubernetesConsolePage implements OnDestroy {
     }
   }
 
-  // RCC 공유 URL: `/cc/<ccId>/kubernetes/<resource>`.
+  // CC1 전용 RCC의 단일 클러스터 경로: `/cc/kubernetes/<resource>`.
   private currentControlCenterId(): string {
-    const parts = window.location.pathname.split('/').filter(Boolean);
-    const ccIndex = parts.indexOf('cc');
-    const id = ccIndex >= 0 ? parts[ccIndex + 1] : '';
-    return /^[a-z0-9-]+$/.test(id) ? id : 'cc2';
+    return 'cc1';
   }
 
   private basePath(): string {
-    return `/cc/${this.currentControlCenterId()}/kubernetes`;
+    return '/cc/kubernetes';
   }
 
   /** RCC 경로 중 `kubernetes` 뒤의 리소스 세그먼트만 취한다. */
