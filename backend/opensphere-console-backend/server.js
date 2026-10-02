@@ -483,7 +483,7 @@ async function verifyAuthed(req) {
     try {
       return await verifySupabaseToken(match[1]);
     } catch (error) {
-      if (RCC_AUTH_MODE !== 'okta' || error?.msg !== 'operator inactive or unknown') throw error;
+      if (!['okta', 'hybrid'].includes(RCC_AUTH_MODE) || error?.msg !== 'operator inactive or unknown') throw error;
       await provisionOktaAdministrator(match[1]);
       return verifySupabaseToken(match[1]);
     }
@@ -2275,13 +2275,13 @@ function bootstrapInput(body) {
 }
 
 async function bootstrapStatus() {
-  if (RCC_AUTH_MODE === 'okta') return { state: 'complete' };
+  if (RCC_AUTH_MODE === 'okta' || RCC_AUTH_MODE === 'hybrid') return { state: 'complete' };
   const operators = await listOperators();
   return { state: operators.length ? 'complete' : 'required' };
 }
 
 async function bootstrapInitialOperator(body) {
-  if (RCC_AUTH_MODE === 'okta') throw { code: 403, msg: 'local administrator bootstrap disabled for Okta' };
+  if (RCC_AUTH_MODE === 'okta' || RCC_AUTH_MODE === 'hybrid') throw { code: 403, msg: 'public administrator bootstrap disabled' };
   if ((await listOperators()).length) throw { code: 409, msg: 'setup complete' };
   const input = bootstrapInput(body);
   const created = await createAuthUser(input.email, input.displayName, input);
@@ -2334,7 +2334,9 @@ async function provisionOktaAdministrator(token) {
   }
   // Initial enrollment is deliberately single-user and fail-closed. A second
   // operator can only be granted via the existing governed administrator flow.
-  if ((await listOperators()).length) throw { code: 403, msg: 'Okta administrator enrollment closed' };
+  if (RCC_AUTH_MODE === 'okta' && (await listOperators()).length) {
+    throw { code: 403, msg: 'Okta administrator enrollment closed' };
+  }
   const adminRole = (await listRoles()).find((role) => role.code === SUPABASE_BACKEND_ROLE);
   if (!adminRole?.id) throw { code: 503, msg: `canonical role missing: ${SUPABASE_BACKEND_ROLE}` };
   await upsertOperator(claims.sub, OKTA_ADMIN_EMAIL, true);
@@ -3159,8 +3161,8 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, await bootstrapStatus());
     }
     if (p === '/api/identity/bootstrap' && req.method === 'POST') {
-      if (RCC_AUTH_MODE === 'okta') {
-        return json(res, 403, { error: 'local administrator bootstrap disabled for Okta' });
+      if (RCC_AUTH_MODE === 'okta' || RCC_AUTH_MODE === 'hybrid') {
+        return json(res, 403, { error: 'public administrator bootstrap disabled' });
       }
       return json(res, 201, await bootstrapInitialOperator(await readBody(req)));
     }

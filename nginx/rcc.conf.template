@@ -136,6 +136,13 @@ server {
         proxy_set_header X-OS-Correlation-ID $rcc_correlation_id;
     }
 
+    # CC1 permits local password login alongside Okta, but account creation
+    # is operator-managed. OAuth first-login must remain enabled in GoTrue;
+    # direct public email signup is blocked at the edge.
+    location ^~ /auth/v1/signup {
+        return 403;
+    }
+
     location ^~ /auth/v1/ {
         set $auth polyon-supabase-auth.polyon-rcc-data.svc.cluster.local;
         rewrite ^/auth/v1/(.*)$ /$1 break;

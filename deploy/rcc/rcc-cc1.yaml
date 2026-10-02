@@ -187,7 +187,7 @@ spec:
           env:
             - { name: APP_VERSION, value: "0.1.0-cc1" }
             - { name: AUTH_PROVIDER, value: supabase }
-            - { name: RCC_AUTH_MODE, value: okta }
+            - { name: RCC_AUTH_MODE, value: hybrid }
             - name: OKTA_ADMIN_EMAIL
               valueFrom:
                 secretKeyRef: { name: polyon-rcc-okta, key: admin-email }

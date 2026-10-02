@@ -10,12 +10,13 @@ import { AuthService } from '../core/auth.service';
     <main><section><p class="eyebrow">OPENSPHERE CONSOLE</p><h1>{{ auth.mfaRequired() ? '추가 인증' : '로그인' }}</h1>
       <p>{{ auth.mfaRequired() ? '인증 앱의 현재 6자리 코드를 입력하세요.' : 'Console 운영자 계정으로 로그인하세요.' }}</p>
       @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
-      @if (auth.oktaMode) {
-        <button type="button" (click)="auth.loginWithOkta()">Okta로 로그인</button>
-      } @else if (!auth.mfaRequired()) {
+      @if (!auth.mfaRequired()) {
         <form (ngSubmit)="submit()"><label>이메일<input name="email" type="email" [(ngModel)]="email" autocomplete="username" required></label>
           <label>비밀번호<input name="password" type="password" [(ngModel)]="password" autocomplete="current-password" required></label>
           <button type="submit" [disabled]="working()">{{ working() ? '로그인 중…' : '로그인' }}</button></form>
+        @if (auth.oktaMode) {
+          <button class="secondary" type="button" (click)="auth.loginWithOkta()" [disabled]="working()">Okta로 로그인</button>
+        }
       } @else {
         <form (ngSubmit)="submitMfa()">
           <label>인증 코드<input name="totp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" [(ngModel)]="totp" required autofocus></label>

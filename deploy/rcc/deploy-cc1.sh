@@ -208,7 +208,6 @@ sed \
   -e "s#__OPENSPHERE_STORAGE_CLASS__#local-path#g" \
   -e "s#__OPENSPHERE_CONSOLE_URL__#https://${domain}#g" \
   -e 's/name: GOTRUE_DISABLE_SIGNUP, value: "true"/name: GOTRUE_DISABLE_SIGNUP, value: "false"/' \
-  -e 's/name: GOTRUE_EXTERNAL_EMAIL_ENABLED, value: "true"/name: GOTRUE_EXTERNAL_EMAIL_ENABLED, value: "false"/' \
   -e 's#docker.io/supabase/postgres:17.6.1.136#docker.io/supabase/postgres@sha256:f371b5f3f2ac0a05703f33d6e6134515fb2498cab708fb948a0aeb7481467c00#g' \
   -e 's#docker.io/supabase/gotrue:v2.189.0#docker.io/supabase/gotrue@sha256:385184459f57569c54c25209f51f3b2be99ddd7c4ce9e3555b5d3eea8447b7cf#g' \
   -e 's#docker.io/postgrest/postgrest:v14.12#docker.io/postgrest/postgrest@sha256:54000f24847d01a2c2302e0041cf0618b875c57fb48507d743cfa9aaa50bf43c#g' \
@@ -254,8 +253,9 @@ END
 SQL
 k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
   'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1' <"$tmp/roles.sql"
+sed -e "s/('cc2', 'CC2'/('cc1', 'CC1'/" "$here/supabase-baseline.sql" >"$tmp/supabase-baseline-cc1.sql"
 k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
-  'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1' <"$here/supabase-baseline.sql"
+  'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1' <"$tmp/supabase-baseline-cc1.sql"
 
 # The Supabase image owns its service roles and may finish its own first-boot
 # role reconciliation after PostgreSQL first reports Ready. Set and verify the
