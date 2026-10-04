@@ -4,9 +4,9 @@
  * Read-only Manual API for the RCC minimal deployment.
  *
  * The Console Manual UI (`src/app/core/manual.service.ts`) consumes four
- * endpoints. In the full platform they are served by the OAA Gateway from
- * PostgreSQL. RCC deliberately does not run that gateway, and adding it would
- * mean a second control plane and a second database.
+ * endpoints. They were formerly served by the (now removed) OAA Gateway from
+ * PostgreSQL; the Console Backend serves them from the release-generated seed
+ * in backend/manual-seeds, without a second control plane or database.
  *
  * This module serves the same four endpoints, with the same response shapes,
  * from the release-generated seed file. It is strictly read-only:

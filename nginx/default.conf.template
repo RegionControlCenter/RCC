@@ -95,29 +95,18 @@ server {
         proxy_read_timeout 30s;
     }
 
-    # OAA credential administration is a Console Backend policy/audit write.
-    # Keep this more-specific location ahead of the read-only Gateway proxy so
-    # create/rotate/delete never enter the Gateway's forbidden mutation path.
-    location ^~ /api/oaa/admin/llm-keys {
+    # RCC AI agent: chat is a server-sent event stream, so buffering is off
+    # and the read timeout covers a full agent turn. Identity headers are
+    # cleared; the backend re-derives the actor from the Supabase bearer.
+    location ^~ /api/agent/ {
         set $console_backend_upstream opensphere-console-backend.opensphere-console.svc.cluster.local;
         proxy_pass http://$console_backend_upstream:8080$request_uri;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 330s;
+        proxy_set_header Connection "";
         proxy_set_header X-Forwarded-Host $host;
-        proxy_set_header X-OpenSphere-User "";
-        proxy_set_header X-OpenSphere-Actor "";
-        proxy_set_header X-OS-Id-Token "";
-        proxy_set_header Authorization $http_authorization;
-        proxy_set_header X-OS-Correlation-ID $os_correlation_id;
-    }
-
-    # OAA Core (Manual + OAA assistant) is Main Shell native. Same-origin proxy
-    # to the Supabase-backed in-cluster gateway. The gateway verifies the
-    # Supabase Console bearer token, so the
-    # spoofable identity headers are cleared here exactly like every other same-origin proxy above;
-    # actor identity is only ever reconstructed from the verified token. /healthz and /readyz are
-    # deliberately NOT exposed through this proxy — they remain in-cluster-only probe targets.
-    location /api/oaa/ {
-        set $oaa_gateway_upstream opensphere-console-oaa-gateway.opensphere-console.svc.cluster.local;
-        proxy_pass http://$oaa_gateway_upstream:8080$request_uri;
         proxy_set_header X-OpenSphere-User "";
         proxy_set_header X-OpenSphere-Actor "";
         proxy_set_header X-OS-Id-Token "";
@@ -164,17 +153,18 @@ server {
     }
 
     # Avoid nginx's implicit directory redirect (which previously pointed at
-    # the retired :8443 auth host). The Manual Registry is owned by OAA.
+    # the retired :8443 auth host). The Manual reader is served by the Console
+    # Backend from the release-generated seed (backend/manual-seeds).
     location = /api/manual {
-        set $oaa_gateway_upstream opensphere-console-oaa-gateway.opensphere-console.svc.cluster.local;
-        proxy_pass http://$oaa_gateway_upstream:8080/api/manual/sources;
+        set $console_backend_upstream opensphere-console-backend.opensphere-console.svc.cluster.local;
+        proxy_pass http://$console_backend_upstream:8080/api/manual/sources;
         proxy_set_header Authorization $http_authorization;
         proxy_set_header X-OS-Correlation-ID $os_correlation_id;
     }
 
     location /api/manual/ {
-        set $oaa_gateway_upstream opensphere-console-oaa-gateway.opensphere-console.svc.cluster.local;
-        proxy_pass http://$oaa_gateway_upstream:8080$request_uri;
+        set $console_backend_upstream opensphere-console-backend.opensphere-console.svc.cluster.local;
+        proxy_pass http://$console_backend_upstream:8080$request_uri;
         proxy_set_header X-OpenSphere-User "";
         proxy_set_header X-OpenSphere-Actor "";
         proxy_set_header X-OS-Id-Token "";

@@ -91,15 +91,14 @@ roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: opensphere-con
 subjects:
   - { kind: ServiceAccount, name: opensphere-console-backend, namespace: opensphere-console }
 ---
-# OAA provider credential custody. The Console Backend is the authenticated
-# policy/audit enforcement point; its code allowlists only `oaa-llm-<id>`
-# Secrets carrying the OAA label. Provider credentials are isolated from every
-# Console runtime/auth/TLS Secret; the OAA Gateway remains a read-only consumer.
+# Legacy OAA provider credential custody is retired (the RCC AI agent keeps
+# its LLM key in polyon-rcc-agent/polyon-agent-llm). The Role name is retained
+# with no rules so a normal apply revokes the former Secret custody; delete
+# the opensphere-oaa-credentials namespace once its Secrets are reviewed.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata: { name: opensphere-console-backend-oaa-credentials, namespace: opensphere-oaa-credentials }
-rules:
-  - { apiGroups: [""], resources: ["secrets"], verbs: ["get", "list", "create", "patch", "update", "delete"] }
+rules: []
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -136,11 +135,6 @@ spec:
             - { name: APP_VERSION, value: "0.8.0-oaa-recovery-owner" }
             # fetch(kube API / secret read)가 kube CA 신뢰하도록
             - { name: NODE_EXTRA_CA_CERTS, value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt }
-            - { name: OAA_NAMESPACE, value: opensphere-console }
-            - { name: OAA_KEY_NAMESPACE, value: opensphere-oaa-credentials }
-            - { name: OAA_EMBED_DIM, value: "1536" }
-            - { name: OAA_ALLOWED_NAMESPACES, value: "opensphere-console,opensphere-console-data,opensphere-console-change" }
-            - { name: OAA_SCALE_MAX, value: "10" }
             - { name: DUPA_CONTROL_URL, value: "http://opensphere-console-dupa-controller.opensphere-console.svc.cluster.local:8080" }
             # ADR-006 canonical runtime mode.
             - { name: AUTH_PROVIDER, value: supabase }
@@ -160,14 +154,14 @@ spec:
             - { name: SUPABASE_REST_URL, value: "http://opensphere-supabase-rest.opensphere-console-data.svc.cluster.local:3000" }
             - { name: SUPABASE_STORAGE_URL, value: "http://opensphere-supabase-storage.opensphere-console-data.svc.cluster.local:5000" }
             # Declarative Change Authority. Values are projected only into the
-            # Console Backend; browser, OAA and Gitea repository contents never
+            # Console Backend; browser, agents and Gitea repository contents never
             # receive this scoped token or the webhook/reconciler credentials.
             - { name: GITEA_URL, value: "http://opensphere-gitea.opensphere-console-change.svc.cluster.local:3000" }
             - { name: GITEA_ORGANIZATION, value: opensphere }
             - { name: GITEA_REPOSITORY, value: platform-declarations }
             - { name: GITEA_DEFAULT_BRANCH, value: main }
-            - { name: GITEA_RECONCILER_NAME, value: oaa-governed-adapter }
-            - { name: GITEA_RECONCILER_NAMES, value: "oaa-governed-adapter,ceph-prerequisite-reconciler" }
+            - { name: GITEA_RECONCILER_NAME, value: opensphere-declaration-reconciler }
+            - { name: GITEA_RECONCILER_NAMES, value: "opensphere-declaration-reconciler,ceph-prerequisite-reconciler" }
             - { name: GITEA_CHANGE_REQUIRE_AAL2, value: "true" }
             - { name: GITEA_REQUIRE_VERIFIED_MERGE, value: "true" }
             - name: GITEA_TOKEN

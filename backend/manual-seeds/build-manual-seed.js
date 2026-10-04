@@ -2,10 +2,11 @@ const fs = require('fs');
 const path = require('path');
 const { createHash } = require('crypto');
 
+// The seed and its builder live together in backend/manual-seeds; the Console
+// Backend image copies the generated JSON (see its Dockerfile).
 const scriptDir = __dirname;
-const gatewayRoot = path.resolve(scriptDir, '..');
-const consoleRoot = path.resolve(gatewayRoot, '..', '..');
-const outPath = path.join(gatewayRoot, 'manual-seeds', 'opensphere-core-manuals.json');
+const consoleRoot = path.resolve(scriptDir, '..', '..');
+const outPath = path.join(scriptDir, 'opensphere-core-manuals.json');
 
 function fail(lines) {
   console.error('[manual-seed] refusing to write a seed:');

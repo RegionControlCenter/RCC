@@ -1185,7 +1185,7 @@ ProtectSystem=full
     // title and every assertion passed. What has to be guarded is the title
     // operators are actually served, which is this.
     name: 'seed: the manual title stops following the document',
-    file: 'backend/opensphere-console-oaa-gateway/manual-seeds/opensphere-core-manuals.json',
+    file: 'backend/manual-seeds/opensphere-core-manuals.json',
     from: `      "title": "RCC Linux Host Control (Stage 1-5 + 운영 기능 단위)",`,
     to: `      "title": "RCC Linux Host Control (Stage 1-4)",`,
     test: NODE('backend/opensphere-console-backend/manual-api.test.js'),
@@ -1198,7 +1198,7 @@ ProtectSystem=full
     // fixed path inside the repository and no test can run it without
     // overwriting the committed seed.
     name: 'seed: the bundle version goes back to wall-clock time',
-    file: 'backend/opensphere-console-oaa-gateway/manual-seeds/opensphere-core-manuals.json',
+    file: 'backend/manual-seeds/opensphere-core-manuals.json',
     // Anchored on the prefix, not the digest. The digest changes whenever any
     // document does, so an anchor carrying it would rot on the next manual edit
     // and be reported as ANCHOR NOT FOUND — the exact failure this sweep was
@@ -1209,7 +1209,7 @@ ProtectSystem=full
   },
   {
     name: 'seed: the update date stops following the newest document',
-    file: 'backend/opensphere-console-oaa-gateway/manual-seeds/opensphere-core-manuals.json',
+    file: 'backend/manual-seeds/opensphere-core-manuals.json',
     // Same reasoning: anchored on the century rather than on today's value.
     from: `  "updatedAt": "20`,
     to: `  "updatedAt": "19`,
@@ -1250,7 +1250,7 @@ ProtectSystem=full
   },
   {
     name: 'seed: provenance records the machine the build ran on',
-    file: 'backend/opensphere-console-oaa-gateway/manual-seeds/opensphere-core-manuals.json',
+    file: 'backend/manual-seeds/opensphere-core-manuals.json',
     from: `    "basePath": "opensphere-platform-root",`,
     to: `    "basePath": "/Users/someone/checkout",`,
     test: NODE('backend/dupa-control/manual-seed-freshness.test.js'),

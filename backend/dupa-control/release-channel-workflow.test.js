@@ -24,7 +24,7 @@ test('edge workflow triggers on every source that changes the released manifests
   const requiredPaths = [
     'backend/supabase/**',
     'backend/gitea/**',
-    'backend/oaa-governed-adapter/**',
+    'backend/manual-seeds/**',
     'backend/notification-dispatcher/**',
     'backend/recovery/**',
     'deploy/**',
@@ -41,15 +41,14 @@ test('edge workflow triggers on every source that changes the released manifests
   assert.doesNotMatch(workflow, /opensphere-cbs-/);
   assert.match(workflow, /image: opensphere-console-gitea/);
   assert.match(workflow, /context: OpenSphere-console\/backend\/gitea\/image/);
-  assert.match(workflow, /image: opensphere-oaa-governed-adapter/);
+  // Legacy OAA images were retired together with their sources.
+  assert.doesNotMatch(workflow, /oaa-gateway|oaa-governed-adapter|oaaGateway|oaaGovernedAdapter/);
   const componentKeyBlocks = [...workflow.matchAll(/component_keys=\(\s*([\s\S]*?)\s*\)/g)]
     .map((match) => match[1].trim().split(/\s+/));
   const releaseComponents = [
     'console',
     'backend',
     'dupaController',
-    'oaaGateway',
-    'oaaGovernedAdapter',
     'notificationDispatcher',
     'recovery',
     'gitea',
@@ -65,8 +64,6 @@ test('edge workflow triggers on every source that changes the released manifests
     'opensphere-console',
     'opensphere-console-backend',
     'opensphere-console-dupa-controller',
-    'opensphere-console-oaa-gateway',
-    'opensphere-oaa-governed-adapter',
     'opensphere-console-notification-dispatcher',
     'opensphere-console-recovery',
     'opensphere-console-gitea',

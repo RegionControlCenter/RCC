@@ -18,7 +18,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
-const seedPath = path.join(repoRoot, 'backend/opensphere-console-oaa-gateway/manual-seeds/opensphere-core-manuals.json');
+const seedPath = path.join(repoRoot, 'backend/manual-seeds/opensphere-core-manuals.json');
 const seed = JSON.parse(fs.readFileSync(seedPath, 'utf8'));
 const CONSOLE_PREFIX = 'OpenSphere-console/';
 
@@ -163,7 +163,7 @@ test('the seed states an update date that survives the version becoming a digest
 test('the seed generator documents the safe platform-root override', () => {
   const ownership = fs.readFileSync(path.join(repoRoot, 'docs/MANUAL-OWNERSHIP.md'), 'utf8');
   assert.match(ownership, /OPENSPHERE_PLATFORM_ROOT/, 'the override must be documented for reproducible regeneration');
-  const builder = fs.readFileSync(path.join(repoRoot, 'backend/opensphere-console-oaa-gateway/scripts/build-manual-seed.js'), 'utf8');
+  const builder = fs.readFileSync(path.join(repoRoot, 'backend/manual-seeds/build-manual-seed.js'), 'utf8');
   assert.match(builder, /OPENSPHERE_PLATFORM_ROOT/);
   assert.match(builder, /refusing to write a seed/, 'the generator must fail closed rather than emit a partial seed');
 });

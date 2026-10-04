@@ -85,7 +85,7 @@ test('the require graph actually reaches the Stage 1 host modules', () => {
 });
 
 test('the manual seed consumed at runtime is packaged', () => {
-  const seedRelative = 'opensphere-console-oaa-gateway/manual-seeds/opensphere-core-manuals.json';
+  const seedRelative = 'manual-seeds/opensphere-core-manuals.json';
   assert.ok(fs.existsSync(path.join(backendRoot, seedRelative)), 'manual seed must exist in the build context');
   assert.ok(
     [...copied].some((entry) => entry.includes('manual-seeds/opensphere-core-manuals.json')),

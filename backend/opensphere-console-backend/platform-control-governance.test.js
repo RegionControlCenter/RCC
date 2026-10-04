@@ -68,26 +68,6 @@ test('two-person approval is enforced in both backend and database', () => {
   assert.match(server, /authToken: GITEA_REVIEW_TOKEN/);
 });
 
-test('OAA mutations are typed, exact-confirmed, digest-pinned, and never direct', () => {
-  assert.match(server, /'oaa\.k8s\.resource\.apply'/);
-  assert.match(server, /'oaa\.k8s\.resource\.delete'/);
-  assert.match(server, /'oaa\.k8s\.workload\.rollback-image'/);
-  assert.match(server, /requireExactOaaConfirmation/);
-  assert.match(server, /OAA_IMAGE_DIGEST_RE/);
-  assert.match(server, /impact assessment/);
-  assert.match(server, /consumerId: 'oaa-gateway', action: policy\.action/);
-  assert.match(server, /action must be apply, delete, configure, or rollback/);
-  assert.doesNotMatch(server.slice(server.indexOf('async function submitOaaAction'), server.indexOf('async function requireSupabase')), /k8s\(|K8S_API|PATCH.*deployments/);
-});
-
-test('OAA Backend lifecycle gate is inside action submission and absent from provider credential probing', () => {
-  const submit = server.slice(server.indexOf('async function submitOaaAction'), server.indexOf('async function requireSupabase'));
-  const probe = server.slice(server.indexOf('async function probeOaaProviderCredential'), server.indexOf('async function validateOaaCredential'));
-  assert.match(submit, /await requireOaaLifecycleGate\(authorization\)/);
-  assert.doesNotMatch(submit, /oaa\.knowledge\.ingest-manual/);
-  assert.doesNotMatch(probe, /requireOaaLifecycleGate|\btoolId\b/);
-});
-
 test('Supabase session projection carries the legacy Cluster Manager admin alias without changing canonical RBAC', () => {
   assert.match(server, /CONSOLE_ADMIN_COMPATIBILITY_GROUPS/);
   assert.match(server, /groups\.has\(SUPABASE_BACKEND_ROLE\)/);
@@ -95,34 +75,22 @@ test('Supabase session projection carries the legacy Cluster Manager admin alias
   assert.match(server, /console-admins,console-operators,console-viewers/);
 });
 
-test('OAA identity owner is permission-gated, mutation-AAL2, PII-minimized, and preserves administrator continuity', () => {
-  const verify = server.slice(server.indexOf('async function verifyOaaIdentityOwner'), server.indexOf('function managementReason'));
-  const status = server.slice(server.indexOf('async function oaaIdentityStatus'), server.indexOf('async function oaaIdentityOwnerAction'));
-  const action = server.slice(server.indexOf('async function oaaIdentityOwnerAction'), server.indexOf('async function cliEnrollmentCreate'));
-  assert.match(verify, /console\.identity\.manage/);
-  assert.match(verify, /options\.requireAal2 === true && actor\.assurance !== 'aal2'/);
-  assert.match(action, /requireClosedOaaIdentityBody/);
-  assert.match(action, /requireExactOaaConfirmation/);
-  assert.doesNotMatch(action, /createRecoveryLink|action_link|onboardingPath/);
-  assert.doesNotMatch(status, /email:/);
-  assert.match(server, /actor\.sub === operator\.user_id/);
-  assert.doesNotMatch(server, /actor\.user_id === operator\.user_id/);
+test('legacy OAA backend surface is removed; the AI agent proposes through governed change only', () => {
+  assert.doesNotMatch(server, /\/api\/oaa\//);
+  assert.doesNotMatch(server, /OAA_[A-Z_]+ =/);
+  assert.doesNotMatch(server, /oaa-llm-|opensphere-oaa-credentials|submitOaaAction|verifyOaa/);
+  assert.match(server, /action must be apply, delete, configure, or rollback/);
   assert.match(server, /last active Console administrator cannot be disabled or demoted/);
-  assert.match(server, /\/api\/oaa\/owner\/identity\/status/);
-  assert.match(server, /\/api\/oaa\/owner\/identity\/actions/);
-  assert.match(server, /verifyOaaIdentityOwner\(req, \{ requireAal2: true \}\)/);
+  assert.match(server, /governedChange,\n\s+approveGovernedChange,/);
+  const agentApi = read('opensphere-console-backend/agent-api.js');
+  assert.match(agentApi, /consumerId: 'rcc-agent-k8s'/);
+  assert.match(agentApi, /await governedChange\(actor, \{/);
 });
 
-test('OAA recovery owner is read/plan only and cannot expose a script as an executor', () => {
-  assert.match(server, /\/api\/oaa\/owner\/recovery\/capabilities/);
-  assert.match(server, /\/api\/oaa\/owner\/recovery\/status/);
-  assert.match(server, /\/api\/oaa\/owner\/recovery\/plan/);
-  assert.match(server, /console\.recovery\.read/);
+test('recovery owner module stays read/plan only', () => {
   assert.match(recoveryOwner, /RECOVERY_OWNER_CAPABILITIES = Object\.freeze\(\['status-read', 'plan-read'\]\)/);
-  assert.match(recoveryOwner, /No signed recovery-drill executor is configured/);
   assert.doesNotMatch(recoveryOwner, /exec\(|spawn\(|kubectl|powershell/i);
   assert.match(recoveryPermissions, /console\.recovery\.read/);
-  assert.match(recoveryPermissions, /console\.backup\.restore permission remains reserved/);
 });
 
 test('reconciler receipts remain server-to-server only', () => {

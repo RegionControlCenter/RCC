@@ -72,7 +72,6 @@ jobs:
             opensphere-console
             opensphere-console-backend
             opensphere-console-dupa-controller
-            opensphere-console-oaa-gateway
             opensphere-console-gitea
           )
           declare -A digests

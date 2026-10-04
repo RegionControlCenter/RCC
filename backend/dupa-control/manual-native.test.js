@@ -44,7 +44,7 @@ test('native manual.ts consumes ManualService and implements the Help Center lan
   // The page depends on ManualService for its data — it never injects HttpService/ApiService or
   // calls fetch()/http.request() itself; /api/manual is only ever reached through the
   // ManualService indirection. (The template legitimately *displays* the backend name
-  // "OAA Manual Registry (/api/manual)" as user-facing text — that is not a network call.)
+  // "Console Manual Registry (/api/manual)" as user-facing text — that is not a network call.)
   assert.match(manualPage, /import\s*\{[\s\S]*ManualService[\s\S]*\}\s*from\s*'\.\.\/core\/manual\.service'/);
   assert.match(manualPage, /private readonly manual = inject\(ManualService\)/);
   assert.doesNotMatch(manualPage, /inject\(HttpService\)|inject\(ApiService\)/);
@@ -121,7 +121,7 @@ test('build, image, and Kubernetes admission gates reject the retired Manual UI'
 });
 
 test('bundled Manual Registry provides ten readable Perspective documents and never ingests legacy docs.ts', () => {
-  const seed = JSON.parse(read('backend', 'opensphere-console-oaa-gateway', 'manual-seeds', 'opensphere-core-manuals.json'));
+  const seed = JSON.parse(read('backend', 'manual-seeds', 'opensphere-core-manuals.json'));
   const perspectiveDocs = seed.documents.filter((doc) => doc.tags?.includes('perspective-home'));
 
   assert.equal(perspectiveDocs.length, 10);

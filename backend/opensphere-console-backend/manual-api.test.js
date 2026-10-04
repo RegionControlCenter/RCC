@@ -17,7 +17,7 @@ const {
   createManualApi,
 } = require('./manual-api');
 
-const REAL_SEED = path.resolve(__dirname, '..', 'opensphere-console-oaa-gateway', 'manual-seeds', 'opensphere-core-manuals.json');
+const REAL_SEED = path.resolve(__dirname, '..', 'manual-seeds', 'opensphere-core-manuals.json');
 const NOW_MS = Date.parse('2026-07-26T00:00:00.000Z');
 const HOST_DOC = 'help-center/os-level-linux-host-control';
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
