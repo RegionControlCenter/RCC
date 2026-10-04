@@ -328,7 +328,8 @@ function createAgentApi({
       enabledTools: isSystem ? pub.enabledTools.filter((id) => SYSTEM_TOOL_IDS.includes(id)) : pub.enabledTools,
       skills,
     });
-    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? `${skillPack.digest}/${skills.join(',')}` : 'noskills'}`;
+    const agentsMdDigest = createHash('sha256').update(agentOpenClaw.buildAgentsMd(skills ? skillPack.skills.filter((sk) => skills.includes(sk.name)) : [])).digest('hex').slice(0, 12);
+    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? `${skillPack.digest}/${skills.join(',')}` : 'noskills'}:${agentsMdDigest}`;
     const [row, current] = await Promise.all([runtimeRow(actor.sub), runtime.status(hash)]);
     if (current.state === 'ready' && row?.config_digest === digest) {
       return { ...current, url: runtime.serviceUrl(hash), hash };

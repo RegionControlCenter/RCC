@@ -428,6 +428,7 @@ function buildRuntimeManifests({
   };
   const selector = { 'app.kubernetes.io/name': 'openclaw-gateway', [LABEL_USER]: hash };
   const configJson = JSON.stringify(config, null, 2);
+  const agentsMd = buildAgentsMd(skillDocs);
   const digest = configDigest(config);
   const secret = {
     apiVersion: 'v1', kind: 'Secret',
@@ -438,7 +439,7 @@ function buildRuntimeManifests({
   const configMap = {
     apiVersion: 'v1', kind: 'ConfigMap',
     metadata: { name: `${name}-config`, namespace, labels, annotations: { 'rcc.polyon.io/subject': String(subject) } },
-    data: { 'openclaw.json': configJson, 'AGENTS.md': buildAgentsMd(skillDocs) },
+    data: { 'openclaw.json': configJson, 'AGENTS.md': agentsMd },
   };
   const deployment = {
     apiVersion: 'apps/v1', kind: 'Deployment',
@@ -455,6 +456,8 @@ function buildRuntimeManifests({
             [ANNOTATION_CONFIG_DIGEST]: digest,
             [ANNOTATION_LLM_REVISION]: String(llmRevision),
             ...(skillsMount ? { 'rcc.polyon.io/skills-digest': String(skillsMount.digest || 'none') } : {}),
+            // AGENTS.md is copied at init: a change must roll the pod.
+            'rcc.polyon.io/agents-md-digest': createHash('sha256').update(agentsMd).digest('hex').slice(0, 16),
           },
         },
         spec: {
