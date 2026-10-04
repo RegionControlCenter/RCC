@@ -11,6 +11,9 @@ import { DiagAction } from './diagnose.model';
 import { DiagnoseCardComponent } from './diagnose-card.component';
 import { CodeEditorComponent } from './code-editor.component';
 import { LogViewerComponent } from './log-viewer.component';
+import { Router } from '@angular/router';
+import { AgentService } from '../../../core/agent.service';
+import { buildAskPrompt } from '../../../core/agent-chat.store';
 
 // 인라인 SVG 아이콘(material 계열 path) — 웹컴포넌트 의존 없이 안전한 아이콘 액션.
 const ICON = {
@@ -27,6 +30,7 @@ const ICON = {
   drain: 'M20 3h-9v2h9v14h-9v2h9a2 2 0 002-2V5a2 2 0 00-2-2zM7 8l-1.41 1.41L8.17 12H1v2h7.17l-2.58 2.59L7 18l5-5-5-5z',
   play: 'M8 5v14l11-7z',
   stop: 'M6 6h12v12H6z',
+  chat: 'M20 2H4a2 2 0 00-2 2v18l4-4h14a2 2 0 002-2V4a2 2 0 00-2-2zM7 9h10v2H7V9zm6 5H7v-2h6v2zm4-6H7V6h10v2z',
 };
 
 /** 단일 리소스 상세 + 액션(View/Download/Edit YAML, Delete, Scale, Restart).
@@ -55,6 +59,7 @@ const ICON = {
       <button class="os-iconbtn" *ngIf="!readOnly && cordonable && !unschedulable()" title="Cordon (스케줄 차단)" aria-label="Cordon" (click)="cordon(true)"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.cordon"/></svg></button>
       <button class="os-iconbtn" *ngIf="!readOnly && cordonable && unschedulable()" title="Uncordon (스케줄 허용)" aria-label="Uncordon" (click)="cordon(false)"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.uncordon"/></svg></button>
       <button class="os-iconbtn os-iconbtn-danger" *ngIf="!readOnly && cordonable" title="Drain (파드 축출)" aria-label="Drain" (click)="drainOpen.set(true)"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.drain"/></svg></button>
+      <button class="os-iconbtn" *ngIf="agent.health()" title="에이전트에게 묻기" aria-label="에이전트에게 묻기" (click)="askAgent()"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.chat"/></svg></button>
       <button class="os-iconbtn" *ngIf="kind === 'Pod'" title="Logs" aria-label="Logs" (click)="openLogs()"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.logs"/></svg></button>
       <button class="os-iconbtn" *ngIf="!readOnly && kind === 'Pod'" title="Terminal (exec)" aria-label="Terminal" (click)="openExec()"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.terminal"/></svg></button>
       <button class="os-iconbtn os-iconbtn-danger" *ngIf="!readOnly" title="Delete" aria-label="Delete" (click)="deleteOpen.set(true)"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.trash"/></svg></button>
@@ -187,6 +192,9 @@ export class ResourceDetailComponent implements OnInit {
   @Output() changed = new EventEmitter<void>();
 
   private k8s = inject(K8sService);
+  private router = inject(Router);
+  /** AI 에이전트 health — 200일 때만 "에이전트에게 묻기" 노출. */
+  readonly agent = inject(AgentService);
   readonly ic = ICON;
   readonly obj = signal<any>(null);
   readonly loading = signal(true);
@@ -292,10 +300,23 @@ export class ResourceDetailComponent implements OnInit {
     });
   }
 
+  /** "에이전트에게 묻기" — 리소스 식별자(+상태·진단 요약)만 문맥으로 /agent 입력창을 채운다. 비밀값·YAML 본문은 넣지 않는다. */
+  askAgent(detail?: string): void {
+    const phase = this.obj()?.status?.phase;
+    const prompt = buildAskPrompt({
+      kind: this.kind, namespace: this.namespace || undefined, name: this.name,
+      detail: [phase ? `상태 ${phase}` : '', detail || ''].filter(Boolean).join(' · ') || undefined,
+    });
+    void this.router.navigate(['/agent'], { queryParams: { ask: prompt } });
+  }
+
   /** C3 — 진단 카드 액션 라우팅. logs=로그 열기(기존), explain=AI Phase0 스텁(write·LLM 0), navigate/editField=후속 단계 안내. */
   onDiag(a: DiagAction): void {
     if (a.kind === 'logs') { if (a.hint) this.container.set(a.hint); this.openLogs(); return; }
-    if (a.kind === 'explain') { this.flash('AI 설명은 곧 제공됩니다(현재는 진단 규칙 기반).', true); return; }
+    if (a.kind === 'explain') {
+      if (this.agent.health()) { this.askAgent(`진단: ${a.label}${a.hint ? ' (' + a.hint + ')' : ''}`); return; }
+      this.flash('AI 에이전트가 구성되지 않았습니다(현재는 진단 규칙 기반).', true); return;
+    }
     this.flash(`추천 조치: ${a.label}${a.hint ? ' (' + a.hint + ')' : ''} — 후속 단계(폼/이동)에서 연결됩니다.`, true);
   }
   openLogs() {

@@ -220,9 +220,12 @@ test('header chat only renders after a successful /api/agent/health and separate
   const chat = read('src/app/os/os-agent-chat.ts');
   assert.match(chat, /@if \(agent\.health\(\); as health\)/);
   assert.match(chat, /LLM 키 미설정/);
-  assert.match(chat, /근거/);
-  assert.match(chat, /변경 제안/);
-  assert.doesNotMatch(chat, /\[innerHTML\]|bypassSecurityTrust/);
+  const transcript = read('src/app/os/os-agent-transcript.ts');
+  assert.match(transcript, /근거/);
+  assert.match(transcript, /변경 제안/);
+  for (const file of [chat, transcript, read('src/app/pages/agent-chat-page.ts')]) {
+    assert.doesNotMatch(file, /\[innerHTML\]|bypassSecurityTrust/);
+  }
   const service = read('src/app/core/agent.service.ts');
   assert.match(service, /'\/api\/agent\/health'/);
   assert.match(service, /if \(!response\.ok\) \{\s*this\.health\.set\(null\)/);
@@ -346,4 +349,32 @@ test('fresh CC1 Gitea allows webhook delivery to the backend Service only', () =
   assert.deepEqual(lines, ['ALLOWED_HOST_LIST = polyon-rcc-backend.$app_namespace.svc.cluster.local']);
   assert.match(script, /^app_namespace="polyon-rcc"$/m);
   assert.doesNotMatch(ini, /ALLOWED_HOST_LIST\s*=\s*.*\b(private|\*|loopback|0\.0\.0\.0)/, 'no broad allow list');
+});
+
+test('PHASE 1 chat UX: /agent page, sidebar entry, labelled header button, split search, ask-the-agent entry points', () => {
+  assert.ok(exists('docs/design/RCC-AGENT-PHASE1.md'), 'design doc exists');
+  const routes = read('src/app/app.routes.ts');
+  assert.match(routes, /path: 'agent',\s*loadComponent: \(\) => import\('\.\/pages\/agent-chat-page'\)[\s\S]*?canActivate: \[authenticatedGuard\]/);
+  const store = read('src/app/core/agent-chat.store.ts');
+  assert.match(store, /providedIn: 'root'/, 'one shared conversation state for panel and page');
+  const chat = read('src/app/os/os-agent-chat.ts');
+  assert.match(chat, /inject\(AgentChatStore\)/);
+  assert.match(chat, /os-agent-trigger-label">AI 에이전트</, 'header icon carries a text label');
+  assert.match(chat, /routerLink="\/agent"/, 'panel links to the full page');
+  const page = read('src/app/pages/agent-chat-page.ts');
+  assert.match(page, /inject\(AgentChatStore\)/);
+  assert.match(page, /queryParamMap\.get\('ask'\)/);
+  assert.doesNotMatch(page, /store\.send\(\);\s*\}\s*\}/, 'prefill never auto-sends');
+  const shell = read('src/app/os/os-shell.ts');
+  assert.match(shell, /@if \(agent\.health\(\)\) \{\s*<a clrVerticalNavLink routerLink="\/agent"/, 'sidebar entry only when the agent answers health');
+  const search = read('src/app/core/search.service.ts');
+  assert.match(search, /label: 'AI 에이전트 대화'[^}]*path: '\/agent'/);
+  assert.match(search, /label: 'AI 에이전트 관리'[^}]*path: '\/manage\/agent'/);
+  const detail = read('src/app/features/kubernetes/shared/resource-detail.component.ts');
+  assert.match(detail, /\*ngIf="agent\.health\(\)" title="에이전트에게 묻기"/);
+  assert.match(detail, /navigate\(\['\/agent'\], \{ queryParams: \{ ask: prompt \} \}\)/);
+  assert.doesNotMatch(detail.slice(detail.indexOf('askAgent(detail'), detail.indexOf('/** C3 — 진단 카드')), /dump\(|draft\(\)/, 'ask context never carries YAML bodies');
+  assert.match(read('src/app/pages/admin-notifications.ts'), /에이전트에게 묻기/);
+  assert.match(store, /export function buildAskPrompt/);
+  assert.match(store, /slice\(0, ASK_MAX\)/, 'ask prompt is bounded');
 });

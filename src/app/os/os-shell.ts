@@ -13,6 +13,7 @@ import UserMultiple16 from '@carbon/icons/es/user--multiple/16';
 import UserAdmin16 from '@carbon/icons/es/user--admin/16';
 import Grid16 from '@carbon/icons/es/grid/16';
 import Kubernetes16 from '@carbon/icons/es/kubernetes/16';
+import ChatBot16 from '@carbon/icons/es/chat-bot/16';
 import Settings16 from '@carbon/icons/es/settings/16';
 import ChevronLeft16 from '@carbon/icons/es/chevron--left/16';
 import ChevronRight16 from '@carbon/icons/es/chevron--right/16';
@@ -25,6 +26,7 @@ import { OsNavNode } from './os-nav-node';
 import { OsSearch } from './os-search';
 import { OsNotifications } from './os-notifications';
 import { OsAgentChat } from './os-agent-chat';
+import { AgentService } from '../core/agent.service';
 
 interface NavItem {
   path: string;
@@ -108,6 +110,11 @@ interface NavBand {
             [routerLinkActiveOptions]="{ exact: true }"
             ><os-cicon clrVerticalNavIcon [icon]="iconHome" [size]="20" />홈</a
           >
+          @if (agent.health()) {
+            <a clrVerticalNavLink routerLink="/agent" routerLinkActive="active">
+              <os-cicon clrVerticalNavIcon [icon]="iconAgent" [size]="20" />AI 에이전트
+            </a>
+          }
           <a clrVerticalNavLink routerLink="/studio/directus" routerLinkActive="active">
             <os-cicon clrVerticalNavIcon [icon]="iconDirectus" [size]="20" />Directus
           </a>
@@ -351,6 +358,8 @@ interface NavBand {
 export class OsShell {
   readonly auth = inject(AuthService);
   readonly psp = inject(PerspectiveService);
+  /** AI 에이전트 health(OsAgentChat이 probe) — 200일 때만 사이드바 "AI 에이전트" 노출. */
+  readonly agent = inject(AgentService);
   private ext = inject(ExtensionHostService);
   private controlCenter = inject(ControlCenterContextService);
   private iconLib = inject(IconLibraryService);
@@ -367,6 +376,7 @@ export class OsShell {
   });
   readonly iconMenu = Menu20;
   readonly iconHome = Dashboard16;
+  readonly iconAgent = ChatBot16;
   readonly iconManual = Document16;
   readonly iconSettings = Settings16;
   readonly iconChevLeft = ChevronLeft16;

@@ -93,6 +93,12 @@ export const routes: Routes = [
   // Manual — Main Shell 네이티브 페이지(subShell/plugin/Consumer 아님). Console Manual Registry
   // (/api/manual/*)를 ManualService로 직접 소비. 딥링크 `/manual?doc=<sourceId>`.
   { path: 'manual', component: ManualPage, canActivate: [authenticatedGuard] },
+  // AI 에이전트 전체 화면 대화(헤더 패널과 대화 상태 공유). 관리 화면은 /manage/agent.
+  {
+    path: 'agent',
+    loadComponent: () => import('./pages/agent-chat-page').then((module) => module.AgentChatPage),
+    canActivate: [authenticatedGuard],
+  },
   // Containers 섹션은 DUPA subShell(shell-template)로 이전됨 → 네이티브 라우트 제거. /p/shell-template 로 진입.
 
   // "콘솔 관리" 섹션 (Model A): 1단 진입 → AdminLayout이 2단 보조메뉴 + 자식 페이지를 렌더.
