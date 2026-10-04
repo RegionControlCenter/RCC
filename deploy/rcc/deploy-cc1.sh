@@ -366,6 +366,11 @@ PROVIDER = file
 [log]
 MODE = console
 LEVEL = Info
+
+[webhook]
+; Gitea refuses in-cluster webhook targets by default (external only). Allow
+; exactly the backend Service that receives the signed change webhooks.
+ALLOWED_HOST_LIST = polyon-rcc-backend.$app_namespace.svc.cluster.local
 EOF
   jq -n \
     --arg namespace "$change_namespace" \

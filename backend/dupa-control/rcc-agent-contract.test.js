@@ -336,3 +336,14 @@ test('Gitea webhooks may reach the backend, and only from the Gitea pod', () => 
   assert.deepEqual(gitea[0].ports, [{ protocol: 'TCP', port: 8080 }]);
   for (const rule of np.spec.ingress) for (const peer of rule.from) assert.ok(peer.podSelector, 'every backend ingress peer names a pod');
 });
+
+test('fresh CC1 Gitea allows webhook delivery to the backend Service only', () => {
+  const script = read('deploy/rcc/deploy-cc1.sh');
+  const ini = script.slice(script.indexOf('cat >"$tmp/app.ini" <<EOF'), script.indexOf('--rawfile app "$tmp/app.ini"'));
+  const section = ini.match(/\n\[webhook\]\n([\s\S]*?)(?:\n\[|\nEOF)/);
+  assert.ok(section, 'app.ini template has a [webhook] section');
+  const lines = section[1].split('\n').filter((l) => l.trim() && !l.trim().startsWith(';'));
+  assert.deepEqual(lines, ['ALLOWED_HOST_LIST = polyon-rcc-backend.$app_namespace.svc.cluster.local']);
+  assert.match(script, /^app_namespace="polyon-rcc"$/m);
+  assert.doesNotMatch(ini, /ALLOWED_HOST_LIST\s*=\s*.*\b(private|\*|loopback|0\.0\.0\.0)/, 'no broad allow list');
+});
