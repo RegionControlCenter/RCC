@@ -26,6 +26,9 @@ COPY opensphere-console-backend/agent-api.js ./agent-api.js
 COPY opensphere-console-backend/agent-openclaw.js ./agent-openclaw.js
 COPY opensphere-console-backend/agent-runtime.js ./agent-runtime.js
 COPY opensphere-console-backend/agent-internal-signature.js ./agent-internal-signature.js
+COPY opensphere-console-backend/agent-skills.js ./agent-skills.js
+# RCC ops skills pack (versioned in the repo, published read-only to gateways).
+COPY agent-skills ./agent-skills
 # The maintenance service shares this image but runs as a different workload
 # with a different ServiceAccount and a different command.
 COPY rcc-maintenance/server.js /app/rcc-maintenance/server.js

@@ -13,6 +13,9 @@
 //   * the agent's only write path is propose_change -> governedChange(): a
 //     Gitea PR in the existing two-person change-control flow
 const { randomUUID, createHash } = require('node:crypto');
+const { Readable } = require('node:stream');
+const agentOpenClaw = require('./agent-openclaw');
+const { loadSkillPack } = require('./agent-skills');
 const {
   AGENT_TOOL_CATALOG,
   AGENT_TOOL_IDS,
@@ -27,6 +30,8 @@ const {
   userHash,
   validateApiKey,
   validateLlmSettings,
+  SYSTEM_SUBJECT,
+  runtimeName,
 } = require('./agent-openclaw');
 const { createVerifier } = require('./agent-internal-signature');
 
@@ -39,6 +44,26 @@ const MAX_MESSAGE_CHARS = 8000;
 const HISTORY_MESSAGES = 20;
 const STATE_LLM_KEY_MISSING = 'llm-key-missing';
 const LLM_KEY_MISSING_LABEL = 'LLM 키 미설정';
+const SYSTEM_TOOL_IDS = Object.freeze(AGENT_TOOL_IDS.filter((id) => id !== 'propose_change'));
+const SYSTEM_REPORT_STATUSES = Object.freeze(['ok', 'warn', 'critical', 'failed']);
+const SYSTEM_CHECK_PROMPT = [
+  '[RCC 시스템 점검] 예약된 읽기 전용 헬스체크입니다.',
+  'rcc-health-check 스킬의 절차와 출력 형식을 따르십시오(필요하면 rcc-architecture, rcc-pod-failure, rcc-cert-disk-backup 스킬 참고).',
+  '대상 네임스페이스: polyon-rcc, polyon-rcc-data, polyon-rcc-change, polyon-rcc-agent.',
+  '변경 제안은 하지 마십시오. 발견 사항은 "- [네임스페이스] 내용" 목록으로 쓰고,',
+  '마지막 줄은 반드시 STATUS: OK, STATUS: WARN, STATUS: CRITICAL 중 하나로 끝내십시오.',
+].join('\n');
+
+/** Parse the system agent's report text into status + findings. */
+function parseSystemReport(text) {
+  const body = String(text || '');
+  const m = /STATUS:\s*(OK|WARN|WARNING|CRITICAL)\b/i.exec(body.slice(-400)) || /STATUS:\s*(OK|WARN|WARNING|CRITICAL)\b/i.exec(body);
+  const raw = m ? m[1].toUpperCase() : null;
+  const status = raw === 'OK' ? 'ok' : raw === 'CRITICAL' ? 'critical' : raw ? 'warn' : 'warn';
+  const findings = body.split('\n').map((l) => l.trim()).filter((l) => /^[-*•]\s+/.test(l)).map((l) => l.replace(/^[-*•]\s+/, '').slice(0, 300)).slice(0, 30);
+  const summary = (body.split('\n').map((l) => l.trim()).find((l) => l && !/^#/.test(l) && !/^STATUS:/i.test(l)) || '').replace(/[*_`]/g, '').slice(0, 500);
+  return { status, findings, summary, parsed: Boolean(raw) };
+}
 
 const PROPOSAL_KINDS = Object.freeze({
   Deployment: 'apps/v1', StatefulSet: 'apps/v1', DaemonSet: 'apps/v1',
@@ -76,6 +101,13 @@ function publicPolicy(row) {
     maxRetentionDays: p.max_retention_days ?? 90,
     idleMinutes: p.idle_minutes ?? 30,
     enabledTools: Array.isArray(p.enabled_tools) ? p.enabled_tools.filter((id) => AGENT_TOOL_IDS.includes(id)) : [...AGENT_TOOL_IDS],
+    enabledSkills: Array.isArray(p.enabled_skills) ? [...p.enabled_skills] : null,
+    system: {
+      enabled: p.system_enabled === true,
+      intervalMinutes: p.system_interval_minutes ?? 60,
+      model: p.system_model || null,
+      reportRetentionDays: p.system_report_retention_days ?? 90,
+    },
     llm: {
       configured: Boolean(p.llm_provider && p.llm_model && p.llm_key_fingerprint),
       provider: p.llm_provider || null,
@@ -197,8 +229,15 @@ function createAgentApi({
   /** hash -> active turn. One turn per user keeps evidence/proposals correlated. */
   const turns = new Map();
   const timers = [];
+  let skillPack = { skills: [], digest: 'none' };
+  try { skillPack = loadSkillPack(env.AGENT_SKILLS_DIR ? env.AGENT_SKILLS_DIR : undefined); } catch (error) { log({ level: 'warn', msg: 'agent skills pack unavailable', error: String(error?.message || error) }); }
+  /** The RCC system agent: fixed non-human subject, read-only tools, no proposals. */
+  const SYSTEM_ACTOR = Object.freeze({ sub: SYSTEM_SUBJECT, system: true, assurance: 'system', perms: [] });
+  const SYSTEM_HASH = agentOpenClaw.SYSTEM_HASH;
+  let systemRunning = false;
+  let systemTickRunning = false;
 
-  const can = (actor, perm) => Boolean(actorHasPermission(actor, perm));
+  const can = (actor, perm) => (actor === SYSTEM_ACTOR ? perm === PERM_USE : Boolean(actorHasPermission(actor, perm)));
   function need(actor, perm) {
     if (!can(actor, perm)) throw httpError(403, `requires ${perm}`);
   }
@@ -257,16 +296,22 @@ function createAgentApi({
   /** Make sure the caller's own gateway exists, carries current config, and is ready. */
   async function ensureRuntime(actor, policy, onStatus = () => undefined) {
     const hash = userHash(actor.sub);
-    const llm = llmFromPolicy(policy);
+    const isSystem = actor === SYSTEM_ACTOR;
+    const pub = publicPolicy(policy);
+    const baseLlm = llmFromPolicy(policy);
     if (llmState(policy) !== 'ready') throw httpError(409, LLM_KEY_MISSING_LABEL, { state: llmState(policy) });
+    const llm = isSystem && pub.system.model ? { ...baseLlm, model: pub.system.model } : baseLlm;
+    const skills = skillPack.skills.length ? skillsFor(pub) : null;
     const config = buildOpenClawConfig({
       subject: actor.sub,
       trustedProxyCidrs: settings.trustedProxyCidrs,
       llm,
       mcpUrl: settings.mcpUrl,
-      enabledTools: publicPolicy(policy).enabledTools,
+      // The system agent never proposes changes.
+      enabledTools: isSystem ? pub.enabledTools.filter((id) => SYSTEM_TOOL_IDS.includes(id)) : pub.enabledTools,
+      skills,
     });
-    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}`;
+    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? skillPack.digest : 'noskills'}`;
     const [row, current] = await Promise.all([runtimeRow(actor.sub), runtime.status(hash)]);
     if (current.state === 'ready' && row?.config_digest === digest) {
       return { ...current, url: runtime.serviceUrl(hash), hash };
@@ -278,13 +323,15 @@ function createAgentApi({
         subject: actor.sub, hash, image: settings.image, config,
         llmRevision: String(policy.llm_revision ?? 0),
         mcpToken: mcpTokenFor(settings.mcpMasterKey, hash),
+        skillsPack: skills ? skillPack : null,
+        skills,
       });
       await upsertRuntimeRow(actor.sub, hash, { state: 'ready', config_digest: digest, last_active_at: new Date(now()).toISOString() });
-      await audit(actor, 'agent.runtime.start', `oc-${hash}`, 'ok', { subjectId: actor.sub });
+      await audit(isSystem ? null : actor, 'agent.runtime.start', runtimeName(hash), 'ok', { subjectId: actor.sub }, isSystem ? 'system' : 'human');
       return { ...result, hash };
     } catch (error) {
       await upsertRuntimeRow(actor.sub, hash, { state: 'failed' }).catch(() => undefined);
-      await audit(actor, 'agent.runtime.start', `oc-${hash}`, 'failed', { subjectId: actor.sub, error: String(error?.msg || error).slice(0, 200) });
+      await audit(isSystem ? null : actor, 'agent.runtime.start', runtimeName(hash), 'failed', { subjectId: actor.sub, error: String(error?.msg || error).slice(0, 200) }, isSystem ? 'system' : 'human');
       throw error;
     }
   }
@@ -484,6 +531,7 @@ function createAgentApi({
 
   async function submitProposal(turn, body) {
     const actor = turn.actor;
+    if (actor === SYSTEM_ACTOR) throw httpError(403, 'the RCC system agent cannot propose changes');
     const proposal = validateProposal(body, settings.deniedNamespaces);
     const proposalId = randomUUID();
     await restRequest('agent_proposal', {
@@ -829,6 +877,175 @@ function createAgentApi({
     return result;
   }
 
+  // ── skills pack ──────────────────────────────────────────────────────────
+  function skillsFor(pub) {
+    const names = skillPack.skills.map((sk) => sk.name);
+    return Array.isArray(pub.enabledSkills) ? pub.enabledSkills.filter((n) => names.includes(n)) : names;
+  }
+
+  function skillsView(pub) {
+    const enabled = skillsFor(pub);
+    return {
+      digest: skillPack.digest,
+      mount: 'polyon-rcc-agent/polyon-agent-skills (read-only)',
+      skills: skillPack.skills.map((sk) => ({ name: sk.name, description: sk.description, version: sk.version, digest: sk.digest, enabled: enabled.includes(sk.name) })),
+    };
+  }
+
+  async function putSkills(actor, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    const names = skillPack.skills.map((sk) => sk.name);
+    const enabled = Array.isArray(body.enabled) ? [...new Set(body.enabled.map(String))] : null;
+    if (!enabled || enabled.some((n) => !names.includes(n))) throw httpError(400, `enabled must be a subset of ${names.join(', ')}`);
+    const saved = publicPolicy(await patchPolicy(actor, { enabled_skills: enabled }));
+    await audit(actor, 'agent.skills.update', 'agent_policy', 'ok', { enabled });
+    return skillsView(saved);
+  }
+
+  // ── RCC system agent ─────────────────────────────────────────────────────
+  const REPORT_COLUMNS = 'id,trigger,status,summary,findings,model,tool_calls,duration_ms,notified,started_at,finished_at';
+
+  async function systemView(actor) {
+    need(actor, PERM_ADMIN);
+    const policy = await loadPolicy();
+    const pub = publicPolicy(policy);
+    let runtimeStatus = null;
+    try { runtimeStatus = await runtime.status(SYSTEM_HASH); } catch (error) { runtimeStatus = { state: 'unknown', error: error?.msg || 'unreachable' }; }
+    const reports = await restRequest('agent_system_report', { query: `select=${REPORT_COLUMNS}&order=started_at.desc&limit=10` });
+    return {
+      ...pub.system,
+      name: runtimeName(SYSTEM_HASH),
+      llmModel: pub.llm.model,
+      effectiveModel: pub.system.model || pub.llm.model,
+      state: llmState(policy),
+      running: systemRunning,
+      runtime: runtimeStatus,
+      tools: SYSTEM_TOOL_IDS.filter((id) => pub.enabledTools.includes(id)),
+      skills: skillsFor(pub),
+      reports: Array.isArray(reports) ? reports : [],
+    };
+  }
+
+  async function putSystem(actor, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    const patch = {};
+    if (body.enabled !== undefined) patch.system_enabled = body.enabled === true;
+    if (body.intervalMinutes !== undefined) patch.system_interval_minutes = clampInt(body.intervalMinutes, 15, 1440, 'intervalMinutes');
+    if (body.reportRetentionDays !== undefined) patch.system_report_retention_days = clampInt(body.reportRetentionDays, 7, 365, 'reportRetentionDays');
+    if (body.model !== undefined) {
+      const model = body.model === null || body.model === '' ? null : String(body.model).trim();
+      if (model !== null && !/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/.test(model)) throw httpError(400, 'invalid model id');
+      patch.system_model = model;
+    }
+    await patchPolicy(actor, patch);
+    await audit(actor, 'agent.system.update', 'agent_policy', 'ok', { patch });
+    if (patch.system_enabled === false) {
+      const st = await runtime.status(SYSTEM_HASH).catch(() => null);
+      if (st && st.replicas > 0 && !turns.has(SYSTEM_HASH)) {
+        await runtime.scale(SYSTEM_HASH, 0);
+        await upsertRuntimeRow(SYSTEM_SUBJECT, SYSTEM_HASH, { state: 'stopped', last_stopped_at: new Date(now()).toISOString() }).catch(() => undefined);
+      }
+    }
+    return systemView(actor);
+  }
+
+  async function systemReports(actor, url) {
+    need(actor, PERM_ADMIN);
+    return restRequest('agent_system_report', { query: `select=${REPORT_COLUMNS}&order=started_at.desc&limit=${limitParam(url, 20, 100)}` });
+  }
+
+  async function systemReport(actor, id) {
+    need(actor, PERM_ADMIN);
+    if (!UUID.test(id)) throw httpError(400, 'invalid report id');
+    const rows = await restRequest('agent_system_report', { query: `select=${REPORT_COLUMNS},report,session_id&id=eq.${id}` });
+    if (!Array.isArray(rows) || !rows[0]) throw httpError(404, 'report not found');
+    return rows[0];
+  }
+
+  /** One read-only health check through the system gateway; result -> report (+ RCC notification on warn+). */
+  async function runSystemCheck(trigger, requestedBy = null) {
+    if (systemRunning || turns.has(SYSTEM_HASH)) throw httpError(409, 'a system check is already running');
+    const policy = await loadPolicy();
+    const state = llmState(policy);
+    if (state !== 'ready') throw httpError(409, state === 'disabled' ? 'agent is disabled by an administrator' : LLM_KEY_MISSING_LABEL, { state });
+    systemRunning = true;
+    const started = now();
+    const pub = publicPolicy(policy);
+    const model = pub.system.model || pub.llm.model;
+    let reportRow = null;
+    try {
+      reportRow = (await restRequest('agent_system_report', { method: 'POST', body: [{ trigger, requested_by: requestedBy, status: 'running', model }] }))[0];
+      const events = [];
+      const res = {
+        headersSent: false, writableEnded: false,
+        writeHead() { this.headersSent = true; },
+        write(chunk) {
+          for (const block of String(chunk).split('\n\n')) {
+            const ev = /^event: (.+)$/m.exec(block); const data = /^data: (.+)$/m.exec(block);
+            if (ev && data) { try { events.push({ type: ev[1], data: JSON.parse(data[1]) }); } catch { /* ignore */ } }
+          }
+          return true;
+        },
+        end() { this.writableEnded = true; },
+        on() { return this; },
+      };
+      const req = Readable.from([Buffer.from(JSON.stringify({ message: SYSTEM_CHECK_PROMPT }))]);
+      Object.assign(req, { method: 'POST', url: `${ROUTE_PREFIX}/chat`, headers: {} });
+      await chat(req, res, SYSTEM_ACTOR);
+      const text = events.filter((e) => e.type === 'delta').map((e) => e.data.text).join('');
+      const failed = events.find((e) => e.type === 'error')?.data?.error || null;
+      const done = events.find((e) => e.type === 'done')?.data || {};
+      const sessionId = events.find((e) => e.type === 'session')?.data?.sessionId || null;
+      const parsed = failed && !text ? { status: 'failed', findings: [], summary: String(failed).slice(0, 500) } : parseSystemReport(text);
+      const finished = {
+        status: parsed.status, summary: parsed.summary, findings: parsed.findings, report: text.slice(0, 64000),
+        session_id: sessionId, tool_calls: Number(done.evidence || 0), duration_ms: now() - started, finished_at: new Date(now()).toISOString(),
+      };
+      await notifyAndFinish(reportRow.id, finished, trigger);
+      return { id: reportRow.id, ...finished };
+    } catch (error) {
+      const finished = { status: 'failed', summary: String(error?.msg || error?.message || 'system check failed').slice(0, 500), duration_ms: now() - started, finished_at: new Date(now()).toISOString() };
+      if (reportRow) await notifyAndFinish(reportRow.id, finished, trigger).catch(() => undefined);
+      throw error;
+    } finally {
+      systemRunning = false;
+    }
+  }
+
+  async function notifyAndFinish(id, finished, trigger) {
+    let notified = false;
+    if (finished.status !== 'ok') {
+      const label = { warn: '경고', critical: '위험', failed: '실패' }[finished.status] || finished.status;
+      const result = finished.status === 'warn' ? 'warning' : 'failure';
+      // RCC notifications are the Supabase audit stream (header inbox). Metadata only.
+      await logAudit(SYSTEM_ACTOR, 'agent.system-check', `RCC 시스템 점검 ${label}`, result, String(finished.summary || '').slice(0, 300), { targetType: 'agent-system-report', actorType: 'system' })
+        .then(() => { notified = true; })
+        .catch((error) => log({ level: 'warn', msg: 'system check notification failed', error: error?.msg || String(error) }));
+    }
+    await restRequest('agent_system_report', { method: 'PATCH', query: `id=eq.${id}`, body: { ...finished, notified }, prefer: 'return=minimal' });
+    await audit(null, 'agent.system.check', runtimeName(SYSTEM_HASH), finished.status, { reportId: id, trigger, notified }, 'system');
+  }
+
+  async function systemTick() {
+    if (!configured || systemTickRunning) return { skipped: true };
+    systemTickRunning = true;
+    try {
+      const policy = await loadPolicy();
+      const pub = publicPolicy(policy);
+      const retention = new Date(now() - pub.system.reportRetentionDays * 86400000).toISOString();
+      await restRequest('agent_system_report', { method: 'DELETE', query: `started_at=lt.${retention}`, prefer: 'return=minimal' }).catch(() => undefined);
+      if (!pub.system.enabled || llmState(policy) !== 'ready') return { due: false };
+      // Always-on: keep the system gateway up while enabled.
+      if (!turns.has(SYSTEM_HASH)) await ensureRuntime(SYSTEM_ACTOR, policy);
+      const last = await restRequest('agent_system_report', { query: 'select=started_at&trigger=eq.schedule&order=started_at.desc&limit=1' });
+      const lastAt = Array.isArray(last) && last[0] ? Date.parse(last[0].started_at) : 0;
+      if (now() - lastAt < pub.system.intervalMinutes * 60000 || systemRunning) return { due: false };
+      return { due: true, report: await runSystemCheck('schedule') };
+    } finally {
+      systemTickRunning = false;
+    }
+  }
+
   async function auditList(actor, url) {
     need(actor, PERM_ADMIN);
     return restRequest('agent_audit_event', { query: `select=id,at,actor_id,actor_kind,subject_id,action,target,result,detail&order=at.desc&limit=${limitParam(url, 100, 500)}` });
@@ -894,6 +1111,18 @@ function createAgentApi({
       }
       if (p === `${ROUTE_PREFIX}/admin/overview` && m === 'GET') return send(res, 200, await overview(actor)), true;
       if (p === `${ROUTE_PREFIX}/admin/gateways` && m === 'GET') return send(res, 200, await gateways(actor)), true;
+      if (p === `${ROUTE_PREFIX}/skills` && m === 'GET') { need(actor, PERM_ADMIN); return send(res, 200, skillsView(publicPolicy(await loadPolicy()))), true; }
+      if (p === `${ROUTE_PREFIX}/skills` && m === 'PUT') return send(res, 200, await putSkills(actor, await readJson(req))), true;
+      if (p === `${ROUTE_PREFIX}/admin/system` && m === 'GET') return send(res, 200, await systemView(actor)), true;
+      if (p === `${ROUTE_PREFIX}/admin/system` && m === 'PUT') return send(res, 200, await putSystem(actor, await readJson(req))), true;
+      if (p === `${ROUTE_PREFIX}/admin/system/run` && m === 'POST') {
+        need(actor, PERM_ADMIN); requireStepUp(actor);
+        await audit(actor, 'agent.system.run-now', runtimeName(SYSTEM_HASH), 'ok', {});
+        return send(res, 200, await runSystemCheck('manual', actor.sub)), true;
+      }
+      if (p === `${ROUTE_PREFIX}/admin/system/reports` && m === 'GET') return send(res, 200, await systemReports(actor, url)), true;
+      const reportPath = p.match(/^\/api\/agent\/admin\/system\/reports\/([0-9a-fA-F-]{36})$/);
+      if (reportPath && m === 'GET') return send(res, 200, await systemReport(actor, reportPath[1])), true;
       const runtimeInfo = p.match(/^\/api\/agent\/admin\/runtimes\/([0-9a-f]{20})$/);
       if (runtimeInfo && m === 'GET') return send(res, 200, await runtimeDetail(actor, runtimeInfo[1])), true;
       const runtimeLog = p.match(/^\/api\/agent\/admin\/runtimes\/([0-9a-f]{20})\/logs$/);
@@ -922,6 +1151,7 @@ function createAgentApi({
     const stopped = [];
     for (const item of await runtime.list()) {
       if (!item.hash || item.replicas === 0 || turns.has(item.hash)) continue;
+      if (item.hash === SYSTEM_HASH) continue; // always-on system agent: controlled by the scheduler
       const row = byHash.get(item.hash);
       const last = Date.parse(row?.last_active_at || row?.last_started_at || item.createdAt || 0) || 0;
       if (last > cutoff) continue;
@@ -933,23 +1163,27 @@ function createAgentApi({
     return { stopped };
   }
 
-  function start({ reapEveryMs = 60000, purgeEveryMs = 3600000 } = {}) {
+  function start({ reapEveryMs = 60000, purgeEveryMs = 3600000, systemEveryMs = 60000 } = {}) {
     if (!configured) return;
     const guard = (name, fn) => () => fn().catch((error) => log({ level: 'warn', msg: `agent ${name} failed`, error: error?.msg || String(error) }));
     timers.push(setInterval(guard('idle reaper', reapIdle), reapEveryMs));
     timers.push(setInterval(guard('retention purge', () => purge(null)), purgeEveryMs));
+    timers.push(setInterval(guard('system agent tick', systemTick), systemEveryMs));
     for (const timer of timers) timer.unref?.();
   }
 
   function stop() { while (timers.length) clearInterval(timers.pop()); }
 
-  return { handle, handleInternal, start, stop, reapIdle, purge, configured, turns, settings };
+  return { handle, handleInternal, start, stop, reapIdle, purge, systemTick, runSystemCheck, configured, turns, settings, skillPack: () => skillPack, SYSTEM_ACTOR };
 }
 
 module.exports = {
   createAgentApi,
   validateProposal,
   publicPolicy,
+  parseSystemReport,
+  SYSTEM_TOOL_IDS,
+  SYSTEM_CHECK_PROMPT,
   readSse,
   ROUTE_PREFIX,
   INTERNAL_PREFIX,

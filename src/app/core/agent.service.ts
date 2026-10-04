@@ -21,6 +21,43 @@ export interface AgentHealth {
   permissions?: { use: boolean; admin: boolean; approve: boolean };
 }
 
+export interface AgentSkillsView {
+  digest: string;
+  mount: string;
+  skills: Array<{ name: string; description: string; version: string; digest: string; enabled: boolean }>;
+}
+
+export interface AgentSystemReport {
+  id: string;
+  trigger: 'schedule' | 'manual';
+  status: 'running' | 'ok' | 'warn' | 'critical' | 'failed';
+  summary: string;
+  findings: string[];
+  model: string | null;
+  tool_calls: number;
+  duration_ms: number | null;
+  notified: boolean;
+  started_at: string;
+  finished_at: string | null;
+  report?: string;
+}
+
+export interface AgentSystemView {
+  enabled: boolean;
+  intervalMinutes: number;
+  model: string | null;
+  reportRetentionDays: number;
+  name: string;
+  llmModel: string | null;
+  effectiveModel: string | null;
+  state: string;
+  running: boolean;
+  runtime: { state: string; replicas?: number; ready?: number } | null;
+  tools: string[];
+  skills: string[];
+  reports: AgentSystemReport[];
+}
+
 export interface AgentGatewayRow {
   name: string;
   hash: string | null;
@@ -306,6 +343,24 @@ export class AgentService {
   }
   audit(limit = 100): Promise<AgentAuditRow[]> {
     return this.call(`/api/agent/audit?limit=${limit}`);
+  }
+  skills(): Promise<AgentSkillsView> {
+    return this.call('/api/agent/skills');
+  }
+  saveSkills(enabled: string[]): Promise<AgentSkillsView> {
+    return this.call('/api/agent/skills', { method: 'PUT', body: JSON.stringify({ enabled }) });
+  }
+  system(): Promise<AgentSystemView> {
+    return this.call('/api/agent/admin/system');
+  }
+  saveSystem(body: { enabled?: boolean; intervalMinutes?: number; model?: string | null }): Promise<AgentSystemView> {
+    return this.call('/api/agent/admin/system', { method: 'PUT', body: JSON.stringify(body) });
+  }
+  runSystemCheck(): Promise<AgentSystemReport> {
+    return this.call('/api/agent/admin/system/run', { method: 'POST', body: '{}' });
+  }
+  systemReport(id: string): Promise<AgentSystemReport> {
+    return this.call(`/api/agent/admin/system/reports/${encodeURIComponent(id)}`);
   }
   gateways(): Promise<AgentGateways> {
     return this.call('/api/agent/admin/gateways');

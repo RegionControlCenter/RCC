@@ -108,7 +108,7 @@ function sseBody(events) {
   return Readable.from([Buffer.from(text)]);
 }
 
-function setup({ gatewayEvents, onGateway, governed } = {}) {
+function setup({ gatewayEvents, onGateway, governed, logAudit } = {}) {
   const rest = fakeRest();
   const runtime = fakeRuntime();
   const gatewayCalls = [];
@@ -119,6 +119,7 @@ function setup({ gatewayEvents, onGateway, governed } = {}) {
       return actor;
     },
     actorHasPermission: (actor, perm) => actor.perms.includes(perm),
+    ...(logAudit ? { logAudit } : {}),
     restRequest: rest.restRequest,
     readRawBody: async (req) => {
       const chunks = [];
@@ -473,4 +474,93 @@ test('gateway log masking and config sanitizing never leak credentials or conver
   const clean = JSON.stringify(sanitizeConfig(config));
   assert.ok(!clean.includes('Bearer'), 'authorization header redacted');
   assert.match(clean, /"apiKey":\{"source":"env","id":"RCC_LLM_API_KEY"\}/, 'env references stay visible as references');
+});
+
+test('skills pack: repo skills listed, admin-only toggle within the pack, gateways get the allowlist', async () => {
+  const { api, runtime } = setup();
+  const list = await call(api, ADMIN, 'GET', '/api/agent/skills');
+  assert.equal(list.status, 200);
+  const names = list.json.skills.map((s) => s.name);
+  for (const n of ['rcc-architecture', 'rcc-health-check', 'rcc-pod-failure', 'rcc-cert-disk-backup', 'rcc-post-deploy-verify', 'rcc-rollback-proposal']) assert.ok(names.includes(n), n);
+  assert.ok(list.json.skills.every((s) => /^\d+\.\d+\.\d+$/.test(s.version)), 'skills are versioned');
+  assert.equal((await call(api, ALICE, 'GET', '/api/agent/skills')).status, 403);
+  assert.equal((await call(api, ADMIN_AAL1, 'PUT', '/api/agent/skills', { enabled: ['rcc-health-check'] })).status, 403);
+  assert.equal((await call(api, ADMIN, 'PUT', '/api/agent/skills', { enabled: ['evil-skill'] })).status, 400);
+  const saved = await call(api, ADMIN, 'PUT', '/api/agent/skills', { enabled: ['rcc-health-check', 'rcc-architecture'] });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.json.skills.filter((s) => s.enabled).map((s) => s.name).sort(), ['rcc-architecture', 'rcc-health-check']);
+  await configureLlm(api);
+  assert.equal((await call(api, ALICE, 'POST', '/api/agent/chat', { message: 'hi' })).status, 200);
+  const ensured = runtime.state.ensured.at(-1);
+  assert.deepEqual(ensured.skills, ['rcc-health-check', 'rcc-architecture']);
+  assert.deepEqual(ensured.config.agents.defaults.skills, ['rcc-health-check', 'rcc-architecture']);
+  assert.deepEqual(ensured.config.skills.load.extraDirs, ['/rcc-skills']);
+  assert.ok(ensured.config.tools.allow.includes('skills_read'));
+  for (const denied of ['read', 'write', 'exec', 'group:fs']) assert.ok(ensured.config.tools.deny.includes(denied), denied);
+});
+
+test('system agent: read-only gateway, scheduled/manual check stores a report and raises a notification on WARN', async () => {
+  const audits = [];
+  const { api, runtime, rest } = setup({
+    logAudit: async (actor, action, target, result, reason, opts) => { audits.push({ actor: actor.sub, action, target, result, reason, opts }); },
+    gatewayEvents: [
+      { type: 'response.output_text.delta', delta: 'polyon-rcc 점검 결과 일부 경고가 있습니다.\n- [polyon-rcc-data] polyon-supabase-auth 재시작 3회\n' },
+      { type: 'response.output_text.delta', delta: '- [polyon-rcc] 정상\nSTATUS: WARN' },
+      { type: 'response.completed', response: { usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 } } },
+    ],
+  });
+  await configureLlm(api);
+  const { SYSTEM_SUBJECT, SYSTEM_HASH } = require('./agent-openclaw');
+  assert.equal((await call(api, ADMIN_AAL1, 'POST', '/api/agent/admin/system/run', {})).status, 403, 'manual run needs AAL2');
+  assert.equal((await call(api, ALICE, 'GET', '/api/agent/admin/system')).status, 403);
+  const run = await call(api, ADMIN, 'POST', '/api/agent/admin/system/run', {});
+  assert.equal(run.status, 200, run.text);
+  assert.equal(run.json.status, 'warn');
+  assert.equal(run.json.findings.length, 2);
+  const ensured = runtime.state.ensured.at(-1);
+  assert.equal(ensured.subject, SYSTEM_SUBJECT);
+  assert.equal(ensured.hash, SYSTEM_HASH);
+  assert.ok(!ensured.config.tools.allow.includes('rccops__propose_change'), 'system agent has no propose_change');
+  assert.deepEqual(ensured.config.mcp.servers.rccops.toolFilter.include.includes('propose_change'), false);
+  const report = rest.tables.agent_system_report[0];
+  assert.equal(report.status, 'warn');
+  assert.equal(report.notified, true);
+  assert.equal(report.trigger, 'manual');
+  const note = audits.find((a) => a.action === 'agent.system-check');
+  assert.ok(note, 'warn raises an RCC notification');
+  assert.equal(note.opts.actorType, 'system');
+  assert.equal(note.result, 'warning');
+  const view = await call(api, ADMIN, 'GET', '/api/agent/admin/system');
+  assert.equal(view.status, 200);
+  assert.equal(view.json.name, 'rcc-system-agent');
+  assert.ok(!view.json.tools.includes('propose_change'));
+  const detail = await call(api, ADMIN, 'GET', `/api/agent/admin/system/reports/${report.id}`);
+  assert.equal(detail.status, 200);
+  assert.match(detail.json.report, /STATUS: WARN/);
+  // schedule config bounds
+  assert.equal((await call(api, ADMIN, 'PUT', '/api/agent/admin/system', { intervalMinutes: 5 })).status, 400);
+  const saved = await call(api, ADMIN, 'PUT', '/api/agent/admin/system', { enabled: true, intervalMinutes: 30, model: 'deepseek-flash' });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.enabled, true);
+  assert.equal(saved.json.intervalMinutes, 30);
+});
+
+test('system agent cannot submit proposals even with a valid turn', async () => {
+  const { api } = setup();
+  const { SYSTEM_HASH } = require('./agent-openclaw');
+  const sys = api.SYSTEM_ACTOR;
+  api.turns.set(SYSTEM_HASH, { hash: SYSTEM_HASH, actor: sys, sessionId: randomUUID(), messageId: randomUUID(), evidence: 0, proposals: 0 });
+  const body = JSON.stringify({ hash: SYSTEM_HASH, title: 'scale', reason: 'test reason long enough', operation: 'scale', kind: 'Deployment', namespace: 'default', name: 'x', replicas: 1 });
+  const headers = signRequest(INTERNAL, { method: 'POST', path: '/internal/agent/proposals', userHash: SYSTEM_HASH, body });
+  const res = await call(api, null, 'POST', '/internal/agent/proposals', body, headers);
+  assert.equal(res.status, 403);
+});
+
+test('system report parsing defaults to WARN when the status line is missing', () => {
+  const { parseSystemReport } = require('./agent-api');
+  assert.equal(parseSystemReport('all good\nSTATUS: OK').status, 'ok');
+  assert.equal(parseSystemReport('x\nSTATUS: CRITICAL').status, 'critical');
+  const missing = parseSystemReport('no status line');
+  assert.equal(missing.status, 'warn');
+  assert.equal(missing.parsed, false);
 });

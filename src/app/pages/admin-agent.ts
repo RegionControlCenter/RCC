@@ -8,6 +8,9 @@ import {
   AgentApiError,
   AgentAuditRow,
   AgentGatewayDetail,
+  AgentSkillsView,
+  AgentSystemReport,
+  AgentSystemView,
   AgentGateways,
   AgentOverview,
   AgentProposalRow,
@@ -19,7 +22,7 @@ import {
 } from '../core/agent.service';
 import { OsPageHeader } from '../os/os-page-header';
 
-type AgentTab = 'overview' | 'llm' | 'gateways' | 'tools' | 'sessions' | 'proposals' | 'audit' | 'usage' | 'retention';
+type AgentTab = 'overview' | 'llm' | 'gateways' | 'system' | 'tools' | 'sessions' | 'proposals' | 'audit' | 'usage' | 'retention';
 
 /**
  * RCC AI 에이전트 관리 (/manage/agent).
@@ -238,7 +241,69 @@ type AgentTab = 'overview' | 'llm' | 'gateways' | 'tools' | 'sessions' | 'propos
         </clr-tab>
 
         <clr-tab>
-          <button clrTabLink (click)="select('tools')">도구</button>
+          <button clrTabLink (click)="select('system')">시스템 에이전트</button>
+          <clr-tab-content *clrIfActive="tab() === 'system'">
+            <p class="os-sub">상시 실행되는 RCC 시스템 에이전트(rcc-system-agent)가 읽기 전용 도구로 주기 점검을 하고 결과를 보고서로 저장합니다. 경고 이상이면 RCC 알림으로 표시됩니다. 변경 제안 권한은 없습니다.</p>
+            @if (sys(); as y) {
+              <div class="gw-grid">
+                <div><strong>상태</strong><div>
+                  <span class="label" [class.label-success]="y.enabled" >{{ y.enabled ? '사용' : '중지' }}</span>
+                  <span class="label" [class.label-success]="y.runtime?.state === 'ready'">{{ y.runtime?.state || '—' }}</span>
+                  @if (y.running) { <span class="label label-info">점검 중</span> }
+                </div></div>
+                <div><strong>모델</strong><div>{{ y.effectiveModel || '—' }}</div></div>
+                <div><strong>도구</strong><div>@for (t of y.tools; track t) { <code>{{ t }}</code> }</div></div>
+                <div><strong>스킬</strong><div>{{ y.skills.length }}개</div></div>
+              </div>
+              <form clrForm clrLayout="horizontal" (ngSubmit)="saveSystem()">
+                <clr-toggle-container>
+                  <label>주기 점검</label>
+                  <clr-toggle-wrapper>
+                    <input type="checkbox" clrToggle name="sys-enabled" [(ngModel)]="system.enabled">
+                    <label>{{ system.enabled ? '사용' : '중지' }}</label>
+                  </clr-toggle-wrapper>
+                </clr-toggle-container>
+                <clr-input-container>
+                  <label>주기(분)</label>
+                  <input clrInput type="number" name="sys-interval" min="15" max="1440" [(ngModel)]="system.intervalMinutes">
+                  <clr-control-helper>15–1440분</clr-control-helper>
+                </clr-input-container>
+                <clr-input-container>
+                  <label>모델(비우면 LLM 기본값)</label>
+                  <input clrInput name="sys-model" [(ngModel)]="system.model" [placeholder]="y.llmModel || ''">
+                </clr-input-container>
+                <button class="btn btn-sm btn-primary" type="submit" [disabled]="busy()">저장</button>
+                <button class="btn btn-sm btn-outline" type="button" [disabled]="busy() || y.running" (click)="runSystemCheck()">지금 점검</button>
+              </form>
+              <h3>최근 보고서</h3>
+              <clr-datagrid>
+                <clr-dg-column>시작</clr-dg-column>
+                <clr-dg-column>구분</clr-dg-column>
+                <clr-dg-column>판정</clr-dg-column>
+                <clr-dg-column>요약</clr-dg-column>
+                <clr-dg-column>도구 호출</clr-dg-column>
+                @for (r of y.reports; track r.id) {
+                  <clr-dg-row>
+                    <clr-dg-cell><button class="btn btn-sm btn-link" (click)="openReport(r.id)">{{ fmt(r.started_at) }}</button></clr-dg-cell>
+                    <clr-dg-cell>{{ r.trigger === 'schedule' ? '예약' : '수동' }}</clr-dg-cell>
+                    <clr-dg-cell><span class="label" [class.label-success]="r.status === 'ok'" [class.label-warning]="r.status === 'warn'" [class.label-danger]="r.status === 'critical' || r.status === 'failed'">{{ reportLabel(r.status) }}</span>@if (r.notified) { <span class="label label-info">알림</span> }</clr-dg-cell>
+                    <clr-dg-cell>{{ r.summary }}</clr-dg-cell>
+                    <clr-dg-cell>{{ r.tool_calls }}</clr-dg-cell>
+                  </clr-dg-row>
+                }
+                <clr-dg-placeholder>아직 보고서가 없습니다.</clr-dg-placeholder>
+              </clr-datagrid>
+              @if (report(); as rp) {
+                <h4>보고서 {{ fmt(rp.started_at) }} · {{ reportLabel(rp.status) }}</h4>
+                <ul>@for (f of rp.findings; track $index) { <li>{{ f }}</li> }</ul>
+                <pre class="gw-pre">{{ rp.report }}</pre>
+              }
+            }
+          </clr-tab-content>
+        </clr-tab>
+
+        <clr-tab>
+          <button clrTabLink (click)="select('tools')">스킬·도구</button>
           <clr-tab-content *clrIfActive="tab() === 'tools'">
             @if (tools(); as t) {
               <p class="os-sub">허용 목록에 있는 rcc-ops MCP 도구만 에이전트가 볼 수 있습니다. 아래 항목은 항상 차단됩니다: {{ t.deniedAlways.join(', ') }}</p>
@@ -253,6 +318,22 @@ type AgentTab = 'overview' | 'llm' | 'gateways' | 'tools' | 'sessions' | 'propos
                   }
                 </clr-checkbox-container>
                 <button class="btn btn-sm btn-primary" type="submit" [disabled]="busy()">도구 저장</button>
+              </form>
+            }
+            @if (skills(); as sk) {
+              <h3>RCC 운영 스킬</h3>
+              <p class="os-sub">저장소에서 버전 관리되는 스킬 팩({{ sk.digest }})이 {{ sk.mount }}로 게이트웨이에 마운트됩니다. 켠 스킬만 에이전트가 볼 수 있습니다(변경은 다음 대화부터 반영).</p>
+              <form clrForm clrLayout="vertical" (ngSubmit)="saveSkills()">
+                <clr-checkbox-container>
+                  <label>활성 스킬</label>
+                  @for (skill of sk.skills; track skill.name) {
+                    <clr-checkbox-wrapper>
+                      <input type="checkbox" clrCheckbox [name]="'skill-' + skill.name" [(ngModel)]="skillState[skill.name]">
+                      <label><code>{{ skill.name }}</code> <span class="label">v{{ skill.version }}</span> {{ skill.description }}</label>
+                    </clr-checkbox-wrapper>
+                  }
+                </clr-checkbox-container>
+                <button class="btn btn-sm btn-primary" type="submit" [disabled]="busy()">스킬 저장</button>
               </form>
             }
           </clr-tab-content>
@@ -408,6 +489,11 @@ export class AdminAgent {
   readonly approving = signal<AgentProposalRow | null>(null);
   readonly newline = String.fromCharCode(10);
   readonly gw = signal<AgentGateways | null>(null);
+  readonly skills = signal<AgentSkillsView | null>(null);
+  readonly sys = signal<AgentSystemView | null>(null);
+  readonly report = signal<AgentSystemReport | null>(null);
+  skillState: Record<string, boolean> = {};
+  system = { enabled: false, intervalMinutes: 60, model: '' };
   readonly gwDetail = signal<AgentGatewayDetail | null>(null);
   readonly gwLogs = signal<{ pod: string | null; lines: string[]; dropped: number } | null>(null);
   readonly presetNames = computed(() => Object.keys(this.presets()));
@@ -459,6 +545,14 @@ export class AdminAgent {
         const view = await this.agent.tools();
         this.tools.set(view);
         this.toolState = Object.fromEntries(view.tools.map((t) => [t.id, t.enabled]));
+        const sk = await this.agent.skills();
+        this.skills.set(sk);
+        this.skillState = Object.fromEntries(sk.skills.map((x) => [x.name, x.enabled]));
+      },
+      system: async () => {
+        const y = await this.agent.system();
+        this.sys.set(y);
+        this.system = { enabled: y.enabled, intervalMinutes: y.intervalMinutes, model: y.model || '' };
       },
       sessions: async () => this.sessions.set(await this.agent.sessions('all')),
       proposals: async () => this.proposals.set(await this.agent.proposals('all')),
@@ -504,6 +598,35 @@ export class AdminAgent {
 
   async deleteKey(): Promise<void> {
     await this.run('API 키를 삭제했습니다. 대화는 "LLM 키 미설정" 상태가 됩니다.', () => this.agent.deleteKey());
+  }
+
+  async saveSkills(): Promise<void> {
+    const enabled = Object.entries(this.skillState).filter(([, on]) => on).map(([id]) => id);
+    await this.run('스킬 허용 목록을 저장했습니다.', async () => this.skills.set(await this.agent.saveSkills(enabled)));
+  }
+
+  async saveSystem(): Promise<void> {
+    await this.run('시스템 에이전트 설정을 저장했습니다.', async () => this.sys.set(await this.agent.saveSystem({
+      enabled: this.system.enabled,
+      intervalMinutes: Number(this.system.intervalMinutes),
+      model: this.system.model.trim() || null,
+    })));
+  }
+
+  async runSystemCheck(): Promise<void> {
+    await this.run('시스템 점검을 완료했습니다.', async () => {
+      const r = await this.agent.runSystemCheck();
+      this.report.set(r);
+    });
+    this.select('system');
+  }
+
+  async openReport(id: string): Promise<void> {
+    try { this.report.set(await this.agent.systemReport(id)); } catch (error) { this.message.set({ type: 'danger', text: this.describe(error) }); }
+  }
+
+  reportLabel(status: string): string {
+    return ({ ok: '정상', warn: '경고', critical: '위험', failed: '실패', running: '진행 중' } as Record<string, string>)[status] || status;
   }
 
   async saveTools(): Promise<void> {

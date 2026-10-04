@@ -34,15 +34,16 @@ rcc-ops-mcp (polyon-rcc-agent) ── K8s 읽기 SA + propose_change → Gitea P
 2. **관리 → AI 에이전트 탭** — 개요 / LLM / 게이트웨이 / 시스템 에이전트 / 스킬·도구 / 세션·제안 / 사용량·감사 / 보관.
    - 게이트웨이: 사용자 게이트웨이 목록(해시만, 이메일 비노출), 상태·리소스·이미지·config digest, 정리된 설정(비밀값 제거),
      허용 도구, MCP 상태, 최근 로그(마스킹, 최대 200줄), 시작(scale 1)·중지(scale 0)·재시작(rollout).
-3. **RCC 운영 스킬 팩** — `deploy/agent/skills/<name>/SKILL.md`(저장소 버전 관리, frontmatter `version`).
-   사용자별 ConfigMap `agent-<hash>-skills`로 워크스페이스 `skills/`에 읽기 전용 마운트. OpenClaw `agents.defaults.skills` 허용 목록 =
-   관리자가 켠 스킬, `skills.allowBundled: []`(번들 스킬 비활성), `skills_read`/`skills_search`만 허용(일반 fs 도구는 계속 거부).
+3. **RCC 운영 스킬 팩** — `backend/agent-skills/<name>/SKILL.md`(저장소 버전 관리, frontmatter `version`, 백엔드 이미지에 포함).
+   백엔드가 공용 ConfigMap `polyon-rcc-agent/polyon-agent-skills`로 게시하고, 각 게이트웨이는 켠 스킬만 `/rcc-skills`에 **읽기 전용** 마운트
+   (`skills.load.extraDirs`). OpenClaw `agents.defaults.skills` 허용 목록 = 관리자가 켠 스킬. `skills_read`/`skills_search`만 허용하고
+   일반 fs·exec 도구는 계속 거부. 스킬 팩 digest가 바뀌면 게이트웨이가 다음 대화에서 갱신된다.
    스킬: rcc-architecture, rcc-health-check, rcc-pod-failure, rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
 4. **시스템 에이전트** — 상시 1개 게이트웨이 `polyon-rcc-agent/rcc-system-agent`(사용자 게이트웨이와 같은 매니페스트 빌더,
-   주체 = 고정 시스템 UUID). 도구는 읽기 전용만(`propose_change` 제외: 시스템 주체는 AAL2 승인자가 될 수 없으므로 PHASE 1은 보고만).
+   주체 = 고정 시스템 UUID). 도구는 읽기 전용만(`propose_change` 제외: 설정·MCP toolFilter에서 빠지고, 백엔드도 시스템 턴의 제안을 403으로 거부).
    - 스케줄: 백엔드 스케줄러(OpenClaw cron은 `group:automation` 거부 유지). 기본 60분, 관리자 설정 15–1440분.
    - 결과: `console.agent_system_report`에 저장(상태 ok/warn/critical/failed, 요약, 발견 사항, 모델, 도구 호출 수).
-     warn 이상이면 RCC 알림 생성(console-admins 대상).
+     warn 이상이면 RCC 알림 생성(Supabase `audit.event`, actor_type `system` → 헤더 알림함, console-admins 대상).
    - 관리자 제어: 켜기/끄기, 주기, 모델(LLM 설정 모델 중 선택), "지금 점검".
 
 ## 4. 권한
@@ -55,9 +56,9 @@ rcc-ops-mcp (polyon-rcc-agent) ── K8s 읽기 SA + propose_change → Gitea P
 | 시스템 게이트웨이 MCP | 읽기 도구만(toolFilter), 시스템 토큰은 사용자 토큰과 다른 HMAC 도메인 |
 
 ## 5. 데이터 모델(Supabase `console` 스키마, 추가분)
-- `agent_policy`(기존) + `system_enabled bool`, `system_interval_minutes int`, `system_model text`, `enabled_skills text[]`.
-- `agent_system_report(id uuid, started_at, finished_at, status, summary text, findings jsonb, model, tool_calls int, trigger text)` —
-  보관 90일, 관리자만 조회. 사용자 대화와 분리.
+- `agent_policy`(기존) + `enabled_skills text[]`, `system_enabled bool`, `system_interval_minutes int(15–1440)`, `system_model text`, `system_report_retention_days int` — 마이그레이션 `0036_rcc_agent_phase1.sql`(deploy-cc1.sh가 0035 다음에 적용).
+- `agent_system_report(id, trigger, status running|ok|warn|critical|failed, summary, findings jsonb, report, model, session_id, tool_calls, duration_ms, notified, started_at, finished_at)` —
+  기본 보관 90일(스케줄러가 정리), 백엔드 역할만 접근(authenticated 불가), 관리 API로만 조회. 시스템 세션은 고정 시스템 주체로 저장되어 사용자 대화와 분리.
 - 사용자 대화 테이블(기존)은 변경 없음. 관리자 조회는 집계 뷰/메타데이터만.
 
 ## 6. UI 요약

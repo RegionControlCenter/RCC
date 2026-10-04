@@ -96,6 +96,7 @@ const DEFAULT_LLM_ALLOWED_HOSTS = Object.freeze([
   'api.deepseek.com', 'openrouter.ai', 'api.mistral.ai',
 ]);
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+let SYSTEM_HASH = null; // set after userHash is defined
 
 function userHash(subject) {
   const sub = String(subject || '');
@@ -105,10 +106,20 @@ function userHash(subject) {
   return createHash('sha256').update(`rcc-agent-user:v1:${sub.toLowerCase()}`).digest('hex').slice(0, 20);
 }
 
+/**
+ * The RCC system agent is a gateway like any other but bound to a fixed,
+ * non-human subject. It never gets propose_change and runs scheduled checks.
+ */
+const SYSTEM_SUBJECT = '00000000-0000-4000-8000-00000000c0de';
+const SYSTEM_RUNTIME_NAME = 'rcc-system-agent';
+
 function runtimeName(hash) {
   if (!/^[0-9a-f]{20}$/.test(String(hash || ''))) throw { code: 400, msg: 'invalid agent user hash' };
+  if (hash === SYSTEM_HASH) return SYSTEM_RUNTIME_NAME;
   return `oc-${hash}`;
 }
+
+SYSTEM_HASH = userHash(SYSTEM_SUBJECT);
 
 /** Per-user MCP bearer: binds the gateway's calls to exactly one user. */
 function mcpTokenFor(masterKey, hash) {
@@ -192,6 +203,10 @@ function buildOpenClawConfig({
   mcpUrl,
   enabledTools = AGENT_TOOL_IDS,
   sessionPruneAfter = '1d',
+  // RCC ops skills visible to this gateway (OpenClaw agent allowlist). null =
+  // no skills pack mounted (legacy); [] = mounted but none enabled.
+  skills = null,
+  skillsDir = '/rcc-skills',
 }) {
   if (!subject) throw { code: 400, msg: 'subject is required' };
   const proxies = (Array.isArray(trustedProxyCidrs) ? trustedProxyCidrs : String(trustedProxyCidrs || '').split(','))
@@ -258,7 +273,9 @@ function buildOpenClawConfig({
       // No tools.profile: OpenClaw applies the profile as its own filter
       // layer and "minimal" would drop MCP tools before the allow list is
       // consulted. The allow list below is therefore the whole surface.
-      allow: tools.map((id) => `${MCP_SERVER_NAME}__${id}`),
+      // skills_read/skills_search only read the mounted RCC skills pack
+      // (read-only ConfigMap); general fs tools stay denied.
+      allow: [...tools.map((id) => `${MCP_SERVER_NAME}__${id}`), ...(Array.isArray(skills) && skills.length ? ['skills_read', 'skills_search'] : [])],
       deny: [...DENIED_TOOLS],
       elevated: { enabled: false },
       sessions: { visibility: 'self' },
@@ -291,6 +308,10 @@ function buildOpenClawConfig({
       },
     },
   };
+  if (Array.isArray(skills)) {
+    config.skills = { load: { extraDirs: [skillsDir], watch: false } };
+    config.agents.defaults.skills = [...skills];
+  }
   if (llm) {
     config.models = {
       providers: {
@@ -368,6 +389,8 @@ function buildRuntimeManifests({
   // leaves room for a turn spike without OOM. Capacity math lives in
   // docs/manual/RCC-AI-AGENT.md ("용량").
   resources = GATEWAY_RESOURCES_DEFAULT,
+  // { configMap, items: [names], digest, mountPath } — RCC skills pack, read-only.
+  skillsMount = null,
 }) {
   const name = runtimeName(hash);
   if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(String(namespace || ''))) throw { code: 500, msg: 'invalid agent namespace' };
@@ -405,7 +428,11 @@ function buildRuntimeManifests({
       template: {
         metadata: {
           labels,
-          annotations: { [ANNOTATION_CONFIG_DIGEST]: digest, [ANNOTATION_LLM_REVISION]: String(llmRevision) },
+          annotations: {
+            [ANNOTATION_CONFIG_DIGEST]: digest,
+            [ANNOTATION_LLM_REVISION]: String(llmRevision),
+            ...(skillsMount ? { 'rcc.polyon.io/skills-digest': String(skillsMount.digest || 'none') } : {}),
+          },
         },
         spec: {
           serviceAccountName: 'polyon-agent-runtime',
@@ -454,12 +481,21 @@ function buildRuntimeManifests({
               // root filesystem is read-only.
               { name: 'home', mountPath: '/home/node' },
               { name: 'tmp', mountPath: '/tmp' },
+              ...(skillsMount ? [{ name: 'skills', mountPath: skillsMount.mountPath || '/rcc-skills', readOnly: true }] : []),
             ],
           }],
           volumes: [
             { name: 'home', emptyDir: { sizeLimit: '768Mi' } },
             { name: 'tmp', emptyDir: { sizeLimit: '256Mi' } },
             { name: 'config', configMap: { name: `${name}-config`, defaultMode: 288 } },
+            ...(skillsMount ? [{
+              name: 'skills',
+              configMap: {
+                name: skillsMount.configMap,
+                defaultMode: 292,
+                items: skillsMount.items.map((skill) => ({ key: `${skill}.md`, path: `${skill}/SKILL.md` })),
+              },
+            }] : []),
           ],
         },
       },
@@ -493,6 +529,9 @@ module.exports = {
   LLM_APIS,
   DEFAULT_LLM_ALLOWED_HOSTS,
   AGENTS_MD,
+  SYSTEM_SUBJECT,
+  SYSTEM_RUNTIME_NAME,
+  get SYSTEM_HASH() { return SYSTEM_HASH; },
   userHash,
   runtimeName,
   mcpTokenFor,

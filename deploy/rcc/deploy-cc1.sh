@@ -482,6 +482,10 @@ k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
 k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
   'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -v agent_gitea_repository=polyon/cc1-config' \
   <"$repo/backend/supabase/migrations/0035_rcc_ai_agent.sql"
+# PHASE 1: skills pack policy, system agent schedule and reports (0036).
+k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
+  'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1' \
+  <"$repo/backend/supabase/migrations/0036_rcc_agent_phase1.sql"
 k -n "$agent_namespace" rollout status deployment/rcc-ops-mcp --timeout=5m
 
 echo "[6/9] Apply RCC web, backend, RBAC and HTTPS ingress"

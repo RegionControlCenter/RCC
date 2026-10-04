@@ -17,6 +17,7 @@ const {
   buildRuntimeManifests,
   runtimeName,
 } = require('./agent-openclaw');
+const { skillsConfigMap, SKILLS_CONFIGMAP, SKILLS_MOUNT } = require('./agent-skills');
 
 const FIELD_MANAGER = 'polyon-rcc-agent-controller';
 const LOG_TAIL_MAX = 200;
@@ -111,8 +112,15 @@ function createAgentRuntimeController({
   }
 
   /** Create or update the user's runtime and scale it to one replica. */
-  async function ensure({ subject, hash, image, config, llmRevision, mcpToken, resources, wait = true }) {
-    const manifests = buildRuntimeManifests({ namespace, subject, hash, image, config, llmRevision, llmSecretName, mcpToken, resources, replicas: 1 });
+  async function ensure({ subject, hash, image, config, llmRevision, mcpToken, resources, skillsPack = null, skills = null, wait = true }) {
+    // Skills pack: one shared, read-only ConfigMap; each gateway mounts only
+    // the skills the administrator enabled (items) and its allowlist matches.
+    let skillsMount = skillsPack && Array.isArray(skills)
+      ? { configMap: SKILLS_CONFIGMAP, mountPath: SKILLS_MOUNT, digest: skillsPack.digest, items: skills.filter((n) => skillsPack.skills.some((p) => p.name === n)) }
+      : null;
+    if (skillsMount && skillsMount.items.length === 0) skillsMount = null;
+    if (skillsMount) await apply(`${nsBase}/configmaps`, skillsConfigMap(namespace, skillsPack, { [LABEL_MANAGED]: MANAGED_BY }));
+    const manifests = buildRuntimeManifests({ namespace, subject, hash, image, config, llmRevision, llmSecretName, mcpToken, resources, replicas: 1, skillsMount });
     await apply(`${nsBase}/secrets`, manifests.secret);
     await apply(`${nsBase}/configmaps`, manifests.configMap);
     await apply(`${nsBase}/services`, manifests.service);

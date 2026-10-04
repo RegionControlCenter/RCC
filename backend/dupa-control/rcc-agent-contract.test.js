@@ -399,3 +399,54 @@ test('PHASE 1 admin gateway tab: routes, masked logs, start/stop/restart, no con
   assert.match(runtime, /log\?container=gateway&tailLines=/);
   assert.match(runtime, /CONVERSATION_LINE/);
 });
+
+test('PHASE 1 skills pack: versioned in repo, shipped in the backend image, mounted read-only, grounded in RCC facts', () => {
+  const { loadSkillPack } = require('../opensphere-console-backend/agent-skills');
+  const pack = loadSkillPack(path.join(repoRoot, 'backend/agent-skills'));
+  assert.deepEqual(pack.skills.map((s) => s.name), ['rcc-architecture', 'rcc-cert-disk-backup', 'rcc-health-check', 'rcc-pod-failure', 'rcc-post-deploy-verify', 'rcc-rollback-proposal']);
+  for (const s of pack.skills) {
+    assert.match(s.version, /^\d+\.\d+\.\d+$/, `${s.name} version`);
+    assert.ok(s.description.length > 10, `${s.name} description`);
+    assert.doesNotMatch(s.content, /sk-[A-Za-z0-9]{8}|BEGIN [A-Z ]*PRIVATE KEY|password\s*[:=]/i, `${s.name} carries no secrets`);
+  }
+  const arch = pack.skills.find((s) => s.name === 'rcc-architecture').content;
+  for (const fact of ['polyon-rcc-data', 'polyon-rcc-change', 'polyon-rcc-agent', 'polyon-supabase-postgres', 'polyon-gitea', 'agent-default-deny', 'deploy-cc1.sh', 'docs/manual']) assert.ok(arch.includes(fact), fact);
+  // Every workload the skills name must exist in the repo's deploy manifests or scripts.
+  const deployText = read('deploy/rcc/deploy-cc1.sh') + read('deploy/rcc/rcc-cc1.yaml') + read('deploy/agent/agent.yaml');
+  for (const w of ['polyon-rcc-web', 'polyon-rcc-backend', 'polyon-rcc-maintenance', 'rcc-ops-mcp']) assert.ok(deployText.includes(w), w);
+  assert.match(pack.skills.find((s) => s.name === 'rcc-rollback-proposal').content, /propose_change/);
+  const docker = read('backend/opensphere-console-backend/Dockerfile');
+  assert.match(docker, /COPY agent-skills \.\/agent-skills/);
+  assert.match(docker, /COPY opensphere-console-backend\/agent-skills\.js/);
+  const { buildRuntimeManifests, buildOpenClawConfig } = require('../opensphere-console-backend/agent-openclaw');
+  const config = buildOpenClawConfig({ subject: '11111111-1111-4111-8111-111111111111', trustedProxyCidrs: '10.42.0.0/16', mcpUrl: 'http://m/mcp', skills: ['rcc-health-check'] });
+  const m = buildRuntimeManifests({ namespace: 'polyon-rcc-agent', subject: 's', hash: 'a'.repeat(20), config, mcpToken: 't', skillsMount: { configMap: 'polyon-agent-skills', items: ['rcc-health-check'], digest: pack.digest } });
+  const gw = m.deployment.spec.template.spec.containers[0];
+  const mount = gw.volumeMounts.find((v) => v.name === 'skills');
+  assert.equal(mount.readOnly, true, 'skills are mounted read-only');
+  assert.equal(mount.mountPath, '/rcc-skills');
+  const vol = m.deployment.spec.template.spec.volumes.find((v) => v.name === 'skills');
+  assert.deepEqual(vol.configMap.items, [{ key: 'rcc-health-check.md', path: 'rcc-health-check/SKILL.md' }], 'only enabled skills are projected');
+  assert.equal(m.deployment.spec.template.metadata.annotations['rcc.polyon.io/skills-digest'], pack.digest);
+});
+
+test('PHASE 1 system agent: fixed name, read-only, schedule in Supabase, migration applied by deploy, admin tab', () => {
+  const oc = require('../opensphere-console-backend/agent-openclaw');
+  assert.equal(oc.runtimeName(oc.SYSTEM_HASH), 'rcc-system-agent');
+  const api = read('backend/opensphere-console-backend/agent-api.js');
+  assert.match(api, /SYSTEM_TOOL_IDS = Object\.freeze\(AGENT_TOOL_IDS\.filter\(\(id\) => id !== 'propose_change'\)\)/);
+  assert.match(api, /if \(actor === SYSTEM_ACTOR\) throw httpError\(403, 'the RCC system agent cannot propose changes'\)/);
+  assert.match(api, /if \(item\.hash === SYSTEM_HASH\) continue;/, 'idle reaper leaves the always-on system agent alone');
+  assert.match(api, /setInterval\(guard\('system agent tick', systemTick\)/);
+  const sql = read('backend/supabase/migrations/0036_rcc_agent_phase1.sql');
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS console\.agent_system_report/);
+  assert.match(sql, /REVOKE ALL ON console\.agent_system_report FROM PUBLIC, anon, authenticated/);
+  assert.match(sql, /system_interval_minutes BETWEEN 15 AND 1440/);
+  const deploy = read('deploy/rcc/deploy-cc1.sh');
+  assert.ok(deploy.indexOf('0036_rcc_agent_phase1.sql') > deploy.indexOf('0035_rcc_ai_agent.sql'), '0036 follows 0035');
+  assert.match(read('backend/opensphere-console-backend/server.js'), /actor_type: \['service', 'system'\]\.includes\(opts\.actorType\) \? opts\.actorType : 'human'/);
+  const page = read('src/app/pages/admin-agent.ts');
+  assert.match(page, /select\('system'\)">시스템 에이전트</);
+  assert.match(page, /select\('tools'\)">스킬·도구</);
+  assert.match(page, /runSystemCheck\(\)/);
+});

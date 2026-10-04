@@ -631,7 +631,8 @@ async function logAudit(actor, action, target, result, reason, opts = {}) {
   const row = {
     request_id: requestId,
     correlation_id: requestId,
-    actor_type: 'human',
+    // Non-human writers (the RCC system agent) declare themselves; default human.
+    actor_type: ['service', 'system'].includes(opts.actorType) ? opts.actorType : 'human',
     actor_id: actorId,
     auth_session_id: actor?.authSessionId || null,
     action,

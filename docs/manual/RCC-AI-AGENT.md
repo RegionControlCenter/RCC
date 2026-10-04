@@ -116,3 +116,34 @@ CLI 대안(비상 시): `kubectl -n polyon-rcc-agent create secret generic polyo
 * 제안을 만들려면 대화하는 사용자에게 `console.git.change` 권한과 **AAL2**(`GITEA_CHANGE_REQUIRE_AAL2` 기본 true)가 있어야 합니다. 없으면 제안은 403으로 실패하고 근거만 남습니다.
 * Gitea → 백엔드 웹훅(`/api/platform/gitea/webhook`): `polyon-rcc-backend-ingress`가 `polyon-rcc-change` 네임스페이스의 Gitea 파드(`app=polyon-gitea`, `polyon.io/component=gitea`)에서 오는 TCP 8080을 허용합니다. 웹훅은 webhook secret HMAC으로 검증하며 서명이 없으면 401입니다. Gitea 기본값 `webhook.ALLOWED_HOST_LIST=external`은 클러스터 내부 주소로의 전송을 막으므로, Gitea `app.ini`에 `[webhook] ALLOWED_HOST_LIST = polyon-rcc-backend.polyon-rcc.svc.cluster.local`을 둡니다(`deploy-cc1.sh` [4/9] 템플릿, CC1 적용 완료). 백엔드는 모든 수신을 `gitea_webhook_receipt`에 기록하지만 **merge된 PR 이벤트만** `change_execution`(merge_revision)과 `change_outbox`에 반영합니다. merge 없이 닫힌 PR은 `ignored`로 기록되고 `change_request`는 `authorized` 상태로 남습니다.
 * 실환경에서 확인할 것: `openclaw doctor`로 설정 키 검증, trusted-proxy 헤더 경로, MCP Streamable HTTP 연결, `/readyz` 프로브, 이미지 arm64 실행.
+
+## 7. 사용 방법과 관리 (PHASE 1)
+
+### 대화
+- 사이드바 **AI 에이전트** 또는 헤더의 **AI 에이전트** 버튼(빠른 패널) → 전체 화면 `/agent`.
+  두 화면은 같은 대화를 공유한다. 대화 목록은 본인 것만 보이며 보관 기간이 지나면 자동 삭제된다.
+- Kubernetes 리소스 상세(Pod·Service 등)와 진단 카드, 알림 상세의 **에이전트에게 묻기**는 리소스 식별자와 상태만
+  입력창에 미리 채운다(자동 전송 없음, YAML·비밀값은 넣지 않음).
+- 검색: "AI 에이전트 대화"(`/agent`)와 "AI 에이전트 관리"(`/manage/agent`)가 분리되어 있다.
+
+### 관리 → AI 에이전트 탭
+| 탭 | 내용 |
+| --- | --- |
+| 개요 | 상태, 사용자별 런타임 수 |
+| LLM · API 키 | 공급자·모델·키(지문만 표시) |
+| 게이트웨이 | 사용자별 게이트웨이(해시로만 표시): 상태·리소스·정리된 설정·허용 도구·MCP 상태, 마스킹된 최근 로그(MFA), 시작·중지·재시작 |
+| 시스템 에이전트 | `rcc-system-agent` 켜기/끄기, 점검 주기(15–1440분), 모델, 지금 점검, 최근 보고서 |
+| 스킬·도구 | rcc-ops MCP 도구 허용 목록, RCC 운영 스킬 켜기/끄기 |
+| 세션·제안·감사·사용량·보관 | 메타데이터만(대화 본문 없음) |
+
+### RCC 운영 스킬
+`backend/agent-skills/<이름>/SKILL.md`(버전 관리)에서 백엔드가 `polyon-rcc-agent/polyon-agent-skills` ConfigMap으로 게시하고,
+게이트웨이는 켠 스킬만 `/rcc-skills`에 읽기 전용으로 마운트한다. 스킬: rcc-architecture, rcc-health-check, rcc-pod-failure,
+rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
+
+### 시스템 에이전트
+- 고정 시스템 주체로 동작하는 상시 게이트웨이 `rcc-system-agent`. 읽기 도구만 있고 변경 제안은 할 수 없다.
+- 백엔드 스케줄러가 주기마다 헬스체크를 실행해 `console.agent_system_report`에 저장한다(기본 보관 90일).
+  판정이 경고·위험·실패이면 RCC 알림(헤더 알림함, 감사 이벤트 `agent.system-check`)으로 표시된다.
+- 게이트웨이 로그 화면은 토큰·키·이메일·UUID를 가리고, 대화 본문이 담긴 줄은 제외한다.
+
