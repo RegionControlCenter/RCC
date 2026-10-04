@@ -430,11 +430,16 @@ function buildRuntimeManifests({
             volumeMounts: [
               { name: 'state', mountPath: '/home/node/.openclaw' },
               { name: 'tmp', mountPath: '/tmp' },
+              // OpenClaw stages SQLite snapshots under $XDG_CACHE_HOME or
+              // ~/.cache and refuses to start when it cannot create it; the
+              // root filesystem is read-only, so give it its own emptyDir.
+              { name: 'cache', mountPath: '/home/node/.cache' },
             ],
           }],
           volumes: [
             { name: 'state', emptyDir: { sizeLimit: '512Mi' } },
             { name: 'tmp', emptyDir: { sizeLimit: '256Mi' } },
+            { name: 'cache', emptyDir: { sizeLimit: '256Mi' } },
             { name: 'config', configMap: { name: `${name}-config`, defaultMode: 288 } },
           ],
         },
