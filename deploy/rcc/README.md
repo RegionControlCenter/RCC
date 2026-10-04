@@ -298,6 +298,10 @@ sets the provider, model and key under `/manage/agent`. The key is written only
 to the `polyon-rcc-agent/polyon-agent-llm` Secret; Supabase keeps its fingerprint.
 
 Allowed LLM hosts are set by `AGENT_LLM_ALLOWED_HOSTS` on the backend
-(`deploy/rcc/rcc-cc1.yaml`). Agent proposals require the governed change tables
-and a reconciler that understands `polyon.rcc.agent-proposal/v1`; without them
-`propose_change` answers 503 and nothing is changed.
+(`deploy/rcc/rcc-cc1.yaml`). The default list covers every provider preset
+(OpenAI, Anthropic, Google, xAI, DeepSeek, OpenRouter, Mistral). Agent proposals
+use the governed change tables installed by `deploy/rcc/rcc-change-control.sql`
+(applied in step 5 before `0035`); they become Gitea pull requests on
+`polyon/cc1-config` that need a second approver. CC1 has no reconciler for
+`polyon.rcc.agent-proposal/v1`, so a merged proposal is only queued in
+`change_outbox` and nothing is applied to the cluster automatically.

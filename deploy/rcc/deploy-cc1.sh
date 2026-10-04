@@ -462,9 +462,18 @@ for ns in $agent_log_namespaces; do
     "    namespace: $agent_namespace" |
     k apply -f -
 done
+# Governed change control (consumer_contract, change_execution, begin_change,
+# change_approval, ...). The CC1 baseline only has change_request; agent
+# proposals need the full Gitea change projection. RCC-scoped, idempotent,
+# no OpenSphere consumer seeds, no reconciler: merged requests are queued only.
+postgres_pod="$(k -n "$data_namespace" get pod -l app=polyon-supabase-postgres -o jsonpath='{.items[0].metadata.name}')"
+k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
+  'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -v rcc_control_center_id=cc1' \
+  <"$here/rcc-change-control.sql"
 # Agent tables, RLS, permissions and the retention purge (Supabase 0035). The
 # CC1 baseline does not run the numbered migrations, so apply this one here.
-postgres_pod="$(k -n "$data_namespace" get pod -l app=polyon-supabase-postgres -o jsonpath='{.items[0].metadata.name}')"
+# It must follow rcc-change-control.sql: it registers the rcc-agent-k8s
+# consumer contract (polyon/cc1-config, path rcc-agent-k8s/).
 k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
   'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -v agent_gitea_repository=polyon/cc1-config' \
   <"$repo/backend/supabase/migrations/0035_rcc_ai_agent.sql"

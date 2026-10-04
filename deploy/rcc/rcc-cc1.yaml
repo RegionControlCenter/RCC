@@ -242,7 +242,7 @@ spec:
             # Gateways trust identity headers only from the k3s pod range; the
             # gateway NetworkPolicy further limits ingress to this backend pod.
             - { name: AGENT_TRUSTED_PROXY_CIDRS, value: "10.42.0.0/16" }
-            - { name: AGENT_LLM_ALLOWED_HOSTS, value: "api.openai.com,api.anthropic.com,generativelanguage.googleapis.com,openrouter.ai,api.mistral.ai" }
+            - { name: AGENT_LLM_ALLOWED_HOSTS, value: "api.openai.com,api.anthropic.com,generativelanguage.googleapis.com,api.x.ai,api.deepseek.com,openrouter.ai,api.mistral.ai" }
             - { name: AGENT_PROPOSAL_DENIED_NAMESPACES, value: "kube-system,kube-public,kube-node-lease,polyon-rcc-agent" }
             - name: POD_IP
               valueFrom:

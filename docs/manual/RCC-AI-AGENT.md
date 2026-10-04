@@ -52,6 +52,7 @@ Browser ──(Supabase JWT, AAL)──▶ nginx /api/agent/* ──▶ Console 
 * `mcp.servers.rccops`: `Authorization: Bearer ${RCC_MCP_TOKEN}`(SecretRef)
 * `models.providers.rcc.apiKey`: env SecretRef `RCC_LLM_API_KEY`(Secret `polyon-agent-llm`의 `api-key`)
 * 게이트웨이 파드: SA `polyon-agent-runtime`, `automountServiceAccountToken: false`, restricted securityContext, 다이제스트로 고정한 이미지. 초기화 컨테이너가 ConfigMap을 매번 덮어써서 게이트웨이 안에서 설정을 바꾸지 못하게 합니다.
+* 홈 디렉터리(`/home/node`)는 emptyDir 하나(768Mi)입니다. emptyDir 루트는 `root:node 2777`로 만들어지고 uid 1000은 그 모드를 바꿀 수 없으므로, 초기화 컨테이너가 `umask 077`로 그 안에 `~/.openclaw`(0700), `~/.openclaw/workspace`(0700), `~/.cache`(0700)를 만들고 `openclaw.json`·`AGENTS.md`를 0600으로 씁니다. 이렇게 해서 `openclaw security audit`의 state dir(777)·config(440) 경고를 없앴습니다. ConfigMap 원본은 `/config`에 읽기 전용(0440)으로만 마운트합니다.
 
 ### 2.3 도구 (`backend/rcc-ops-mcp`)
 
@@ -75,8 +76,9 @@ Browser ──(Supabase JWT, AAL)──▶ nginx /api/agent/* ──▶ Console 
 1. `polyon-rcc-ai-agent-keys` Secret(`mcp-master-key`, `internal-key`, 각 48바이트 난수)이 없으면 `polyon-rcc`에 만들고 `polyon-rcc-agent`로 복사합니다.
 2. `deploy/agent/agent.yaml`에서 `__POLYON_RCC_MCP_IMAGE__`와 `__POLYON_RCC_APISERVER_CIDR__`를 치환한 뒤 적용합니다. 네임스페이스, SA, RBAC, MCP, NetworkPolicy가 포함됩니다.
 3. `RCC_AGENT_LOG_NAMESPACES`(기본 `polyon-rcc polyon-rcc-change`)마다 `polyon-agent-mcp-logs` RoleBinding을 만듭니다.
-4. 마이그레이션 `0035_rcc_ai_agent.sql`을 적용합니다(`-v agent_gitea_repository=polyon/cc1-config`).
-5. OpenClaw 이미지는 `k3s ctr images pull`로 미리 받아 둡니다(다이제스트 고정).
+4. 변경 통제 SQL `deploy/rcc/rcc-change-control.sql`을 적용합니다(`-v rcc_control_center_id=cc1`). RCC 기준선에는 `change_request`만 있으므로, 메인 마이그레이션 0003·0009·0010에 해당하는 `consumer_contract`, `change_execution`, `change_outbox`, `gitea_webhook_receipt`, `reconcile_receipt`, `observability_claim`, `change_approval`과 `begin_change` 등 RPC를 RCC 범위로 설치합니다. OpenSphere consumer seed는 넣지 않습니다. 멱등이며 `change_request.control_center_id`의 기본값을 `cc1`로 둡니다.
+5. 마이그레이션 `0035_rcc_ai_agent.sql`을 적용합니다(`-v agent_gitea_repository=polyon/cc1-config`). 반드시 4번 다음이어야 하며, 여기서 `rcc-agent-k8s` consumer(`polyon/cc1-config`, 경로 `rcc-agent-k8s/`)가 등록됩니다.
+6. OpenClaw 이미지는 `k3s ctr images pull`로 미리 받아 둡니다(다이제스트 고정).
 
 백엔드 env(`deploy/rcc/rcc-cc1.yaml`): `AGENT_NAMESPACE`, `AGENT_MCP_URL`, `AGENT_MCP_MASTER_KEY_FILE`, `AGENT_INTERNAL_KEY_FILE`, `AGENT_TRUSTED_PROXY_CIDRS`(기본 `10.42.0.0/16`), `AGENT_LLM_ALLOWED_HOSTS`, `AGENT_PROPOSAL_DENIED_NAMESPACES`, `POD_IP`, `AGENT_FORWARDED_FOR`(기본 `192.0.2.1`). 백엔드가 게이트웨이에 보내는 `X-Forwarded-For`는 trusted-proxy CIDR **밖의** 주소여야 합니다. OpenClaw는 신뢰 프록시를 모두 건너뛴 뒤 남는 클라이언트 주소가 없으면 `403 proxy_attribution_required`로 거부하므로 파드 IP는 쓸 수 없습니다. 키 파일이 없으면 `/api/agent/health`가 503을 반환하고 헤더 대화 버튼이 숨겨집니다.
 
@@ -84,8 +86,8 @@ Browser ──(Supabase JWT, AAL)──▶ nginx /api/agent/* ──▶ Console 
 
 1. `console.agent.admin` 권한이 있는 관리자로 로그인하고 **내 정보 → 보안**에서 TOTP 추가 인증(AAL2)을 완료합니다.
 2. **관리 → 플랫폼 제어 → AI 에이전트**(`/manage/agent`) → **LLM · API 키** 탭으로 이동합니다.
-3. **공급자와 모델**: 공급자 프리셋(openai, anthropic, google, xai, deepseek, openrouter, mistral, openai-compatible)을 고르고 모델 ID를 입력한 뒤 저장합니다. Base URL은 https여야 하고 호스트가 `AGENT_LLM_ALLOWED_HOSTS`에 있어야 합니다. 다른 호스트를 쓰려면 먼저 rcc-cc1.yaml의 허용 목록을 바꿉니다.
-4. **API 키**: 키를 입력하고 저장합니다. 키는 Kubernetes Secret `polyon-rcc-agent/polyon-agent-llm`(`api-key`)에만 기록됩니다. Supabase에는 지문(`sha256:` 앞 16자리)과 변경자만 남습니다. API와 UI 어디에서도 키 원문을 다시 반환하지 않습니다.
+3. **공급자와 모델(먼저 저장)**: 공급자 프리셋(openai, anthropic, google, xai, deepseek, openrouter, mistral, openai-compatible)을 고르고 모델 ID를 입력한 뒤 저장합니다. Base URL은 https여야 하고 호스트가 `AGENT_LLM_ALLOWED_HOSTS`에 있어야 합니다. 다른 호스트를 쓰려면 먼저 rcc-cc1.yaml의 허용 목록을 바꿉니다. CC1 기본 허용 목록은 모든 프리셋 호스트(`api.openai.com`, `api.anthropic.com`, `generativelanguage.googleapis.com`, `api.x.ai`, `api.deepseek.com`, `openrouter.ai`, `api.mistral.ai`)입니다. 화면은 허용 목록 밖의 Base URL이면 저장 버튼을 막고 이유를 표시합니다.
+4. **API 키**: 3단계가 저장된 뒤에만 입력란이 활성화됩니다(저장 전에는 백엔드도 `409 configure the LLM provider and model before setting the key`로 거부합니다). 키를 입력하고 저장합니다. 키는 Kubernetes Secret `polyon-rcc-agent/polyon-agent-llm`(`api-key`)에만 기록됩니다. Supabase에는 지문(`sha256:` 앞 16자리)과 변경자만 남습니다. API와 UI 어디에서도 키 원문을 다시 반환하지 않습니다.
 5. 교체할 때는 새 키를 같은 방법으로 저장합니다. `llm_revision`이 올라가므로 각 사용자 런타임은 다음 대화에서 새 설정으로 재적용됩니다. 키를 삭제하면 다시 `LLM 키 미설정` 상태가 됩니다.
 
 CLI 대안(비상 시): `kubectl -n polyon-rcc-agent create secret generic polyon-agent-llm --from-literal=api-key=… --dry-run=client -o yaml | kubectl apply -f -`. 이 경우 UI의 지문은 갱신되지 않으므로 UI 경로를 권장합니다.
@@ -101,7 +103,16 @@ CLI 대안(비상 시): `kubectl -n polyon-rcc-agent create secret generic polyo
 
 * trusted-proxy CIDR이 파드 대역 전체(`10.42.0.0/16`)입니다. 대신 NetworkPolicy로 ingress를 백엔드 파드만 받도록 제한하고, `allowUsers`를 1명으로 두어 보완합니다.
 * k3s 기본 NetworkPolicy는 FQDN을 필터링하지 않습니다. 게이트웨이는 사설 대역을 제외한 모든 공인 IP의 443에 접근할 수 있습니다. Base URL 허용 목록은 설정 단계에서만 강제됩니다.
-* 사용자당 파드 하나(요청 100m/384Mi, 한도 1 CPU/1.5Gi)를 씁니다. 동시 사용자가 많으면 노드 용량을 확인해야 합니다.
+* 사용자당 파드 하나(요청 100m/1Gi, 한도 1 CPU/2Gi)를 씁니다. CC1 실측: 유휴 약 870Mi, 대화 턴 중 약 1.17Gi(1.5Gi 한도에서는 critical 경고). 한도는 턴 급증 여유를 위해 2Gi, 요청은 유휴 사용량에 여유를 더한 1Gi입니다.
+* **용량(CC1 단일 노드, allocatable 4 CPU / 약 23.4GiB, 2026-10-04 기준):**
+  * 기존 워크로드 requests: CPU 1565m(39%), 메모리 3460Mi(14%). 실사용 메모리 약 6.4GiB(26%).
+  * 스케줄 가능 게이트웨이 수(requests 기준): 메모리 (23.4GiB − 3.4GiB) ÷ 1GiB ≈ **20개**, CPU (4000m − 1565m) ÷ 100m ≈ 24개 → 메모리가 상한입니다.
+  * 실사용 기준 동시 활성: 여유 약 17GiB에서 안전 여유 2GiB를 빼면 턴 중(1.2GiB) 약 **12명**, 모두 한도(2GiB)까지 쓰는 최악의 경우 약 **7~8명**입니다.
+  * CPU 한도 합계(사용자당 1 CPU)는 노드를 초과 약정하지만 턴은 대부분 외부 LLM 대기라 실제 CPU 사용은 낮습니다.
+  * 권장: 동시 활성 사용자 8명 이하. 유휴 축소(기본 30분)가 파드를 0으로 줄이므로 등록 사용자 수가 아니라 **동시 대화 수**가 기준입니다. 넘으면 새 게이트웨이가 Pending 되고 대화 시작이 120초 뒤 실패합니다.
 * 사용자당 동시 턴은 1개이고 백엔드는 레플리카 1개를 전제합니다. 턴 상태가 메모리에 있기 때문입니다.
-* CC1에 변경 통제 테이블(`begin_change`, `consumer_contract`, `change_execution`)이 없으면 제안이 503을 반환합니다. 또한 reconciler가 `polyon.rcc.agent-proposal/v1` desired state를 이해해야 합니다.
+* 제안(propose_change) 경로: CC1에는 `rcc-change-control.sql`로 변경 통제 테이블과 RPC가 설치되어 있습니다. 제안은 `polyon/cc1-config`의 `control/<id>` 브랜치에 `rcc-agent-k8s/requests/<id>.json`(`polyon.rcc.agent-proposal/v1`)을 커밋하고 PR을 엽니다. 브랜치 보호(승인 1명 `polyon-review`, merge는 `polyon-control`만, 서명 커밋 필수)와 백엔드 규칙(생성자 본인 승인 불가)으로 **2인 승인 전에는 merge되지 않습니다.**
+* **CC1에는 이 desired state를 적용하는 reconciler가 없습니다.** 승인되어 merge되어도 `change_outbox`에 대기할 뿐 클러스터에는 아무것도 적용되지 않습니다. 실제 적용은 운영자가 PR 내용을 보고 수동으로 하거나, 추후 `polyon.rcc.agent-proposal/v1`을 이해하는 reconciler를 배포해야 합니다.
+* 제안을 만들려면 대화하는 사용자에게 `console.git.change` 권한과 **AAL2**(`GITEA_CHANGE_REQUIRE_AAL2` 기본 true)가 있어야 합니다. 없으면 제안은 403으로 실패하고 근거만 남습니다.
+* Gitea → 백엔드 웹훅(`/api/platform/gitea/webhook`)은 `polyon-rcc-backend-ingress` NetworkPolicy가 web/MCP 파드만 허용하므로 막힐 수 있습니다. 이 경우 PR 상태(merge/close)가 `change_execution`에 자동 반영되지 않습니다.
 * 실환경에서 확인할 것: `openclaw doctor`로 설정 키 검증, trusted-proxy 헤더 경로, MCP Streamable HTTP 연결, `/readyz` 프로브, 이미지 arm64 실행.

@@ -336,6 +336,23 @@ function probe(path, field) {
  * emptyDir that disappears when the runtime is scaled to zero after idling,
  * so nothing outlives the Supabase retention purge inside the agent namespace.
  */
+const GATEWAY_RESOURCES_DEFAULT = Object.freeze({
+  requests: Object.freeze({ cpu: '100m', memory: '1Gi' }),
+  limits: Object.freeze({ cpu: '1', memory: '2Gi' }),
+});
+
+// The gateway's home is a private emptyDir. emptyDir roots are created
+// root:<fsGroup> with mode 2777 and uid 1000 cannot chmod them, so the init
+// container lays out every OpenClaw path *inside* it with owner-only modes
+// (state dir 0700, openclaw.json 0600). This is what `openclaw security audit`
+// checks; the ConfigMap source stays read-only at /config.
+const SEED_HOME_SCRIPT = [
+  "const fs=require('fs');",
+  'process.umask(0o077);',
+  "for(const d of ['/home/node/.openclaw','/home/node/.openclaw/workspace','/home/node/.cache']){fs.mkdirSync(d,{recursive:true,mode:0o700});fs.chmodSync(d,0o700);}",
+  "for(const [src,dst] of [['/config/openclaw.json','/home/node/.openclaw/openclaw.json'],['/config/AGENTS.md','/home/node/.openclaw/workspace/AGENTS.md']]){fs.rmSync(dst,{force:true});fs.writeFileSync(dst,fs.readFileSync(src),{mode:0o600});fs.chmodSync(dst,0o600);}",
+].join('');
+
 function buildRuntimeManifests({
   namespace,
   subject,
@@ -346,7 +363,11 @@ function buildRuntimeManifests({
   llmSecretName = 'polyon-agent-llm',
   mcpToken,
   replicas = 1,
-  resources = { requests: { cpu: '100m', memory: '384Mi' }, limits: { cpu: '1', memory: '1536Mi' } },
+  // Measured on CC1 (OpenClaw 2026.x, arm64): ~870Mi idle, ~1.17Gi during a
+  // turn. The request reserves the idle footprint plus headroom; the limit
+  // leaves room for a turn spike without OOM. Capacity math lives in
+  // docs/manual/RCC-AI-AGENT.md ("용량").
+  resources = GATEWAY_RESOURCES_DEFAULT,
 }) {
   const name = runtimeName(hash);
   if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(String(namespace || ''))) throw { code: 500, msg: 'invalid agent namespace' };
@@ -400,11 +421,11 @@ function buildRuntimeManifests({
             imagePullPolicy: 'IfNotPresent',
             // Always overwrite: configuration authority is the RCC backend,
             // never a write-back made from inside the gateway.
-            command: ['node', '-e', "const fs=require('fs');fs.mkdirSync('/home/node/.openclaw/workspace',{recursive:true});fs.copyFileSync('/config/openclaw.json','/home/node/.openclaw/openclaw.json');fs.copyFileSync('/config/AGENTS.md','/home/node/.openclaw/workspace/AGENTS.md')"],
+            command: ['node', '-e', SEED_HOME_SCRIPT],
             securityContext: RESTRICTED_CONTAINER_SECURITY,
             resources: { requests: { cpu: '10m', memory: '32Mi' }, limits: { cpu: '100m', memory: '128Mi' } },
             volumeMounts: [
-              { name: 'state', mountPath: '/home/node/.openclaw' },
+              { name: 'home', mountPath: '/home/node' },
               { name: 'config', mountPath: '/config', readOnly: true },
             ],
           }],
@@ -428,18 +449,16 @@ function buildRuntimeManifests({
             livenessProbe: { ...probe('/healthz', 'ok'), periodSeconds: 30, timeoutSeconds: 10 },
             securityContext: RESTRICTED_CONTAINER_SECURITY,
             volumeMounts: [
-              { name: 'state', mountPath: '/home/node/.openclaw' },
+              // HOME holds ~/.openclaw (state) and ~/.cache (OpenClaw stages
+              // SQLite snapshots there and refuses to start without it); the
+              // root filesystem is read-only.
+              { name: 'home', mountPath: '/home/node' },
               { name: 'tmp', mountPath: '/tmp' },
-              // OpenClaw stages SQLite snapshots under $XDG_CACHE_HOME or
-              // ~/.cache and refuses to start when it cannot create it; the
-              // root filesystem is read-only, so give it its own emptyDir.
-              { name: 'cache', mountPath: '/home/node/.cache' },
             ],
           }],
           volumes: [
-            { name: 'state', emptyDir: { sizeLimit: '512Mi' } },
+            { name: 'home', emptyDir: { sizeLimit: '768Mi' } },
             { name: 'tmp', emptyDir: { sizeLimit: '256Mi' } },
-            { name: 'cache', emptyDir: { sizeLimit: '256Mi' } },
             { name: 'config', configMap: { name: `${name}-config`, defaultMode: 288 } },
           ],
         },
@@ -457,6 +476,7 @@ function buildRuntimeManifests({
 module.exports = {
   OPENCLAW_VERSION,
   OPENCLAW_IMAGE_DEFAULT,
+  GATEWAY_RESOURCES_DEFAULT,
   GATEWAY_PORT,
   MCP_SERVER_NAME,
   USER_HEADER,

@@ -20,7 +20,7 @@ const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
 const exists = (rel) => fs.existsSync(path.join(repoRoot, rel));
 
 const {
-  buildOpenClawConfig, buildRuntimeManifests, userHash, mcpTokenFor, AGENT_TOOL_IDS, OPENCLAW_IMAGE_DEFAULT,
+  buildOpenClawConfig, buildRuntimeManifests, userHash, mcpTokenFor, AGENT_TOOL_IDS, OPENCLAW_IMAGE_DEFAULT, GATEWAY_RESOURCES_DEFAULT,
 } = require('../opensphere-console-backend/agent-openclaw');
 
 const agentDocs = yaml.loadAll(read('deploy/agent/agent.yaml')
@@ -230,4 +230,96 @@ test('header chat only renders after a successful /api/agent/health and separate
   assert.match(admin, /clrPassword/);
   assert.doesNotMatch(admin, /apiKey\s*\}\}/, 'the key is never rendered');
   assert.match(read('src/app/pages/my-info.ts'), /\/api\/agent\/retention|setRetention/);
+});
+
+test('gateway resources fit a measured OpenClaw turn (idle ~870Mi, turn ~1.17Gi)', () => {
+  const hash = userHash(SUB);
+  const m = buildRuntimeManifests({ namespace: 'polyon-rcc-agent', subject: SUB, hash, config: config(), mcpToken: mcpTokenFor('k'.repeat(40), hash) });
+  const gw = m.deployment.spec.template.spec.containers[0];
+  assert.deepEqual(JSON.parse(JSON.stringify(gw.resources)), { requests: { cpu: '100m', memory: '1Gi' }, limits: { cpu: '1', memory: '2Gi' } });
+  assert.deepEqual(JSON.parse(JSON.stringify(GATEWAY_RESOURCES_DEFAULT)), JSON.parse(JSON.stringify(gw.resources)));
+  assert.match(read('docs/manual/RCC-AI-AGENT.md'), /한도 1 CPU\/2Gi/);
+});
+
+test('gateway home is a private emptyDir laid out owner-only (openclaw security audit)', () => {
+  const os = require('node:os');
+  const hash = userHash(SUB);
+  const m = buildRuntimeManifests({ namespace: 'polyon-rcc-agent', subject: SUB, hash, config: config(), mcpToken: mcpTokenFor('k'.repeat(40), hash) });
+  const spec = m.deployment.spec.template.spec;
+  const home = spec.volumes.find((v) => v.name === 'home');
+  assert.ok(home?.emptyDir, 'home is an emptyDir');
+  for (const c of [spec.initContainers[0], spec.containers[0]]) {
+    assert.ok(c.volumeMounts.some((v) => v.name === 'home' && v.mountPath === '/home/node'), c.name);
+  }
+  assert.deepEqual(spec.volumes.map((v) => v.name).sort(), ['config', 'home', 'tmp']);
+  // Run the real init script against a scratch HOME and check the modes the
+  // audit flags (state dir must not be group/world accessible, config 0600).
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-home-'));
+  try {
+    fs.mkdirSync(path.join(root, 'config'));
+    fs.writeFileSync(path.join(root, 'config', 'openclaw.json'), '{}');
+    fs.writeFileSync(path.join(root, 'config', 'AGENTS.md'), '# a');
+    fs.mkdirSync(path.join(root, 'home'));
+    fs.chmodSync(path.join(root, 'home'), 0o2777);
+    const script = spec.initContainers[0].command[2].replaceAll('/home/node', path.join(root, 'home')).replaceAll('/config/', path.join(root, 'config') + '/');
+    require('node:child_process').execFileSync(process.execPath, ['-e', script]);
+    const mode = (rel) => fs.statSync(path.join(root, 'home', rel)).mode & 0o777;
+    assert.equal(mode('.openclaw'), 0o700);
+    assert.equal(mode('.openclaw/workspace'), 0o700);
+    assert.equal(mode('.cache'), 0o700);
+    assert.equal(mode('.openclaw/openclaw.json'), 0o600);
+    assert.equal(mode('.openclaw/workspace/AGENTS.md'), 0o600);
+    // re-running (pod restart keeps the emptyDir) still overwrites the config
+    fs.writeFileSync(path.join(root, 'config', 'openclaw.json'), '{"v":2}');
+    require('node:child_process').execFileSync(process.execPath, ['-e', script]);
+    assert.equal(fs.readFileSync(path.join(root, 'home', '.openclaw', 'openclaw.json'), 'utf8'), '{"v":2}');
+    assert.equal(mode('.openclaw/openclaw.json'), 0o600);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('CC1 installs RCC-scoped governed change control before the agent migration', () => {
+  const sql = read('deploy/rcc/rcc-change-control.sql');
+  for (const table of ['consumer_contract', 'change_execution', 'change_outbox', 'gitea_webhook_receipt', 'reconcile_receipt', 'change_approval']) {
+    assert.match(sql, new RegExp(`CREATE TABLE IF NOT EXISTS console\\.${table}\\b`), table);
+    assert.match(sql, new RegExp(`ALTER TABLE console\\.${table} ENABLE ROW LEVEL SECURITY`), `${table} RLS`);
+  }
+  for (const fn of ['begin_change', 'record_change_commit', 'record_change_proposal', 'record_change_failure', 'queue_change_reconcile', 'record_reconcile_result', 'begin_change_approval', 'record_change_approval_result']) {
+    assert.match(sql, new RegExp(`CREATE OR REPLACE FUNCTION console\\.${fn}\\(`), fn);
+    assert.match(sql, new RegExp(`GRANT EXECUTE ON FUNCTION console\\.${fn}\\([^)]*\\) TO opensphere_console_backend`), `${fn} grant`);
+  }
+  assert.match(sql, /rcc_control_center_id/);
+  assert.match(sql, /ALTER COLUMN control_center_id SET DEFAULT/);
+  assert.match(sql, /creator cannot approve their own request/);
+  assert.doesNotMatch(sql, /INSERT INTO console\.consumer_contract/, 'no OpenSphere consumer seeds on an RCC');
+  assert.doesNotMatch(sql, /\b(DROP TABLE|TRUNCATE|DELETE FROM)\b/i);
+  const script = read('deploy/rcc/deploy-cc1.sh');
+  const cc = script.indexOf('rcc-change-control.sql');
+  const agent = script.indexOf('0035_rcc_ai_agent.sql');
+  assert.ok(cc > 0 && agent > cc, 'change control is applied before 0035');
+  assert.match(script, /-v rcc_control_center_id=cc1/);
+});
+
+test('CC1 LLM allowlist covers every provider preset the console offers', () => {
+  const { LLM_PROVIDER_PRESETS, validateLlmSettings } = require('../opensphere-console-backend/agent-openclaw');
+  const manifest = read('deploy/rcc/rcc-cc1.yaml');
+  const match = manifest.match(/name: AGENT_LLM_ALLOWED_HOSTS, value: "([^"]+)"/);
+  assert.ok(match, 'rcc-cc1.yaml sets AGENT_LLM_ALLOWED_HOSTS');
+  const allowed = match[1].split(',').map((h) => h.trim());
+  for (const [provider, preset] of Object.entries(LLM_PROVIDER_PRESETS)) {
+    if (!preset.baseUrl) continue; // openai-compatible: admin supplies an allowlisted URL
+    assert.ok(allowed.includes(new URL(preset.baseUrl).hostname), `${provider} preset host is allowlisted on CC1`);
+    assert.doesNotThrow(() => validateLlmSettings({ provider, model: 'm-1' }, allowed), provider);
+  }
+});
+
+test('LLM tab saves provider/model before the key and explains failures in Korean', () => {
+  const page = read('src/app/pages/admin-agent.ts');
+  assert.match(page, /\[disabled\]="!savedLlm\(\)"/, 'key input disabled until provider/model persisted');
+  assert.match(page, /busy\(\) \|\| !savedLlm\(\) \|\| apiKey/, 'key save button gated on saved provider/model');
+  assert.match(page, /baseUrlProblem\(\)/, 'allowlist problem shown before saving');
+  assert.match(page, /먼저 1단계에서 공급자와 모델을 저장하십시오/);
+  const api = read('backend/opensphere-console-backend/agent-api.js');
+  assert.match(api, /if \(!policy\.llm_provider \|\| !policy\.llm_model\) throw httpError\(409/);
 });

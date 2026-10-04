@@ -659,7 +659,7 @@ function createAgentApi({
     need(actor, PERM_ADMIN); requireStepUp(actor);
     const apiKey = validateApiKey(body.apiKey);
     const policy = await loadPolicy();
-    if (!policy.llm_provider) throw httpError(409, 'configure the LLM provider and model before setting the key');
+    if (!policy.llm_provider || !policy.llm_model) throw httpError(409, 'configure the LLM provider and model before setting the key');
     const fingerprint = keyFingerprint(apiKey);
     await runtime.writeLlmSecret(apiKey, { fingerprint, provider: policy.llm_provider });
     await patchPolicy(actor, {

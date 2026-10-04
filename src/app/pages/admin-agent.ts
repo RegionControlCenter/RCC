@@ -105,7 +105,13 @@ type AgentTab = 'overview' | 'llm' | 'tools' | 'sessions' | 'proposals' | 'audit
         <clr-tab>
           <button clrTabLink (click)="select('llm')">LLM · API 키</button>
           <clr-tab-content *clrIfActive="tab() === 'llm'">
-            <h3>1. 공급자와 모델</h3>
+            <p class="p7">순서: <strong>① 공급자·모델 저장</strong> → <strong>② API 키 저장</strong>. 키는 저장된 공급자에 묶이므로 공급자·모델을 먼저 저장해야 합니다.</p>
+            @if (llmMessage(); as m) {
+              <div class="alert alert-sm" [class.alert-success]="m.type === 'success'" [class.alert-danger]="m.type === 'danger'" role="alert">
+                <div class="alert-items"><div class="alert-item static"><span class="alert-text">{{ m.text }}</span></div></div>
+              </div>
+            }
+            <h3>1. 공급자와 모델 @if (savedLlm(); as s) { <span class="label label-success">저장됨: {{ s.provider }} · {{ s.model }}</span> } @else { <span class="label label-warning">미저장</span> }</h3>
             <form clrForm clrLayout="vertical" (ngSubmit)="saveModels()">
               <clr-select-container>
                 <label>공급자</label>
@@ -117,6 +123,7 @@ type AgentTab = 'overview' | 'llm' | 'tools' | 'sessions' | 'proposals' | 'audit
                 <label>Base URL (https, 허용 목록)</label>
                 <input clrInput name="baseUrl" [(ngModel)]="llm.baseUrl" placeholder="https://api.example.com/v1">
                 <clr-control-helper>허용 호스트: {{ allowedHosts().join(', ') || '—' }}</clr-control-helper>
+                @if (baseUrlProblem(); as problem) { <clr-control-error>{{ problem }}</clr-control-error> }
               </clr-input-container>
               <clr-select-container>
                 <label>API 형식</label>
@@ -128,10 +135,14 @@ type AgentTab = 'overview' | 'llm' | 'tools' | 'sessions' | 'proposals' | 'audit
                 <label>모델</label>
                 <input clrInput name="model" [(ngModel)]="llm.model" placeholder="예: gpt-5.1, claude-sonnet-4.5" required>
               </clr-input-container>
-              <button class="btn btn-sm btn-primary" type="submit" [disabled]="busy() || !llm.model">공급자·모델 저장</button>
+              <button class="btn btn-sm btn-primary" type="submit" [disabled]="busy() || !llm.model.trim() || !!baseUrlProblem()">공급자·모델 저장</button>
+              @if (baseUrlProblem(); as problem) { <p class="p7 text-danger">{{ problem }}</p> }
             </form>
 
             <h3>2. API 키</h3>
+            @if (!savedLlm()) {
+              <div class="alert alert-warning alert-sm" role="alert"><div class="alert-items"><div class="alert-item static"><span class="alert-text">먼저 1단계에서 공급자와 모델을 저장하십시오. 저장 전에는 API 키를 저장할 수 없습니다.</span></div></div></div>
+            }
             @if (overview()?.keys; as k) {
               <dl class="kv-list">
                 <div><dt>상태</dt><dd><span class="label" [class.label-success]="k.configured" [class.label-warning]="!k.configured">{{ k.configured ? '설정됨' : 'LLM 키 미설정' }}</span></dd></div>
@@ -143,10 +154,10 @@ type AgentTab = 'overview' | 'llm' | 'tools' | 'sessions' | 'proposals' | 'audit
             <form clrForm clrLayout="vertical" (ngSubmit)="saveKey()" autocomplete="off">
               <clr-password-container>
                 <label>새 API 키 (쓰기 전용)</label>
-                <input clrPassword name="apiKey" [(ngModel)]="apiKey" autocomplete="new-password" spellcheck="false">
+                <input clrPassword name="apiKey" [(ngModel)]="apiKey" autocomplete="new-password" spellcheck="false" [disabled]="!savedLlm()">
                 <clr-control-helper>저장 후 키 원문은 다시 표시되지 않으며, 지문만 확인할 수 있습니다. 교체 시 새 키를 입력하면 실행 중 런타임이 다음 대화에서 갱신됩니다.</clr-control-helper>
               </clr-password-container>
-              <button class="btn btn-sm btn-primary" type="submit" [disabled]="busy() || apiKey.length < 16">키 저장/교체</button>
+              <button class="btn btn-sm btn-primary" type="submit" [disabled]="busy() || !savedLlm() || apiKey.trim().length < 16">키 저장/교체</button>
               <button class="btn btn-sm btn-danger-outline" type="button" [disabled]="busy() || !overview()?.keys?.fingerprint" (click)="deleteKey()">키 삭제</button>
             </form>
           </clr-tab-content>
@@ -319,6 +330,12 @@ export class AdminAgent {
   readonly usage = signal<AgentUsage | null>(null);
   readonly approving = signal<AgentProposalRow | null>(null);
   readonly presetNames = computed(() => Object.keys(this.presets()));
+  /** Provider/model as persisted in agent_policy (not the unsaved form). */
+  readonly savedLlm = computed(() => {
+    const llm = this.overview()?.policy?.llm;
+    return llm?.provider && llm?.model ? { provider: llm.provider, model: llm.model } : null;
+  });
+  readonly llmMessage = signal<{ type: 'success' | 'danger'; text: string } | null>(null);
   readonly activeRuntimes = computed(() => (this.overview()?.runtimes || []).filter((r) => r.replicas > 0).length);
 
   readonly apis = ['openai-responses', 'openai-completions', 'anthropic-messages', 'google-generative-ai'];
@@ -370,19 +387,33 @@ export class AdminAgent {
     void loaders[tab]?.().catch((error) => this.message.set({ type: 'danger', text: this.describe(error) }));
   }
 
+  /** Mirrors the backend check so a host outside AGENT_LLM_ALLOWED_HOSTS is explained before saving. */
+  baseUrlProblem(): string {
+    const raw = String(this.llm.baseUrl || '').trim();
+    if (!raw) return 'Base URL을 입력하십시오.';
+    let url: URL;
+    try { url = new URL(raw); } catch { return 'Base URL은 https:// 로 시작하는 절대 주소여야 합니다.'; }
+    if (url.protocol !== 'https:') return 'Base URL은 https여야 합니다.';
+    const hosts = this.allowedHosts();
+    if (hosts.length && !hosts.includes(url.hostname.toLowerCase())) {
+      return `${url.hostname} 은(는) 허용 호스트(AGENT_LLM_ALLOWED_HOSTS)에 없습니다. 운영자가 rcc-cc1.yaml 허용 목록에 추가해야 합니다.`;
+    }
+    return '';
+  }
+
   applyPreset(): void {
     const preset = this.presets()[this.llm.provider];
     if (preset) this.llm = { ...this.llm, api: preset.api, baseUrl: preset.baseUrl };
   }
 
   async saveModels(): Promise<void> {
-    await this.run('공급자와 모델을 저장했습니다. 다음 대화부터 사용자 런타임에 반영됩니다.', () => this.agent.saveModels(this.llm));
+    await this.runLlm('공급자와 모델을 저장했습니다. 이제 2단계에서 API 키를 저장하십시오.', () => this.agent.saveModels({ ...this.llm, model: this.llm.model.trim(), baseUrl: this.llm.baseUrl.trim() }));
   }
 
   async saveKey(): Promise<void> {
     const key = this.apiKey;
     this.apiKey = '';
-    await this.run('API 키를 저장했습니다. 화면에는 지문만 표시됩니다.', () => this.agent.saveKey(key));
+    await this.runLlm('API 키를 저장했습니다. 화면에는 지문만 표시됩니다.', () => this.agent.saveKey(key.trim()));
   }
 
   async deleteKey(): Promise<void> {
@@ -442,6 +473,14 @@ export class AdminAgent {
     return value ? new Date(value).toLocaleString() : '—';
   }
 
+  /** Same as run() but also reports inside the LLM tab, next to the form. */
+  private async runLlm(success: string, action: () => Promise<unknown>): Promise<void> {
+    this.llmMessage.set(null);
+    await this.run(success, action);
+    const m = this.message();
+    if (m && (m.type === 'success' || m.type === 'danger')) this.llmMessage.set({ type: m.type, text: m.text });
+  }
+
   private async run(success: string, action: () => Promise<unknown>, announce = true): Promise<void> {
     this.busy.set(true);
     try {
@@ -458,6 +497,9 @@ export class AdminAgent {
   private describe(error: unknown): string {
     if (error instanceof AgentApiError) {
       if (error.status === 403) return `권한 또는 MFA(AAL2)가 필요합니다: ${error.message}`;
+      if (error.status === 409 && /configure the LLM provider/.test(error.message)) return '먼저 1단계에서 공급자와 모델을 저장하십시오. 저장된 공급자가 없어 API 키를 저장할 수 없습니다.';
+      if (error.status === 400 && /AGENT_LLM_ALLOWED_HOSTS/.test(error.message)) return `공급자·모델을 저장하지 못했습니다. Base URL 호스트가 허용 목록에 없습니다: ${error.message}`;
+      if (error.status === 400) return `입력값을 확인하십시오: ${error.message}`;
       if (error.status === 503) return `AI 에이전트 평면이 이 제어센터에 구성되지 않았습니다: ${error.message}`;
       return `${error.status}: ${error.message}`;
     }
