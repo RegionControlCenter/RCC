@@ -1,0 +1,83 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sigmadrive-site
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sigmadrive-site
+  template:
+    metadata:
+      labels:
+        app: sigmadrive-site
+    spec:
+      containers:
+        - name: web
+          image: docker.io/library/sigmadrive-demo:20261003b
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - { name: PORT, value: "3000" }
+            - { name: PGHOST, value: directus-postgres.directus.svc.cluster.local }
+            - { name: PGPORT, value: "5432" }
+            - { name: PGDATABASE, value: directus }
+            - { name: PGUSER, value: sigmadrive_public }
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: sigmadrive-db, key: password }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 10
+          volumeMounts:
+            - { name: site, mountPath: /app/site, readOnly: true }
+      volumes:
+        - name: site
+          configMap: { name: sigmadrive-site }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sigmadrive-site
+spec:
+  selector:
+    app: sigmadrive-site
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sigmadrive-site
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.tls.certresolver: letsencrypt
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: www.sigmadrive.net
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sigmadrive-site
+                port:
+                  name: http
+  tls:
+    - hosts: [www.sigmadrive.net]

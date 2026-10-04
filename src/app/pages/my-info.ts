@@ -382,7 +382,7 @@ interface AuditEvent {
               <dl class="kv-list security-list">
                 <div><dt>인증 공급자</dt><dd>Supabase Auth · opensphere-console</dd></div>
                 <div><dt>세션 만료</dt><dd>{{ expText() }}</dd></div>
-                <div><dt>현재 인증 보증</dt><dd><span class="label" [class.label-success]="auth.assurance() === 'aal2'">{{ auth.assurance() }}</span> {{ auth.assurance() === 'aal2' ? '비밀번호와 TOTP 검증 완료' : '비밀번호 인증만 완료' }}</dd></div>
+                <div><dt>현재 인증 보증</dt><dd><span class="label" [class.label-success]="auth.assurance() === 'aal2'">{{ auth.assurance() }}</span> {{ auth.assurance() === 'aal2' ? '현재 세션 추가 인증 완료' : '현재 세션 추가 인증 전' }}</dd></div>
                 <div><dt>TOTP 정책</dt><dd>관리자 변경 작업에 필수 <span class="label">Supabase Auth</span></dd></div>
                 <div><dt>브라우저 토큰 보관</dt><dd>sessionStorage · 브라우저 종료 시 삭제</dd></div>
               </dl>
@@ -408,6 +408,20 @@ interface AuditEvent {
               } @else if (auth.assurance() === 'aal2') {
                 <p class="section-lead">현재 세션은 등록된 TOTP factor로 추가 인증을 완료했습니다.</p>
                 <span class="label label-success">보호됨</span>
+              } @else if (totpState() === 'verified') {
+                <p class="section-lead">인증 앱은 이미 등록돼 있습니다. 현재 세션에서만 추가 인증을 완료하세요.</p>
+                <form class="mfa-verify" clrForm clrLayout="vertical" (ngSubmit)="verifyExistingTotp()">
+                  <clr-input-container>
+                    <label>인증 앱 6자리 코드</label>
+                    <input clrInput name="existing-totp-code" [(ngModel)]="totpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required>
+                  </clr-input-container>
+                  <button class="btn btn-sm btn-primary" type="submit" [disabled]="busy() || !validTotpCode()">추가 인증</button>
+                </form>
+              } @else if (totpState() === 'loading') {
+                <p class="section-lead">등록된 인증 앱을 확인하고 있습니다.</p>
+              } @else if (totpState() === 'error') {
+                <p class="section-lead">인증 앱 등록 상태를 확인하지 못했습니다. 등록을 다시 시도하지 말고 상태를 새로고침하세요.</p>
+                <button class="btn btn-sm btn-outline" (click)="loadMfaState()" [disabled]="busy()">상태 새로고침</button>
               } @else {
                 <p class="section-lead">현재 계정에는 검증된 TOTP가 없습니다. 등록 전에는 설정·자격 증명·선언 변경 작업이 차단됩니다.</p>
                 <button class="btn btn-sm btn-primary" (click)="beginTotpEnrollment()" [disabled]="busy()">인증 앱 등록</button>
@@ -630,6 +644,7 @@ export class MyInfo {
   readonly passwordChanged = signal(false);
   readonly passwordError = signal('');
   readonly totpEnrollment = signal<TotpEnrollment | null>(null);
+  readonly totpState = signal<'loading' | 'verified' | 'none' | 'error'>('loading');
 
   edit = { displayName: '', email: '', reason: '' };
   tokenLabel = '';
@@ -692,13 +707,14 @@ export class MyInfo {
     void this.router.navigate([], { relativeTo: this.route, queryParams: { tab }, queryParamsHandling: 'merge', replaceUrl: true });
     if (tab === 'credentials') void this.loadCredentials();
     if (tab === 'activity') void this.loadActivity();
+    if (tab === 'security') void this.loadMfaState();
   }
 
   async refresh(): Promise<void> {
     await Promise.all([
       this.loadIdentity(),
       this.capabilities.isNavigable('cli') ? this.loadCredentials() : Promise.resolve(),
-      this.loadAuthPolicy(), this.loadActivity(),
+      this.loadAuthPolicy(), this.loadMfaState(), this.loadActivity(),
     ]);
   }
 
@@ -774,6 +790,7 @@ export class MyInfo {
       this.totpEnrollment.set(await this.auth.beginTotpEnrollment('OpenSphere Console administrator'));
       this.totpCode = '';
     } catch (error) {
+      await this.loadMfaState();
       this.message.set({ type: 'danger', text: `TOTP 등록 시작 실패: ${error instanceof Error ? error.message : String(error)}` });
     } finally {
       this.busy.set(false);
@@ -787,6 +804,7 @@ export class MyInfo {
     this.message.set(null);
     try {
       await this.auth.verifyTotpEnrollment(enrollment.factorId, this.totpCode);
+      this.totpState.set('verified');
       this.totpEnrollment.set(null);
       this.totpCode = '';
       this.message.set({ type: 'success', text: 'TOTP 등록과 추가 인증을 완료했습니다. 관리자 변경 작업에 AAL2가 적용됩니다.' });
@@ -800,6 +818,33 @@ export class MyInfo {
   cancelTotpEnrollment(): void {
     this.totpEnrollment.set(null);
     this.totpCode = '';
+  }
+
+  validTotpCode(): boolean { return /^\d{6}$/.test(this.totpCode); }
+
+  async loadMfaState(): Promise<void> {
+    this.totpState.set('loading');
+    try {
+      this.totpState.set(await this.auth.hasVerifiedTotp() ? 'verified' : 'none');
+    } catch {
+      this.totpState.set('error');
+    }
+  }
+
+  async verifyExistingTotp(): Promise<void> {
+    if (this.busy() || !this.validTotpCode()) return;
+    this.busy.set(true);
+    this.message.set(null);
+    try {
+      await this.auth.stepUpWithTotp(this.totpCode);
+      this.totpCode = '';
+      this.totpState.set('verified');
+      this.message.set({ type: 'success', text: '현재 세션의 추가 인증을 완료했습니다. 관리자 변경 작업을 다시 시도하세요.' });
+    } catch (error) {
+      this.message.set({ type: 'danger', text: `추가 인증 실패: ${error instanceof Error ? error.message : String(error)}` });
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   async loadActivity(): Promise<void> {

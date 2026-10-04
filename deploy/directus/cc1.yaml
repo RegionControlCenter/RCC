@@ -1,0 +1,184 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: directus
+  labels:
+    app.kubernetes.io/name: directus
+    pod-security.kubernetes.io/enforce: baseline
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: directus-postgres-data
+  namespace: directus
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: directus-uploads
+  namespace: directus
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: directus-postgres
+  namespace: directus
+spec:
+  selector:
+    app.kubernetes.io/name: directus-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: directus-postgres
+  namespace: directus
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: directus-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: directus-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:16.10@sha256:21f6013073bc6b92830a2129570e2f5ec42a6c734b5a985a41e83aa58f54c3c1
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: directus
+            - name: POSTGRES_USER
+              value: directus
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: directus-secrets, key: db-password }
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          readinessProbe:
+            exec:
+              command: [sh, -c, 'pg_isready -U directus -d directus']
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: '1', memory: 1Gi }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: directus-postgres-data }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: directus
+  namespace: directus
+spec:
+  selector:
+    app.kubernetes.io/name: directus
+  ports:
+    - name: http
+      port: 8055
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: directus
+  namespace: directus
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: directus
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: directus
+    spec:
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: directus
+          image: docker.io/directus/directus:12.4.1@sha256:8865770d2533383f4ab9c727a9ef24c397d0fdf3300e7226414adbdf384a366f
+          ports:
+            - name: http
+              containerPort: 8055
+          env:
+            - { name: HOST, value: 0.0.0.0 }
+            - { name: PORT, value: '8055' }
+            - { name: PUBLIC_URL, value: 'https://rcc.cc1.opl.io.kr/directus' }
+            - { name: AUTH_PROVIDERS, value: okta }
+            - { name: AUTH_OKTA_DRIVER, value: openid }
+            - { name: AUTH_OKTA_ISSUER_URL, value: 'https://integrator-1653288.okta.com/oauth2/default/.well-known/openid-configuration' }
+            - { name: AUTH_OKTA_IDENTIFIER_KEY, value: email }
+            - { name: AUTH_OKTA_ALLOW_PUBLIC_REGISTRATION, value: 'false' }
+            - { name: AUTH_OKTA_SYNC_USER_INFO, value: 'false' }
+            - { name: AUTH_OKTA_MODE, value: session }
+            - { name: AUTH_OKTA_COOKIE_SECURE, value: 'true' }
+            - { name: AUTH_OKTA_LABEL, value: Okta }
+            - name: AUTH_OKTA_CLIENT_ID
+              valueFrom:
+                secretKeyRef: { name: directus-okta, key: client-id }
+            - name: AUTH_OKTA_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: { name: directus-okta, key: client-secret }
+            - name: LICENSE_KEY
+              valueFrom:
+                secretKeyRef: { name: directus-license, key: license-key }
+            - { name: DB_CLIENT, value: pg }
+            - { name: DB_HOST, value: directus-postgres.directus.svc.cluster.local }
+            - { name: DB_PORT, value: '5432' }
+            - { name: DB_DATABASE, value: directus }
+            - { name: DB_USER, value: directus }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: directus-secrets, key: db-password }
+            - name: SECRET
+              valueFrom:
+                secretKeyRef: { name: directus-secrets, key: app-secret }
+            - { name: STORAGE_LOCATIONS, value: local }
+            - { name: STORAGE_LOCAL_ROOT, value: /directus/uploads }
+            - { name: TELEMETRY, value: 'true' }
+          volumeMounts:
+            - name: uploads
+              mountPath: /directus/uploads
+          startupProbe:
+            httpGet: { path: /server/ping, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: { path: /server/ping, port: http }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 200m, memory: 512Mi }
+            limits: { cpu: '2', memory: 2Gi }
+      volumes:
+        - name: uploads
+          persistentVolumeClaim: { claimName: directus-uploads }

@@ -202,6 +202,10 @@ spec:
             - { name: SUPABASE_BACKEND_DB_ROLE, value: opensphere_console_backend }
             - { name: SUPABASE_REST_URL, value: "http://polyon-supabase-rest.polyon-rcc-data.svc.cluster.local:3000" }
             - { name: SUPABASE_STORAGE_URL, value: "http://polyon-supabase-storage.polyon-rcc-data.svc.cluster.local:5000" }
+            - { name: NOTIFICATION_DISPATCHER_URL, value: "http://polyon-notification-dispatcher.polyon-rcc.svc.cluster.local:8081" }
+            - name: NOTIFICATION_DISPATCHER_TOKEN
+              valueFrom:
+                secretKeyRef: { name: polyon-notification-runtime, key: internal-token }
             - { name: CONSOLE_PUBLIC_URL, value: "https://rcc.cc1.opl.io.kr" }
             - { name: GITEA_URL, value: "http://polyon-gitea.polyon-rcc-change.svc.cluster.local:3000" }
             - { name: GITEA_ORGANIZATION, value: polyon }

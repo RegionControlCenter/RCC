@@ -382,6 +382,18 @@ async function notificationDispatcherRequest(pathName, body) {
   return parsed;
 }
 
+async function forwardTelegramWebhook(channelId, secret, body) {
+  if (!secret || String(secret).length > 256) throw { code: 401, msg: 'Telegram webhook authentication required' };
+  const response = await fetch(`${NOTIFICATION_DISPATCHER_URL}/webhooks/telegram/${channelId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': String(secret) },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw { code: response.status, msg: 'Telegram webhook rejected' };
+  return response.json();
+}
+
 /**
  * External backup execution uses a separate internal credential, DB role and
  * runtime process from notification delivery. The Backend passes plaintext
@@ -893,7 +905,7 @@ const externalChannelApi = createExternalChannelApi({
 
 async function verifyNotificationAdmin(req) {
   const actor = await verifyConsoleAdmin(req);
-  if (NOTIFICATION_REQUIRE_AAL2 && actor.assurance !== 'aal2') {
+  if (NOTIFICATION_REQUIRE_AAL2 && isMutationRequest(req) && actor.assurance !== 'aal2') {
     throw { code: 403, msg: 'notification configuration requires MFA assurance aal2' };
   }
   return actor;
@@ -3384,6 +3396,20 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/internal/notifications/events' && req.method === 'POST') {
       try { return json(res, 202, await publishNotificationEvent(req, await readBody(req))); }
       catch (e) { return json(res, authErrorStatus(e), { error: e.msg || 'notification event rejected' }); }
+    }
+    const telegramWebhook = p.match(/^\/api\/notifications\/webhooks\/telegram\/([0-9a-fA-F-]+)$/);
+    if (telegramWebhook && req.method === 'POST') {
+      try { return json(res, 200, await forwardTelegramWebhook(telegramWebhook[1], req.headers['x-telegram-bot-api-secret-token'], await readBody(req))); }
+      catch (e) { return json(res, authErrorStatus(e), { error: e.msg || 'Telegram webhook rejected' }); }
+    }
+    if (p === '/api/notifications/messages' && req.method === 'GET') {
+      try { await verifyNotificationAdmin(req); return json(res, 200, { items: await notificationApi.messages({ limit: url.searchParams.get('limit') }) }); }
+      catch (e) { return json(res, authErrorStatus(e), { error: e.msg || 'external messages unavailable' }); }
+    }
+    const telegramReply = p.match(/^\/api\/notifications\/messages\/([0-9a-fA-F-]+)\/reply$/);
+    if (telegramReply && req.method === 'POST') {
+      try { const actor = await verifyNotificationAdmin(req); return json(res, 200, await notificationApi.replyMessage(actor, telegramReply[1], await readBody(req))); }
+      catch (e) { return json(res, authErrorStatus(e), { error: e.msg || 'external reply failed' }); }
     }
     if (p === '/api/notifications/summary' && req.method === 'GET') {
       try { await verifyNotificationAdmin(req); return json(res, 200, await notificationApi.summary()); }

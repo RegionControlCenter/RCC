@@ -60,6 +60,11 @@ function pluginHostMatcher(segments: UrlSegment[]): UrlMatchResult | null {
 
 export const routes: Routes = [
   { path: '', component: RccOverviewPage, canActivate: [authenticatedGuard] },
+  {
+    path: 'studio/directus',
+    loadComponent: () => import('./pages/directus-page').then((module) => module.DirectusPage),
+    canActivate: [authenticatedGuard],
+  },
   { path: 'me', component: MyInfo },
   {
     path: 'cc',
@@ -119,6 +124,10 @@ export const routes: Routes = [
         path: 'bbss/beszel',
         loadComponent: () => import('./pages/admin-bbss-service').then((module) => module.AdminBbssService),
         data: { bbssService: 'beszel' },
+      },
+      {
+        path: 'directus',
+        redirectTo: '/studio/directus',
       },
       {
         path: 'catalog',

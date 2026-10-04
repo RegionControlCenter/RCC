@@ -2,13 +2,16 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { FormsModule } from '@angular/forms';
 import { ClarityModule } from '@clr/angular';
 import { HttpService } from '../core/http.service';
+import { AuthService } from '../core/auth.service';
 import { OsPageHeader } from '../os/os-page-header';
 import { OsPanel } from '../os/os-panel';
 
-type Provider = 'slack' | 'discord' | 'smtp' | 'twilio';
+type Provider = 'slack' | 'discord' | 'smtp' | 'twilio' | 'telegram';
+type ChannelField = 'name' | 'reason' | 'telegramChatId' | 'telegramBotToken' | 'telegramWebhookSecret';
 interface Channel { id: string; name: string; provider: Provider; channelType: string; enabled: boolean; healthState: string; target: string; credential: { configured: boolean; version: number }; lastTest: { status: string; at: string; errorCode?: string | null } | null; lastSuccessAt: string | null; }
 interface Rule { id: string; name: string; enabled: boolean; priority: number; minSeverity: string; sources: string[]; categories: string[]; channels: { id: string; name: string; provider: string }[]; dedupWindowSeconds: number; updatedAt: string; }
 interface Delivery { id: string; status: string; attempts: number; providerMessageId: string; lastErrorCode: string; updatedAt: string; nextAttemptAt: string; event: { title: string; source: string; severity: string; occurred_at: string } | null; channel: { name: string; provider: string } | null; }
+interface ExternalMessage { id: string; channelId: string; direction: 'inbound' | 'outbound'; chatId: string; senderId: string; body: string; status: string; createdAt: string; }
 interface Summary { active: number; healthy: number; degraded: number; failed24h: number; deadLetter: number; paused: boolean; }
 interface PendingAction { title: string; description: string; path: string; reason: string; confirmLabel: string; testRecipient?: string; }
 interface BackupTarget { id: string; name: string; endpoint: string; region: string; bucketName: string; bucketId: string; pathPrefix: string; bucketPrivate: boolean; lifecycleMode: string; serverSideEncryption: string; clientSideEncryption: string; enabled: boolean; healthState: string; credential: { configured: boolean; version: number }; lastTest: { status: string; at: string; errorCode?: string | null } | null; lastBackupAt: string | null; lastRestoreAt: string | null; }
@@ -16,7 +19,7 @@ interface Backup { id: string; targetId: string; targetName: string; objectKey: 
 interface ExternalSummary { targets: number; readyTargets: number; configuredTargets: number; lastBackup: { status: string; at: string | null } | null; lastRestore: { status: string; at: string | null } | null; }
 interface RestorePreview { restoreId: string; backupId: string; digest: string; backupCreatedAt: string; restoreMode: string; exclusions: string[]; changes: { totals: { incoming: number; additions: number; changes: number; unchanged: number } }; }
 
-const emptyChannel = () => ({ name: '', provider: 'slack' as Provider, target: '', webhookUrl: '', titlePrefix: '', smtpHost: '', smtpPort: 587, smtpSecure: false, smtpFrom: '', smtpRecipients: '', smtpUsername: '', smtpPassword: '', twilioAccountSid: '', twilioServiceSid: '', twilioFrom: '', twilioRecipients: '', twilioToken: '', reason: '' });
+const emptyChannel = () => ({ name: '', provider: 'slack' as Provider, target: '', webhookUrl: '', titlePrefix: '', telegramChatId: '', telegramBotToken: '', telegramWebhookSecret: crypto.randomUUID().replace(/-/g, ''), smtpHost: '', smtpPort: 587, smtpSecure: false, smtpFrom: '', smtpRecipients: '', smtpUsername: '', smtpPassword: '', twilioAccountSid: '', twilioServiceSid: '', twilioFrom: '', twilioRecipients: '', twilioToken: '', reason: '' });
 const emptyRule = () => ({ name: '', priority: 100, minSeverity: 'error', sources: '', categories: '', channelIds: [] as string[], dedupWindowSeconds: 600, reason: '' });
 const emptyBackupTarget = () => ({ name: 'Backblaze B2 Console Backup', endpoint: 'https://s3.us-east-005.backblazeb2.com', region: 'us-east-005', bucketName: '', bucketId: '68be7936e6cd8ee39ff5091f', pathPrefix: 'opensphere-console', accessKeyId: '', applicationKey: '', bucketPrivate: true, lifecycleMode: 'keep-all-versions', serverSideEncryption: 'disabled', reason: '' });
 
@@ -26,8 +29,8 @@ const emptyBackupTarget = () => ({ name: 'Backblaze B2 Console Backup', endpoint
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="os-page">
-      <os-page-header title="외부 채널" tag="Core·Admin · Delivery & encrypted backup" />
-      <div class="manage-page-lead"><p>외부 알림 전달과 Console 구성의 암호화 백업·즉시 복원을 한 관리 표면에서 감독합니다. 알림과 백업은 별도 실행기·DB 역할·암호화 키를 사용합니다.</p><span>Supabase metadata · Backblaze B2 S3 · client-side AES-256-GCM · append-only audit</span></div>
+      <os-page-header title="외부 채널" tag="Core·Admin · Delivery" />
+      <div class="manage-page-lead"><p>외부 알림 채널과 Telegram 메시지 수신·전달 상태를 관리합니다.</p></div>
 
       <section class="manage-status-rail" aria-label="외부 채널 전달 상태">
         <div><span>Active</span><strong>{{ notificationSummaryLoaded() ? summary().active : '—' }}</strong><small>발송 가능 채널</small></div>
@@ -35,11 +38,23 @@ const emptyBackupTarget = () => ({ name: 'Backblaze B2 Console Backup', endpoint
         <div><span>Degraded</span><strong [class.warn]="notificationSummaryLoaded() && summary().degraded > 0">{{ notificationSummaryLoaded() ? summary().degraded : '—' }}</strong><small>재시도 또는 설정 점검</small></div>
         <div><span>Failed 24h</span><strong [class.danger]="notificationSummaryLoaded() && summary().failed24h > 0">{{ notificationSummaryLoaded() ? summary().failed24h : '—' }}</strong><small>최종 실패</small></div>
         <div><span>Dead letter</span><strong [class.danger]="notificationSummaryLoaded() && summary().deadLetter > 0">{{ notificationSummaryLoaded() ? summary().deadLetter : '—' }}</strong><small>수동 조치 필요</small></div>
-        <div><span>Backup targets</span><strong [class.ok]="backupSummaryLoaded() && externalSummary().readyTargets > 0">{{ backupSummaryLoaded() ? externalSummary().readyTargets + '/' + externalSummary().targets : '—' }}</strong><small>검증된 외부 저장소</small></div>
-        <div><span>Latest backup</span><strong [class.ok]="backupSummaryLoaded() && externalSummary().lastBackup?.status === 'ready'">{{ backupSummaryLoaded() ? (externalSummary().lastBackup?.status || 'None') : '—' }}</strong><small>{{ backupSummaryLoaded() ? fmt(externalSummary().lastBackup?.at || '') : '미수집' }}</small></div>
+        @if (backupAvailable()) {
+          <div><span>Backup targets</span><strong [class.ok]="backupSummaryLoaded() && externalSummary().readyTargets > 0">{{ backupSummaryLoaded() ? externalSummary().readyTargets + '/' + externalSummary().targets : '—' }}</strong><small>검증된 외부 저장소</small></div>
+          <div><span>Latest backup</span><strong [class.ok]="backupSummaryLoaded() && externalSummary().lastBackup?.status === 'ready'">{{ backupSummaryLoaded() ? (externalSummary().lastBackup?.status || 'None') : '—' }}</strong><small>{{ backupSummaryLoaded() ? fmt(externalSummary().lastBackup?.at || '') : '미수집' }}</small></div>
+        }
       </section>
 
       @if (error(); as message) { <clr-alert [clrAlertType]="'danger'" [clrAlertClosable]="true" (clrAlertClosedChange)="error.set('')"><clr-alert-item><span class="alert-text">{{ message }}</span></clr-alert-item></clr-alert> }
+      @if (auth.assurance() !== 'aal2') {
+        <section class="step-up" aria-label="관리자 추가 인증">
+          <strong>채널 설정·답장에는 추가 인증이 필요합니다.</strong>
+          <span>등록된 인증 앱의 6자리 코드를 입력하면 현재 세션을 승격합니다. 인증 앱이 없다면 <a href="/me?tab=security">내 정보 → 보안</a>에서 등록하세요.</span>
+          <form (ngSubmit)="completeMfaStepUp()">
+            <input class="clr-input" type="text" inputmode="numeric" autocomplete="one-time-code" name="mfa-code" [(ngModel)]="mfaCode" maxlength="6" pattern="[0-9]{6}" aria-label="인증 앱 6자리 코드" required />
+            <button class="btn btn-sm btn-primary" type="submit" [disabled]="stepUpBusy() || !validMfaCode()">추가 인증</button>
+          </form>
+        </section>
+      }
       @if (notificationSummaryLoaded() && summary().paused) { <clr-alert [clrAlertType]="'warning'" [clrAlertClosable]="false"><clr-alert-item><span class="alert-text">전체 외부 발송이 일시중지되어 있습니다. 전달 이력은 보존되지만 새 event는 발송되지 않습니다.</span></clr-alert-item></clr-alert> }
 
       <clr-tabs>
@@ -88,6 +103,21 @@ const emptyBackupTarget = () => ({ name: 'Backblaze B2 Console Backup', endpoint
           </clr-tab-content>
         </clr-tab>
         <clr-tab>
+          <button clrTabLink>Telegram 수신함</button>
+          <clr-tab-content>
+            <div class="os-actions"><button class="btn btn-sm btn-outline" [disabled]="busy()" (click)="load()">새로고침</button><span class="os-sub">허용된 채팅의 문자 메시지만 수신합니다. 답장은 관리자 승인·감사 기록 후 전송됩니다.</span></div>
+            <clr-datagrid [clrDgLoading]="loading()">
+              <clr-dg-column>시각</clr-dg-column><clr-dg-column>방향</clr-dg-column><clr-dg-column>채팅</clr-dg-column><clr-dg-column>내용</clr-dg-column><clr-dg-column>상태</clr-dg-column><clr-dg-column>작업</clr-dg-column>
+              @for (message of messages(); track message.id) {
+                <clr-dg-row><clr-dg-cell>{{ fmt(message.createdAt) }}</clr-dg-cell><clr-dg-cell>{{ message.direction === 'inbound' ? '수신' : '발신' }}</clr-dg-cell><clr-dg-cell class="os-mono">{{ message.chatId }}</clr-dg-cell><clr-dg-cell>{{ message.body }}</clr-dg-cell><clr-dg-cell>{{ message.status }}</clr-dg-cell><clr-dg-cell>@if (message.direction === 'inbound') { <button class="btn btn-sm btn-link" [disabled]="busy()" (click)="openReply(message)">답장</button> }</clr-dg-cell></clr-dg-row>
+              }
+              <clr-dg-placeholder>수신 메시지가 없습니다.</clr-dg-placeholder>
+              <clr-dg-footer>최근 {{ messages().length }}건</clr-dg-footer>
+            </clr-datagrid>
+          </clr-tab-content>
+        </clr-tab>
+        @if (backupAvailable()) {
+        <clr-tab>
           <button clrTabLink>백업 대상</button>
           <clr-tab-content>
             <div class="os-actions"><button class="btn btn-sm btn-primary" (click)="openBackupTargetPanel()">S3 대상 연결</button><button class="btn btn-sm btn-outline" [disabled]="busy()" (click)="load()">새로고침</button><span class="os-sub">Application Key는 별도 실행기가 암호화 보관하며 브라우저·Console Backend로 다시 반환하지 않습니다.</span></div>
@@ -131,24 +161,41 @@ const emptyBackupTarget = () => ({ name: 'Backblaze B2 Console Backup', endpoint
             </clr-datagrid>
           </clr-tab-content>
         </clr-tab>
+        }
       </clr-tabs>
     </div>
 
     <os-panel [open]="channelPanelOpen()" [title]="editingChannelId() ? '이메일 채널 편집' : '외부 채널 연결'" subtitle="Secret은 Dispatcher가 암호화해 보관" (closed)="closePanels()">
+      @if (channelPanelError(); as message) { <clr-alert [clrAlertType]="'danger'" [clrAlertClosable]="true" (clrAlertClosedChange)="channelPanelError.set('')"><clr-alert-item><span class="alert-text">{{ message }}</span></clr-alert-item></clr-alert> }
       <form clrForm clrLayout="vertical" class="channel-form" autocomplete="off">
-        <clr-input-container><label>이름</label><input clrInput [(ngModel)]="channelForm.name" name="channel-name" maxlength="80" placeholder="운영 Slack" /></clr-input-container>
-        <clr-select-container><label>유형</label><select clrSelect [(ngModel)]="channelForm.provider" name="channel-provider"><option value="slack">Slack</option><option value="discord">Discord</option><option value="smtp">이메일 (SMTP)</option><option value="twilio">SMS (Twilio)</option></select></clr-select-container>
+        <clr-input-container><label>이름</label><input clrInput [(ngModel)]="channelForm.name" (ngModelChange)="channelPanelError.set('')" name="channel-name" maxlength="80" placeholder="운영 Slack" [attr.aria-invalid]="channelFieldError('name') ? 'true' : null" />@if (channelFieldError('name'); as message) { <span class="field-error" role="alert">{{ message }}</span> }</clr-input-container>
+        <clr-select-container><label>유형</label><select clrSelect [(ngModel)]="channelForm.provider" name="channel-provider"><option value="slack">Slack</option><option value="discord">Discord</option><option value="smtp">이메일 (SMTP)</option><option value="twilio">SMS (Twilio)</option><option value="telegram">Telegram</option></select></clr-select-container>
         @if (channelForm.provider === 'slack' || channelForm.provider === 'discord') {
           <clr-input-container><label>표시 대상</label><input clrInput [(ngModel)]="channelForm.target" name="channel-target" placeholder="#platform-alerts" /></clr-input-container>
           <clr-input-container class="wide"><label>Webhook URL</label><input clrInput type="password" [(ngModel)]="channelForm.webhookUrl" name="channel-webhook" autocomplete="new-password" placeholder="https://…" /><clr-control-helper>전체 URL은 secret입니다.</clr-control-helper></clr-input-container>
         } @else if (channelForm.provider === 'smtp') {
           <clr-input-container><label>SMTP host</label><input clrInput [(ngModel)]="channelForm.smtpHost" name="smtp-host" placeholder="smtp.example.com" /></clr-input-container><clr-input-container><label>Port</label><input clrInput type="number" [(ngModel)]="channelForm.smtpPort" name="smtp-port" /></clr-input-container><clr-input-container><label>From</label><input clrInput [(ngModel)]="channelForm.smtpFrom" name="smtp-from" placeholder="ops@example.com" /></clr-input-container><clr-input-container><label>Recipients</label><input clrInput [(ngModel)]="channelForm.smtpRecipients" name="smtp-recipients" placeholder="oncall@example.com" /></clr-input-container><clr-input-container><label>Username</label><input clrInput [(ngModel)]="channelForm.smtpUsername" name="smtp-username" autocomplete="off" /><clr-control-helper>계정 변경 시 Password와 함께 입력합니다.</clr-control-helper></clr-input-container><clr-input-container><label>Password</label><input clrInput type="password" [(ngModel)]="channelForm.smtpPassword" name="smtp-password" autocomplete="new-password" /><clr-control-helper>두 항목을 모두 비워 두면 기존 자격 증명을 유지합니다.</clr-control-helper></clr-input-container>
+        } @else if (channelForm.provider === 'telegram') {
+          <clr-input-container><label>Chat ID</label><input clrInput [(ngModel)]="channelForm.telegramChatId" (ngModelChange)="channelPanelError.set('')" name="telegram-chat-id" placeholder="Telegram 채팅 ID" [attr.aria-invalid]="channelFieldError('telegramChatId') ? 'true' : null" /><clr-control-helper>허용할 단일 채팅의 숫자 ID입니다.</clr-control-helper>@if (channelFieldError('telegramChatId'); as message) { <span class="field-error" role="alert">{{ message }}</span> }</clr-input-container>
+          <clr-input-container><label>Bot token</label><input clrInput type="password" [(ngModel)]="channelForm.telegramBotToken" (ngModelChange)="channelPanelError.set('')" name="telegram-bot-token" autocomplete="new-password" [attr.aria-invalid]="channelFieldError('telegramBotToken') ? 'true' : null" />@if (channelFieldError('telegramBotToken'); as message) { <span class="field-error" role="alert">{{ message }}</span> }</clr-input-container>
+          <clr-input-container class="wide"><label>Webhook secret</label><input clrInput type="password" [(ngModel)]="channelForm.telegramWebhookSecret" (ngModelChange)="channelPanelError.set('')" name="telegram-webhook-secret" autocomplete="new-password" [attr.aria-invalid]="channelFieldError('telegramWebhookSecret') ? 'true' : null" /><clr-control-helper>자동 생성됩니다. 채널 활성화 시 Telegram 웹훅에 등록합니다.</clr-control-helper>@if (channelFieldError('telegramWebhookSecret'); as message) { <span class="field-error" role="alert">{{ message }}</span> }</clr-input-container>
         } @else {
           <clr-input-container><label>Account SID</label><input clrInput [(ngModel)]="channelForm.twilioAccountSid" name="twilio-account" /></clr-input-container><clr-input-container><label>Messaging Service SID</label><input clrInput [(ngModel)]="channelForm.twilioServiceSid" name="twilio-service" /></clr-input-container><clr-input-container><label>From (선택)</label><input clrInput [(ngModel)]="channelForm.twilioFrom" name="twilio-from" placeholder="+821012345678" /></clr-input-container><clr-input-container><label>Recipients</label><input clrInput [(ngModel)]="channelForm.twilioRecipients" name="twilio-recipients" placeholder="+821012345678" /></clr-input-container><clr-input-container class="wide"><label>Auth token</label><input clrInput type="password" [(ngModel)]="channelForm.twilioToken" name="twilio-token" autocomplete="new-password" /></clr-input-container>
         }
-        <clr-input-container class="wide"><label>변경 사유</label><input clrInput [(ngModel)]="channelForm.reason" name="channel-reason" placeholder="운영 알림 채널 최초 연결" /><clr-control-helper>사유는 append-only 감사에 남습니다.</clr-control-helper></clr-input-container>
+        <clr-input-container class="wide"><label>변경 사유</label><input clrInput [(ngModel)]="channelForm.reason" (ngModelChange)="channelPanelError.set('')" name="channel-reason" maxlength="240" placeholder="운영 알림 채널 최초 연결" [attr.aria-invalid]="channelFieldError('reason') ? 'true' : null" /><clr-control-helper>공백을 제외하고 최소 8자 · 감사 기록에 남습니다.</clr-control-helper>@if (channelFieldError('reason'); as message) { <span class="field-error" role="alert">{{ message }}</span> }</clr-input-container>
       </form>
       <div osPanelFooter><button class="btn btn-primary" [disabled]="busy()" (click)="createChannel()">{{ editingChannelId() ? '구성 저장' : '연결 저장' }}</button><button class="btn btn-outline" [disabled]="busy()" (click)="closePanels()">취소</button></div>
+    </os-panel>
+
+    <os-panel [open]="!!replyTarget()" title="Telegram 답장" subtitle="관리자 수동 발신 · 감사 기록" (closed)="replyTarget.set(null)">
+      @if (replyTarget(); as target) {
+        <p>대상 채팅 {{ target.chatId }} · 원문: {{ target.body }}</p>
+        <form clrForm clrLayout="vertical" class="channel-form">
+          <clr-input-container class="wide"><label>답장 내용</label><input clrInput [(ngModel)]="replyBody" name="reply-body" maxlength="4000" /></clr-input-container>
+          <clr-input-container class="wide"><label>발신 사유</label><input clrInput [(ngModel)]="replyReason" name="reply-reason" minlength="8" /></clr-input-container>
+        </form>
+      }
+      <div osPanelFooter><button class="btn btn-primary" [disabled]="busy() || !replyBody.trim() || replyReason.trim().length < 8" (click)="sendReply()">답장 전송</button><button class="btn btn-outline" [disabled]="busy()" (click)="replyTarget.set(null)">취소</button></div>
     </os-panel>
 
     <os-panel [open]="rulePanelOpen()" title="라우팅 규칙 추가" subtitle="명시적으로 일치한 이벤트만 전송" (closed)="closePanels()">
@@ -200,28 +247,50 @@ const emptyBackupTarget = () => ({ name: 'Backblaze B2 Console Backup', endpoint
     </os-panel>
   `,
   styles: [`
-    .os-actions { display:flex; align-items:center; gap:.5rem; margin:.7rem 0; }.os-sub,.os-mono { color:var(--os-ink-muted); font-size:.68rem; }.os-mono { font-family:var(--os-font-mono,monospace); }.channel-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 .9rem; }.wide { grid-column:1 / -1; } :host ::ng-deep .channel-form .clr-control-container,:host ::ng-deep .channel-form .clr-input-wrapper,:host ::ng-deep .channel-form .clr-select-wrapper { width:100%; } :host ::ng-deep .channel-form input.clr-input,:host ::ng-deep .channel-form select.clr-select { width:100%;max-width:none; }.empty-backup,.panel-callout,.scope-note,.restore-summary { border:1px solid var(--os-hairline,#d7dce1);background:var(--os-surface,#fff);padding:1rem;margin:.8rem 0;display:flex;flex-direction:column;gap:.35rem;}.target-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(22rem,1fr));gap:.8rem;margin:.8rem 0}.target-card{border:1px solid var(--os-hairline,#d7dce1);background:var(--os-surface,#fff);padding:1rem}.target-card__head{display:flex;justify-content:space-between;gap:1rem}.target-card h3{margin:.15rem 0 .8rem}.eyebrow{font-size:.6rem;text-transform:uppercase;color:var(--os-ink-muted)}.target-card dl{margin:0}.target-card dl div{display:grid;grid-template-columns:6rem 1fr;padding:.35rem 0;border-top:1px solid var(--os-hairline,#e4e7ea)}.target-card dt{color:var(--os-ink-muted)}.target-card dd{margin:0;overflow-wrap:anywhere}.card-actions{display:flex;gap:.4rem;margin-top:.8rem}.warn{color:var(--cds-alias-status-warning,#a36200)}.ok{color:var(--cds-alias-status-success,#1b7f3b)}.restore-summary{font-size:.75rem}.scope-note{flex-direction:row;align-items:center;flex-wrap:wrap;gap:.8rem}@media (max-width:760px) { .channel-form { grid-template-columns:1fr; }.wide { grid-column:1; }.scope-note{align-items:flex-start;flex-direction:column}.target-grid{grid-template-columns:1fr} }
+    .os-actions { display:flex; align-items:center; gap:.5rem; margin:.7rem 0; }.os-sub,.os-mono { color:var(--os-ink-muted); font-size:.68rem; }.os-mono { font-family:var(--os-font-mono,monospace); }.field-error { display:block; color:var(--cds-alias-status-danger,#c21d00); font-size:.65rem; margin-top:.25rem; }.step-up { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; border:1px solid var(--os-hairline,#d7dce1); background:var(--os-surface,#fff); padding:.75rem; margin:.75rem 0; }.step-up form { display:flex; align-items:center; gap:.5rem; }.step-up input { width:7rem; }.channel-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 .9rem; }.wide { grid-column:1 / -1; } :host ::ng-deep .channel-form .clr-control-container,:host ::ng-deep .channel-form .clr-input-wrapper,:host ::ng-deep .channel-form .clr-select-wrapper { width:100%; } :host ::ng-deep .channel-form input.clr-input,:host ::ng-deep .channel-form select.clr-select { width:100%;max-width:none; }.empty-backup,.panel-callout,.scope-note,.restore-summary { border:1px solid var(--os-hairline,#d7dce1);background:var(--os-surface,#fff);padding:1rem;margin:.8rem 0;display:flex;flex-direction:column;gap:.35rem;}.target-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(22rem,1fr));gap:.8rem;margin:.8rem 0}.target-card{border:1px solid var(--os-hairline,#d7dce1);background:var(--os-surface,#fff);padding:1rem}.target-card__head{display:flex;justify-content:space-between;gap:1rem}.target-card h3{margin:.15rem 0 .8rem}.eyebrow{font-size:.6rem;text-transform:uppercase;color:var(--os-ink-muted)}.target-card dl{margin:0}.target-card dl div{display:grid;grid-template-columns:6rem 1fr;padding:.35rem 0;border-top:1px solid var(--os-hairline,#e4e7ea)}.target-card dt{color:var(--os-ink-muted)}.target-card dd{margin:0;overflow-wrap:anywhere}.card-actions{display:flex;gap:.4rem;margin-top:.8rem}.warn{color:var(--cds-alias-status-warning,#a36200)}.ok{color:var(--cds-alias-status-success,#1b7f3b)}.restore-summary{font-size:.75rem}.scope-note{flex-direction:row;align-items:center;flex-wrap:wrap;gap:.8rem}@media (max-width:760px) { .channel-form { grid-template-columns:1fr; }.wide { grid-column:1; }.scope-note{align-items:flex-start;flex-direction:column}.target-grid{grid-template-columns:1fr} }
   `],
 })
 export class AdminExternalChannels {
   private readonly http = inject(HttpService);
+  readonly auth = inject(AuthService);
+  readonly stepUpBusy = signal(false);
+  mfaCode = '';
   readonly summary = signal<Summary>({ active: 0, healthy: 0, degraded: 0, failed24h: 0, deadLetter: 0, paused: false });
-  readonly channels = signal<Channel[]>([]); readonly rules = signal<Rule[]>([]); readonly deliveries = signal<Delivery[]>([]);
+  readonly channels = signal<Channel[]>([]); readonly rules = signal<Rule[]>([]); readonly deliveries = signal<Delivery[]>([]); readonly messages = signal<ExternalMessage[]>([]);
   readonly externalSummary = signal<ExternalSummary>({ targets: 0, readyTargets: 0, configuredTargets: 0, lastBackup: null, lastRestore: null });
   readonly backupTargets = signal<BackupTarget[]>([]); readonly backups = signal<Backup[]>([]); readonly restorePreview = signal<RestorePreview | null>(null);
   readonly loading = signal(true); readonly busy = signal(false); readonly error = signal('');
-  readonly notificationSummaryLoaded = signal(false); readonly backupSummaryLoaded = signal(false);
+  readonly channelPanelError = signal(''); readonly channelAttempted = signal(false);
+  readonly notificationSummaryLoaded = signal(false); readonly backupSummaryLoaded = signal(false); readonly backupAvailable = signal(false);
   readonly channelPanelOpen = signal(false); readonly rulePanelOpen = signal(false); readonly backupTargetPanelOpen = signal(false); readonly pendingAction = signal<PendingAction | null>(null); readonly editingChannelId = signal<string | null>(null);
+  readonly replyTarget = signal<ExternalMessage | null>(null);
+  replyBody = ''; replyReason = '';
   channelForm = emptyChannel(); ruleForm = emptyRule(); backupTargetForm = emptyBackupTarget(); restoreConfirmation = ''; restoreReason = '운영 구성 복원 실행';
   constructor() { void this.load(); }
+  validMfaCode(): boolean { return /^\d{6}$/.test(this.mfaCode); }
+  async completeMfaStepUp(): Promise<void> {
+    if (this.stepUpBusy() || !this.validMfaCode()) return;
+    this.stepUpBusy.set(true);
+    this.error.set('');
+    try {
+      await this.auth.stepUpWithTotp(this.mfaCode);
+      this.mfaCode = '';
+    } catch (error) {
+      this.error.set(`추가 인증 실패: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.stepUpBusy.set(false);
+    }
+  }
   async load(): Promise<void> {
     this.loading.set(true);
     this.error.set('');
     this.notificationSummaryLoaded.set(false);
     this.backupSummaryLoaded.set(false);
+    this.backupAvailable.set(false);
     this.channels.set([]);
     this.rules.set([]);
     this.deliveries.set([]);
+    this.messages.set([]);
     this.backupTargets.set([]);
     this.backups.set([]);
     const sources: ReadonlyArray<readonly [string, () => Promise<void>]> = [
@@ -232,12 +301,7 @@ export class AdminExternalChannels {
       ['알림 채널', async () => this.channels.set((await this.http.json<{ items: Channel[] }>('/api/notifications/channels')).items || [])],
       ['알림 규칙', async () => this.rules.set((await this.http.json<{ items: Rule[] }>('/api/notifications/rules')).items || [])],
       ['전달 이력', async () => this.deliveries.set((await this.http.json<{ items: Delivery[] }>('/api/notifications/deliveries?limit=100')).items || [])],
-      ['외부 채널 요약', async () => {
-        this.externalSummary.set(await this.http.json<ExternalSummary>('/api/external-channels/summary'));
-        this.backupSummaryLoaded.set(true);
-      }],
-      ['백업 대상', async () => this.backupTargets.set((await this.http.json<{ items: BackupTarget[] }>('/api/external-channels/backup-targets')).items || [])],
-      ['백업 이력', async () => this.backups.set((await this.http.json<{ items: Backup[] }>('/api/external-channels/backups')).items || [])],
+      ['Telegram 수신함', async () => this.messages.set((await this.http.json<{ items: ExternalMessage[] }>('/api/notifications/messages?limit=100')).items || [])],
     ];
     try {
       const results = await Promise.allSettled(sources.map(([, read]) => read()));
@@ -245,21 +309,50 @@ export class AdminExternalChannels {
         result.status === 'rejected' ? [`${sources[index][0]}: ${String(result.reason)}`] : [],
       );
       if (failures.length) this.error.set(`일부 외부 채널 정보를 불러오지 못했습니다. ${failures.join(' · ')}`);
+      const backupResponse = await this.http.request('/api/external-channels/summary');
+      if (backupResponse.ok) {
+        this.externalSummary.set(await backupResponse.json() as ExternalSummary);
+        this.backupSummaryLoaded.set(true);
+        this.backupAvailable.set(true);
+        const backupSources: ReadonlyArray<readonly [string, () => Promise<void>]> = [
+          ['백업 대상', async () => this.backupTargets.set((await this.http.json<{ items: BackupTarget[] }>('/api/external-channels/backup-targets')).items || [])],
+          ['백업 이력', async () => this.backups.set((await this.http.json<{ items: Backup[] }>('/api/external-channels/backups')).items || [])],
+        ];
+        const backupResults = await Promise.allSettled(backupSources.map(([, read]) => read()));
+        const backupFailures = backupResults.flatMap((result, index) =>
+          result.status === 'rejected' ? [`${backupSources[index][0]}: ${String(result.reason)}`] : [],
+        );
+        if (backupFailures.length) this.error.set(`백업 정보를 불러오지 못했습니다. ${backupFailures.join(' · ')}`);
+      } else if (backupResponse.status !== 403 && backupResponse.status !== 404) {
+        this.error.set(`백업 기능 상태를 확인하지 못했습니다: HTTP ${backupResponse.status}`);
+      }
     } finally {
       this.loading.set(false);
     }
   }
-  openChannelPanel(): void { this.editingChannelId.set(null); this.channelForm = emptyChannel(); this.channelPanelOpen.set(true); }
+  openChannelPanel(): void { this.editingChannelId.set(null); this.channelForm = emptyChannel(); this.channelPanelError.set(''); this.channelAttempted.set(false); this.channelPanelOpen.set(true); }
   openRulePanel(): void { this.ruleForm = emptyRule(); this.rulePanelOpen.set(true); }
   openBackupTargetPanel(): void { this.backupTargetForm = emptyBackupTarget(); this.backupTargetPanelOpen.set(true); }
-  closePanels(): void { this.channelPanelOpen.set(false); this.rulePanelOpen.set(false); this.backupTargetPanelOpen.set(false); this.editingChannelId.set(null); }
+  closePanels(): void { this.channelPanelOpen.set(false); this.rulePanelOpen.set(false); this.backupTargetPanelOpen.set(false); this.editingChannelId.set(null); this.channelPanelError.set(''); this.channelAttempted.set(false); }
   async createBackupTarget(): Promise<void> { await this.mutate(async () => { await this.request('/api/external-channels/backup-targets', this.backupTargetForm); this.backupTargetForm.accessKeyId = ''; this.backupTargetForm.applicationKey = ''; this.closePanels(); }); }
   testBackupTarget(target: BackupTarget): void { this.openPendingAction('S3 연결 테스트', `${target.name} 버킷에 AWS Signature v4로 접근 가능한지 검증합니다.`, `/api/external-channels/backup-targets/${target.id}/test`, '연결 테스트'); }
   backupNow(target: BackupTarget): void { this.openPendingAction('Console 구성 백업', `${target.name}에 Secret을 제외한 Console 구성 snapshot을 암호화해 업로드합니다.`, `/api/external-channels/backup-targets/${target.id}/backup`, '지금 백업'); }
   async previewRestore(backup: Backup): Promise<void> { this.busy.set(true); this.error.set(''); try { const response = await this.http.request(`/api/external-channels/backups/${backup.id}/restore-preview`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ reason: '운영 구성 복원 사전 검토' }) }); const output = await response.json().catch(() => ({})); if (!response.ok) throw new Error(output.error || `HTTP ${response.status}`); this.restorePreview.set(output as RestorePreview); this.restoreConfirmation = ''; this.restoreReason = '운영 구성 복원 실행'; } catch (error) { this.error.set(`복원 미리보기를 만들지 못했습니다: ${String(error)}`); } finally { this.busy.set(false); } }
   cancelRestore(): void { this.restorePreview.set(null); this.restoreConfirmation = ''; }
   async applyRestore(): Promise<void> { const preview = this.restorePreview(); if (!preview) return; await this.mutate(async () => { await this.request(`/api/external-channels/restores/${preview.restoreId}/apply`, { confirmation: this.restoreConfirmation.trim(), reason: this.restoreReason.trim() }); this.cancelRestore(); }); }
-  async createChannel(): Promise<void> { await this.mutate(async () => { const f = this.channelForm; const config = f.provider === 'smtp' ? { host: f.smtpHost, port: Number(f.smtpPort), from: f.smtpFrom, recipients: csv(f.smtpRecipients), titlePrefix: f.titlePrefix } : f.provider === 'twilio' ? { accountSid: f.twilioAccountSid, messagingServiceSid: f.twilioServiceSid, from: f.twilioFrom, recipients: csv(f.twilioRecipients), titlePrefix: f.titlePrefix } : { target: f.target, titlePrefix: f.titlePrefix }; const secret = f.provider === 'smtp' ? { username: f.smtpUsername, password: f.smtpPassword } : f.provider === 'twilio' ? { authToken: f.twilioToken } : { webhookUrl: f.webhookUrl }; const editingId = this.editingChannelId(); await this.request(editingId ? `/api/notifications/channels/${editingId}` : '/api/notifications/channels', { name: f.name, provider: f.provider, config, secret, reason: f.reason }, editingId ? 'PUT' : 'POST'); this.closePanels(); }); }
+  channelFieldError(field: ChannelField): string {
+    if (!this.channelAttempted()) return '';
+    const form = this.channelForm;
+    if (field === 'name') return form.name.trim().length >= 2 ? '' : '이름은 최소 2자입니다.';
+    if (field === 'reason') return form.reason.trim().length >= 8 ? '' : '변경 사유는 공백을 제외하고 최소 8자입니다.';
+    if (form.provider !== 'telegram' || this.editingChannelId()) return '';
+    if (field === 'telegramChatId') return /^-?\d{1,20}$/.test(form.telegramChatId.trim()) ? '' : 'Chat ID는 숫자만 입력하세요.';
+    if (field === 'telegramBotToken') return /^\d{5,20}:[A-Za-z0-9_-]{20,}$/.test(form.telegramBotToken.trim()) ? '' : 'Bot token 형식을 확인하세요.';
+    return /^[A-Za-z0-9_-]{1,256}$/.test(form.telegramWebhookSecret.trim()) ? '' : 'Webhook secret은 영문·숫자·_·-만 사용할 수 있습니다.';
+  }
+  async createChannel(): Promise<void> { this.channelAttempted.set(true); const fields: ChannelField[] = ['name', 'reason', 'telegramChatId', 'telegramBotToken', 'telegramWebhookSecret']; if (fields.some((field) => this.channelFieldError(field))) return; await this.mutate(async () => { const f = this.channelForm; const config = f.provider === 'smtp' ? { host: f.smtpHost, port: Number(f.smtpPort), from: f.smtpFrom, recipients: csv(f.smtpRecipients), titlePrefix: f.titlePrefix } : f.provider === 'twilio' ? { accountSid: f.twilioAccountSid, messagingServiceSid: f.twilioServiceSid, from: f.twilioFrom, recipients: csv(f.twilioRecipients), titlePrefix: f.titlePrefix } : f.provider === 'telegram' ? { chatId: f.telegramChatId, titlePrefix: f.titlePrefix } : { target: f.target, titlePrefix: f.titlePrefix }; const secret = f.provider === 'smtp' ? { username: f.smtpUsername, password: f.smtpPassword } : f.provider === 'twilio' ? { authToken: f.twilioToken } : f.provider === 'telegram' ? { botToken: f.telegramBotToken, webhookSecret: f.telegramWebhookSecret } : { webhookUrl: f.webhookUrl }; const editingId = this.editingChannelId(); await this.request(editingId ? `/api/notifications/channels/${editingId}` : '/api/notifications/channels', { name: f.name, provider: f.provider, config, secret, reason: f.reason }, editingId ? 'PUT' : 'POST'); this.closePanels(); }, this.channelPanelError); }
+  openReply(message: ExternalMessage): void { this.replyTarget.set(message); this.replyBody = ''; this.replyReason = ''; }
+  async sendReply(): Promise<void> { const target = this.replyTarget(); if (!target) return; await this.mutate(async () => { await this.request(`/api/notifications/messages/${target.id}/reply`, { body: this.replyBody.trim(), reason: this.replyReason.trim() }); this.replyTarget.set(null); }); }
   async editSmtp(channel: Channel): Promise<void> { this.busy.set(true); this.error.set(''); try { const value = await this.http.json<{ name: string; provider: Provider; config: { host: string; port: number; from: string; recipients: string[]; titlePrefix?: string } }>(`/api/notifications/channels/${channel.id}`); this.channelForm = { ...emptyChannel(), name: value.name, provider: value.provider, smtpHost: value.config.host || '', smtpPort: Number(value.config.port || 587), smtpFrom: value.config.from || '', smtpRecipients: (value.config.recipients || []).join(', '), titlePrefix: value.config.titlePrefix || '' }; this.editingChannelId.set(channel.id); this.channelPanelOpen.set(true); } catch (error) { this.error.set(`SMTP 구성을 불러오지 못했습니다: ${String(error)}`); } finally { this.busy.set(false); } }
   async createRule(): Promise<void> { await this.mutate(async () => { const f = this.ruleForm; await this.request('/api/notifications/rules', { name: f.name, priority: Number(f.priority), minSeverity: f.minSeverity, sources: csv(f.sources), categories: csv(f.categories), channelIds: f.channelIds, dedupWindowSeconds: Number(f.dedupWindowSeconds), reason: f.reason }); this.closePanels(); }); }
   toggle(channel: Channel): void { this.openPendingAction(channel.enabled ? '채널 비활성화' : '채널 활성화', `${channel.name} 채널을 ${channel.enabled ? '중지' : '활성화'}합니다.`, `/api/notifications/channels/${channel.id}/${channel.enabled ? 'disable' : 'enable'}`, channel.enabled ? '채널 중지' : '채널 활성화'); }
@@ -267,7 +360,7 @@ export class AdminExternalChannels {
   retry(delivery: Delivery): void { this.openPendingAction('전달 재시도', `${delivery.channel?.name || '선택한 채널'}의 실패 전달을 즉시 재시도 대기열로 되돌립니다.`, `/api/notifications/deliveries/${delivery.id}/retry`, '재시도 요청'); }
   setRuleChannel(id: string, checked: boolean): void { this.ruleForm.channelIds = checked ? [...this.ruleForm.channelIds, id] : this.ruleForm.channelIds.filter((item) => item !== id); }
   checkboxChecked(event: Event): boolean { return (event.target as HTMLInputElement).checked; }
-  providerLabel(provider: Provider | string): string { return ({ slack: 'Slack', discord: 'Discord', smtp: 'Email', twilio: 'SMS' } as Record<string, string>)[provider] || provider; }
+  providerLabel(provider: Provider | string): string { return ({ slack: 'Slack', discord: 'Discord', smtp: 'Email', twilio: 'SMS', telegram: 'Telegram' } as Record<string, string>)[provider] || provider; }
   ruleChannelNames(rule: Rule): string { return rule.channels.map((channel) => channel.name).join(', '); }
   isFailed(status: string): boolean { return status === 'failed' || status === 'dead-letter'; }
   validEmail(value: string): boolean { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(value || '').trim()); }
@@ -279,6 +372,6 @@ export class AdminExternalChannels {
   private openPendingAction(title: string, description: string, path: string, confirmLabel: string, testRecipient?: string): void { this.pendingAction.set({ title, description, path, confirmLabel, reason: '운영자 수동 실행', testRecipient }); }
   cancelPendingAction(): void { this.pendingAction.set(null); }
   async executePendingAction(): Promise<void> { const action = this.pendingAction(); if (!action) return; await this.mutate(async () => { await this.request(action.path, { reason: action.reason.trim(), ...(action.testRecipient !== undefined ? { testRecipient: action.testRecipient.trim() } : {}) }); this.cancelPendingAction(); }); }
-  private async mutate(action: () => Promise<void>): Promise<void> { this.busy.set(true); this.error.set(''); try { await action(); await this.load(); } catch (error) { this.error.set(`변경을 완료하지 못했습니다: ${String(error)}`); } finally { this.busy.set(false); } }
+  private async mutate(action: () => Promise<void>, errorTarget = this.error): Promise<void> { if (this.auth.assurance() !== 'aal2') { errorTarget.set('변경 전에 인증 앱 코드로 추가 인증을 완료하세요.'); return; } this.busy.set(true); errorTarget.set(''); try { await action(); await this.load(); } catch (error) { errorTarget.set(`변경을 완료하지 못했습니다: ${String(error)}`); } finally { this.busy.set(false); } }
 }
 function csv(value: string): string[] { return String(value || '').split(',').map((item) => item.trim()).filter(Boolean); }

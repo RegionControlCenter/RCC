@@ -34,6 +34,22 @@ server {
         return 200 "ok\n";
     }
 
+    location = /directus {
+        return 308 /directus/;
+    }
+
+    location ^~ /directus/ {
+        client_max_body_size 100m;
+        set $directus directus.directus.svc.cluster.local;
+        rewrite ^/directus/(.*)$ /$1 break;
+        proxy_pass http://$directus:8055;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Prefix /directus;
+        add_header X-Content-Type-Options nosniff always;
+    }
+
     location = /readyz {
         set $backend polyon-rcc-backend.polyon-rcc.svc.cluster.local;
         proxy_pass http://$backend:8080/readyz;

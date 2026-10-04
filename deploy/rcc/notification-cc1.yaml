@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: polyon-notification-dispatcher
+  namespace: polyon-rcc
+  labels: { app: polyon-notification-dispatcher }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: polyon-notification-dispatcher } }
+  template:
+    metadata: { labels: { app: polyon-notification-dispatcher } }
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: dispatcher
+          image: __POLYON_NOTIFICATION_IMAGE__
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: SUPABASE_REST_URL, value: "http://polyon-supabase-rest.polyon-rcc-data.svc.cluster.local:3000" }
+            - { name: SUPABASE_AUTH_ISSUER, value: "https://rcc.cc1.opl.io.kr/auth/v1" }
+            - { name: SUPABASE_AUTH_AUDIENCE, value: authenticated }
+            - { name: CONSOLE_PUBLIC_URL, value: "https://rcc.cc1.opl.io.kr" }
+            - { name: NOTIFICATION_SMTP_ALLOWED_HOSTS, value: "" }
+            - name: SUPABASE_SERVICE_ROLE_KEY
+              valueFrom: { secretKeyRef: { name: polyon-supabase-runtime, key: service-role-key } }
+            - name: SUPABASE_JWT_SECRET
+              valueFrom: { secretKeyRef: { name: polyon-supabase-runtime, key: jwt-secret } }
+            - name: NOTIFICATION_ENCRYPTION_KEY
+              valueFrom: { secretKeyRef: { name: polyon-notification-runtime, key: encryption-key } }
+            - name: NOTIFICATION_DISPATCHER_TOKEN
+              valueFrom: { secretKeyRef: { name: polyon-notification-runtime, key: internal-token } }
+          ports: [{ containerPort: 8081 }]
+          readinessProbe: { httpGet: { path: /readyz, port: 8081 }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: 8081 }, periodSeconds: 10 }
+          resources:
+            requests: { cpu: 20m, memory: 48Mi }
+            limits: { cpu: 300m, memory: 192Mi }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: polyon-notification-dispatcher, namespace: polyon-rcc }
+spec:
+  selector: { app: polyon-notification-dispatcher }
+  ports: [{ name: http, port: 8081, targetPort: 8081 }]

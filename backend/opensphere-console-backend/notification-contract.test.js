@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { normalizeRule, publicChannel } = require('./notification-api');
+const { createNotificationApi, normalizeRule, publicChannel } = require('./notification-api');
 
 test('notification admin API never returns stored provider config or credentials', () => {
   const value = publicChannel({
@@ -41,6 +41,54 @@ test('Console Shell proxies notification administration to the Console Backend',
   assert.match(nginx, /opensphere-console-backend\.opensphere-console\.svc\.cluster\.local/);
 });
 
+test('notification reads do not require AAL2 while mutations still do', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');
+  const guard = source.slice(source.indexOf('async function verifyNotificationAdmin'), source.indexOf('async function verifyExternalChannelAdmin'));
+  assert.match(guard, /verifyConsoleAdmin\(req\)/);
+  assert.match(guard, /NOTIFICATION_REQUIRE_AAL2 && isMutationRequest\(req\) && actor\.assurance !== 'aal2'/);
+});
+
+test('external channel changes offer in-session MFA step-up instead of weakening server policy', () => {
+  const page = fs.readFileSync(path.join(__dirname, '../../src/app/pages/admin-external-channels.ts'), 'utf8');
+  const auth = fs.readFileSync(path.join(__dirname, '../../src/app/core/auth.service.ts'), 'utf8');
+  assert.match(page, /auth\.assurance\(\) !== 'aal2'/);
+  assert.match(page, /auth\.stepUpWithTotp\(this\.mfaCode\)/);
+  assert.match(page, /내 정보 → 보안/);
+  assert.match(auth, /async stepUpWithTotp\(code: string\)/);
+  assert.match(auth, /item\.factor_type === 'totp' && item\.status === 'verified'/);
+  assert.match(auth, /this\.challengeAndVerify\(factor\.id, code, this\.accessToken\)/);
+});
+
+test('profile distinguishes a registered TOTP factor from current session assurance', () => {
+  const profile = fs.readFileSync(path.join(__dirname, '../../src/app/pages/my-info.ts'), 'utf8');
+  const auth = fs.readFileSync(path.join(__dirname, '../../src/app/core/auth.service.ts'), 'utf8');
+  assert.match(profile, /totpState\(\) === 'verified'/);
+  assert.match(profile, /totpState\(\) === 'loading'/);
+  assert.match(profile, /totpState\(\) === 'error'/);
+  assert.match(profile, /auth\.stepUpWithTotp\(this\.totpCode\)/);
+  assert.match(auth, /async hasVerifiedTotp\(\): Promise<boolean>/);
+  assert.match(auth, /item\.factor_type === 'totp' && item\.status === 'verified'/);
+});
+
+test('channel drawer validates reason and Telegram fields before request and displays errors locally', () => {
+  const page = fs.readFileSync(path.join(__dirname, '../../src/app/pages/admin-external-channels.ts'), 'utf8');
+  assert.match(page, /channelFieldError\('reason'\)/);
+  assert.match(page, /form\.reason\.trim\(\)\.length >= 8/);
+  assert.match(page, /channelPanelError\(\); as message/);
+  assert.match(page, /this\.channelAttempted\.set\(true\); const fields: ChannelField\[\] =/);
+  assert.match(page, /fields\.some\(\(field\) => this\.channelFieldError\(field\)\)/);
+  assert.match(page, /this\.channelPanelError\);/);
+});
+
+test('external channel page only loads backup details when backup service is available', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../src/app/pages/admin-external-channels.ts'), 'utf8');
+  const load = source.slice(source.indexOf('async load(): Promise<void>'), source.indexOf('openChannelPanel(): void'));
+  assert.match(load, /backupResponse\.ok/);
+  assert.match(load, /backupAvailable\.set\(true\)/);
+  assert.match(load, /backupResponse\.status !== 403 && backupResponse\.status !== 404/);
+  assert.match(source, /@if \(backupAvailable\(\)\) \{/);
+});
+
 test('notification inbox reads Console audit without changing the plugin event contract', () => {
   const client = fs.readFileSync(path.join(__dirname, '../../src/app/core/plugin-control-client.service.ts'), 'utf8');
   const inbox = fs.readFileSync(path.join(__dirname, '../../src/app/core/notification.service.ts'), 'utf8');
@@ -64,6 +112,25 @@ test('notification migration isolates ciphertext and dispatcher-only RPCs', () =
   assert.match(migration, /dispatcher_notification_channel_update/);
   assert.match(migration, /GRANT UPDATE ON console\.notification_channel TO opensphere_notification_dispatcher/);
   assert.match(migration, /REVOKE ALL ON console\.notification_secret[\s\S]+opensphere_console_backend[\s\S]+opensphere_notification_dispatcher/);
+});
+
+test('Telegram messages expose only reviewed fields and require audited reply', async () => {
+  const audits = [];
+  const api = createNotificationApi({
+    restRequest: async (resource) => resource === 'external_message' ? [{ id: 'message-1', channel_id: 'channel-1', direction: 'inbound', chat_id: '123', sender_id: '456', body: 'help', status: 'received', created_at: '2026-10-04T00:00:00Z', provider_event_id: 'private-update' }] : [],
+    logAudit: async (...args) => audits.push(args),
+    managementReason: (value) => String(value || '').trim().length >= 8 ? String(value).trim() : '',
+    newOpId: () => '00000000-0000-4000-8000-000000000001',
+    dispatcherRequest: async () => ({ status: 'accepted', id: 'reply-1' }),
+  });
+  const messages = await api.messages();
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].body, 'help');
+  assert.equal('provider_event_id' in messages[0], false);
+  await assert.rejects(api.replyMessage({ sub: 'admin' }, 'message-1', { body: 'response', reason: 'short' }), { code: 400 });
+  assert.equal(audits.length, 0);
+  await api.replyMessage({ sub: 'admin' }, 'message-1', { body: 'response', reason: '지원 요청 답변' });
+  assert.equal(audits[0][1], 'external-message-reply');
 });
 
 test('OAA notification owner facade is sanitized, permission-gated, AAL2, and closed-schema', () => {

@@ -31,7 +31,7 @@ const PROBES: readonly FeatureProbe[] = [
   { feature: 'apis', path: '/api/catalog/entities?filter=kind=api&limit=1' },
   { feature: 'beszel', path: '/api/admin/bbss/status' },
   { feature: 'giteaChange', path: '/api/platform/gitea/status' },
-  { feature: 'externalChannels', path: '/api/external-channels/summary' },
+  { feature: 'externalChannels', path: '/api/notifications/summary' },
 ];
 
 const INITIAL_STATE: Readonly<Record<ManageFeature, ManageFeatureState>> = Object.freeze({

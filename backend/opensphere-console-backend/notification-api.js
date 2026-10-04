@@ -2,7 +2,7 @@
 
 const { channelInput, emailList, maskTarget } = require('../notification-dispatcher/contract');
 
-const TYPE = { slack: 'chat', discord: 'chat', smtp: 'email', twilio: 'sms' };
+const TYPE = { slack: 'chat', discord: 'chat', smtp: 'email', twilio: 'sms', telegram: 'chat' };
 const SEVERITIES = new Set(['info', 'success', 'warning', 'error', 'critical']);
 
 function asText(value, label, { min = 0, max = 255, required = false } = {}) {
@@ -119,8 +119,20 @@ function createNotificationApi({ restRequest, logAudit, managementReason, newOpI
     const rows = await restRequest('notification_channel', { query: `select=*&id=eq.${encodeURIComponent(id)}&deleted_at=is.null` });
     if (!rows[0]) throw { code: 404, msg: 'notification channel not found' };
     if (enabled && !rows[0].credential_configured) throw { code: 409, msg: 'notification credentials are not configured' };
-    const state = enabled ? (rows[0].health_state === 'Draft' ? 'Healthy' : rows[0].health_state) : 'Disabled';
+    const state = enabled ? (rows[0].provider === 'telegram' ? 'Draft' : (rows[0].health_state === 'Draft' ? 'Healthy' : rows[0].health_state)) : 'Disabled';
     await restRequest('notification_channel', { method: 'PATCH', query: `id=eq.${encodeURIComponent(id)}`, body: { enabled, health_state: state, updated_by: actor.sub, updated_at: new Date().toISOString() }, prefer: 'return=minimal' });
+    if (rows[0].provider === 'telegram') {
+      try {
+        await dispatcherRequest(`/internal/channels/${id}/telegram-webhook`, { enabled });
+      } catch (error) {
+        if (enabled) {
+          await restRequest('notification_channel', { method: 'PATCH', query: `id=eq.${encodeURIComponent(id)}`, body: { enabled: false, health_state: 'Misconfigured', updated_at: new Date().toISOString() }, prefer: 'return=minimal' });
+        } else {
+          await restRequest('notification_channel', { method: 'PATCH', query: `id=eq.${encodeURIComponent(id)}`, body: { health_state: 'Misconfigured', updated_at: new Date().toISOString() }, prefer: 'return=minimal' });
+        }
+        throw error;
+      }
+    }
     await logAudit(actor, enabled ? 'notification-channel-enable' : 'notification-channel-disable', id, 'ok', reason, { requestId: newOpId(), targetType: 'notification-channel' });
     return { ok: true };
   }
@@ -179,7 +191,22 @@ function createNotificationApi({ restRequest, logAudit, managementReason, newOpI
     return { ok: true };
   }
 
-  return { channels, createChannel, createRule, deliveries, retryDelivery, rules, setChannelEnabled, smtpChannelConfiguration, summary, testChannel, updateSmtpChannel };
+  async function messages(query = {}) {
+    const limit = Math.min(100, Math.max(1, Number(query.limit || 50)));
+    const rows = await restRequest('external_message', { query: `select=id,channel_id,direction,chat_id,sender_id,body,provider_message_id,reply_to_id,status,created_at&order=created_at.desc&limit=${limit}` });
+    return rows.map((row) => ({ id: row.id, channelId: row.channel_id, direction: row.direction, chatId: row.chat_id, senderId: row.sender_id, body: row.body, providerMessageId: row.provider_message_id, replyToId: row.reply_to_id, status: row.status, createdAt: row.created_at }));
+  }
+
+  async function replyMessage(actor, id, body) {
+    const reason = reasonOrThrow(body?.reason, managementReason);
+    const requestId = newOpId();
+    const result = await dispatcherRequest(`/internal/messages/${id}/reply`, { body: body?.body, requestId });
+    await logAudit(actor, 'external-message-reply', id, result.status === 'accepted' ? 'ok' : 'error', reason, { requestId, targetType: 'external-message' });
+    if (result.status !== 'accepted') throw { code: 502, msg: 'Telegram did not accept the reply' };
+    return result;
+  }
+
+  return { channels, createChannel, createRule, deliveries, messages, replyMessage, retryDelivery, rules, setChannelEnabled, smtpChannelConfiguration, summary, testChannel, updateSmtpChannel };
 }
 
 module.exports = { createNotificationApi, normalizeRule, publicChannel };

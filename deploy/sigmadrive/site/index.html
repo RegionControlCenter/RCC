@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Directus 콘텐츠가 실제 웹페이지에 반영되는 SIGMA DRIVE 샘플 사이트">
+  <title>SIGMA DRIVE · Directus 샘플</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#top" aria-label="SIGMA DRIVE 홈"><span class="brand-mark" aria-hidden="true">Σ</span><span>SIGMA<span class="brand-light">DRIVE</span></span></a>
+    <nav aria-label="주 메뉴"><a href="#content">콘텐츠</a><a href="#guide">사용 방법</a></nav>
+    <a class="header-link" href="https://rcc.cc1.opl.io.kr/studio/directus">Directus 관리 <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <main id="top">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="signal" aria-hidden="true"></span> DIRECTUS LIVE CONTENT DEMO</p>
+        <h1 id="hero-title">콘텐츠를 불러오는 중입니다.</h1>
+        <p id="hero-subtitle" class="hero-subtitle" aria-live="polite"></p>
+        <div class="hero-actions"><a class="button primary" href="#content">콘텐츠 살펴보기 <span aria-hidden="true">↗</span></a><a class="button subtle" href="#guide">작동 방식 보기 <span aria-hidden="true">↓</span></a></div>
+      </div>
+      <div class="hero-art" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="core"><span>CONTENT</span><strong>↔</strong><span>EXPERIENCE</span></div><span class="orbit-label top">01 / MODEL</span><span class="orbit-label bottom">02 / PUBLISH</span></div>
+    </section>
+
+    <section id="content" class="content-section" aria-labelledby="content-title">
+      <div class="section-heading"><div><p class="section-kicker">01 — CONTENT MODEL</p><h2 id="content-title">콘텐츠가 만드는 화면</h2></div><p id="page-body" class="section-intro"></p></div>
+      <div id="feature-list" class="feature-grid" aria-live="polite"></div>
+      <p id="content-error" class="error" role="status" hidden></p>
+    </section>
+
+    <section id="guide" class="guide-section" aria-labelledby="guide-title">
+      <div><p class="section-kicker">02 — HOW IT WORKS</p><h2 id="guide-title">수정은 Directus에서,<br>반영은 이 페이지에서.</h2><p>아래 과정은 읽기 전용 공개 사이트와 관리 화면을 분리한 가장 작은 예제입니다.</p></div>
+      <ol class="steps"><li><span>01</span><div><strong>모델</strong><p><code>sd_pages</code>는 머리글을, <code>sd_features</code>는 카드 목록을 저장합니다.</p></div></li><li><span>02</span><div><strong>편집</strong><p>RCC의 Directus 관리 화면에서 제목이나 카드 문구를 바꾸고 공개 상태로 저장합니다.</p></div></li><li><span>03</span><div><strong>확인</strong><p>이 페이지를 새로고침하면 공개 읽기 API(Application Programming Interface)로 최신 내용을 가져옵니다.</p></div></li></ol>
+    </section>
+  </main>
+
+  <footer><span>SIGMA DRIVE <span class="muted">/ DIRECTUS SAMPLE</span></span><span>샘플 콘텐츠 · 실제 서비스 정보가 아닙니다.</span></footer>
+</body>
+</html>

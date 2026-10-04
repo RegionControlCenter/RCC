@@ -5,6 +5,7 @@ const net = require('node:net');
 const tls = require('node:tls');
 const { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } = require('node:crypto');
 const { channelInput, classifyHttp, emailList, messageFor } = require('./contract');
+const { equalSecret, inboundMessage, replyText } = require('./telegram');
 
 const PORT = Number(process.env.PORT || 8081);
 const REST_URL = String(process.env.SUPABASE_REST_URL || '').replace(/\/$/, '');
@@ -17,6 +18,7 @@ const WORKER_ID = process.env.HOSTNAME || `notification-dispatcher-${process.pid
 const POLL_MS = Math.max(1000, Number(process.env.NOTIFICATION_POLL_MS || 3000));
 const MAX_ATTEMPTS = Math.max(1, Number(process.env.NOTIFICATION_MAX_ATTEMPTS || 8));
 const SMTP_ALLOWED_HOSTS = String(process.env.NOTIFICATION_SMTP_ALLOWED_HOSTS || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean);
+const PUBLIC_URL = String(process.env.CONSOLE_PUBLIC_URL || '').replace(/\/$/, '');
 
 function base64url(value) { return Buffer.from(value).toString('base64url'); }
 function dispatcherToken() {
@@ -140,6 +142,21 @@ async function sendTwilio(config, secret, event) {
   return { ...classifyHttp(response, body), providerMessageId: body.sid || '', detail: text.slice(0, 200) };
 }
 
+async function sendTelegram(config, secret, body, replyToMessageId) {
+  const payload = { chat_id: config.chatId, text: body.slice(0, 4000), disable_web_page_preview: true };
+  if (replyToMessageId) payload.reply_parameters = { message_id: Number(replyToMessageId) };
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${secret.botToken}/sendMessage`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000), redirect: 'error',
+    });
+    const result = await response.json();
+    return { ...classifyHttp(response, result?.parameters || {}), providerMessageId: String(result?.result?.message_id || ''), detail: result?.error_code ? `Telegram ${result.error_code}` : '' };
+  } catch {
+    return { kind: 'retryable', code: 'telegram-network-error', detail: 'Telegram request failed' };
+  }
+}
+
 function smtpConnection(config) {
   return new Promise((resolve, reject) => {
     const onError = (error) => reject({ kind: 'retryable', code: 'smtp-connect', detail: error.message });
@@ -212,7 +229,66 @@ async function send(channel, secret, event) {
   if (channel.provider === 'slack') return sendSlack(config, secret, event);
   if (channel.provider === 'discord') return sendDiscord(config, secret, event);
   if (channel.provider === 'smtp') return smtpSend(config, secret, event);
+  if (channel.provider === 'telegram') return sendTelegram(config, secret, messageFor(event, config));
   return sendTwilio(config, secret, event);
+}
+
+async function receiveTelegram(channelId, suppliedSecret, update) {
+  const channels = await rest('notification_channel', { query: `select=*&id=eq.${encodeURIComponent(channelId)}&provider=eq.telegram&enabled=eq.true&deleted_at=is.null` });
+  if (!channels[0]) throw { code: 404, msg: 'Telegram channel not found' };
+  const secret = await secretFor(channelId);
+  if (!equalSecret(suppliedSecret, secret.webhookSecret)) throw { code: 401, msg: 'Telegram webhook authentication failed' };
+  const message = inboundMessage(update, channels[0].config.chatId);
+  if (!message) return { accepted: false };
+  const rows = await rest('external_message', {
+    method: 'POST', query: 'on_conflict=channel_id,provider_event_id',
+    body: [{ channel_id: channelId, ...message }],
+    prefer: 'resolution=ignore-duplicates,return=representation',
+  });
+  return { accepted: rows.length > 0 };
+}
+
+async function replyTelegram(messageId, input) {
+  const body = replyText(input?.body);
+  const requestId = String(input?.requestId || '');
+  if (!/^[0-9a-fA-F-]{36}$/.test(requestId)) throw { code: 400, msg: 'reply request ID is invalid' };
+  const messages = await rest('external_message', { query: `select=*&id=eq.${encodeURIComponent(messageId)}&direction=eq.inbound` });
+  if (!messages[0]) throw { code: 404, msg: 'inbound message not found' };
+  const incoming = messages[0];
+  const channels = await rest('notification_channel', { query: `select=*&id=eq.${encodeURIComponent(incoming.channel_id)}&provider=eq.telegram&enabled=eq.true&deleted_at=is.null` });
+  if (!channels[0] || String(channels[0].config.chatId) !== incoming.chat_id) throw { code: 409, msg: 'Telegram channel is unavailable' };
+  const existing = await rest('external_message', { query: `select=*&client_request_id=eq.${encodeURIComponent(requestId)}` });
+  if (existing[0]) return { status: existing[0].status, id: existing[0].id, providerMessageId: existing[0].provider_message_id || '' };
+  const secret = await secretFor(incoming.channel_id);
+  const reserved = await rest('external_message', { method: 'POST', body: [{ channel_id: incoming.channel_id, direction: 'outbound', chat_id: incoming.chat_id, body, reply_to_id: incoming.id, status: 'pending', client_request_id: requestId }] });
+  const result = await sendTelegram(channels[0].config, secret, body, incoming.provider_message_id);
+  const status = result.kind === 'accepted' ? 'accepted' : 'failed';
+  await rest('external_message', { method: 'PATCH', query: `id=eq.${encodeURIComponent(reserved[0].id)}`, body: { status, provider_message_id: result.providerMessageId || null }, prefer: 'return=minimal' });
+  return { status, id: reserved[0].id, providerMessageId: result.providerMessageId || '', code: result.code };
+}
+
+async function configureTelegramWebhook(channelId, enabled) {
+  const channels = await rest('notification_channel', { query: `select=*&id=eq.${encodeURIComponent(channelId)}&provider=eq.telegram&deleted_at=is.null` });
+  if (!channels[0]) throw { code: 404, msg: 'Telegram channel not found' };
+  const secret = await secretFor(channelId);
+  if (enabled && !/^https:\/\/[a-z0-9.-]+$/i.test(PUBLIC_URL)) throw { code: 503, msg: 'public webhook URL is not configured' };
+  const method = enabled ? 'setWebhook' : 'deleteWebhook';
+  const payload = enabled ? {
+    url: `${PUBLIC_URL}/api/notifications/webhooks/telegram/${channelId}`,
+    secret_token: secret.webhookSecret,
+    allowed_updates: ['message'],
+    drop_pending_updates: false,
+  } : { drop_pending_updates: false };
+  let result;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${secret.botToken}/${method}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000), redirect: 'error',
+    });
+    result = await response.json();
+    if (!response.ok || result?.ok !== true) throw new Error('Telegram webhook configuration failed');
+  } catch { throw { code: 502, msg: 'Telegram webhook configuration failed' }; }
+  return { configured: enabled };
 }
 
 function nextAttempt(attemptCount, retryAfterMs) {
@@ -289,6 +365,18 @@ const server = http.createServer(async (req, res) => {
   try {
     if (url.pathname === '/healthz') { res.writeHead(200); return res.end('ok'); }
     if (url.pathname === '/readyz') { encryptionKey(); headers(); return json(res, 200, { ready: true, workerId: WORKER_ID }); }
+    const telegramWebhook = url.pathname.match(/^\/webhooks\/telegram\/([0-9a-fA-F-]+)$/);
+    if (telegramWebhook && req.method === 'POST') return json(res, 200, await receiveTelegram(telegramWebhook[1], req.headers['x-telegram-bot-api-secret-token'], await readBody(req)));
+    const telegramReply = url.pathname.match(/^\/internal\/messages\/([0-9a-fA-F-]+)\/reply$/);
+    if (telegramReply && req.method === 'POST') {
+      if (!internal(req)) return json(res, 401, { error: 'internal dispatcher authentication required' });
+      return json(res, 200, await replyTelegram(telegramReply[1], await readBody(req)));
+    }
+    const telegramConfig = url.pathname.match(/^\/internal\/channels\/([0-9a-fA-F-]+)\/telegram-webhook$/);
+    if (telegramConfig && req.method === 'POST') {
+      if (!internal(req)) return json(res, 401, { error: 'internal dispatcher authentication required' });
+      return json(res, 200, await configureTelegramWebhook(telegramConfig[1], (await readBody(req)).enabled === true));
+    }
     const credential = url.pathname.match(/^\/internal\/channels\/([0-9a-fA-F-]+)\/credentials$/);
     if (credential && req.method === 'POST') {
       if (!internal(req)) return json(res, 401, { error: 'internal dispatcher authentication required' });

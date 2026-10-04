@@ -77,6 +77,22 @@ test('CC1 observability navigation belongs to Console Management', () => {
   assert.match(entry, /navBand: '운영'/);
 });
 
+test('embedded Directus authenticates outside the iframe before opening its deep link', () => {
+  const page = read('src/app/pages/directus-page.ts');
+  assert.match(page, /status\(\) === 'ready'[\s\S]*?<iframe src="\/directus\/admin\/files"/);
+  assert.match(page, /fetch\('\/directus\/users\/me\?fields=id'/);
+  assert.match(page, /href="\/directus\/auth\/login\/okta\?redirect=%2Fstudio%2Fdirectus"/);
+  assert.doesNotMatch(page, /<iframe src="\/directus\/admin\/"/);
+});
+
+test('CC1 logout clears local sessions before navigating to Okta signout', () => {
+  const auth = read('src/app/core/auth.service.ts');
+  assert.match(auth, /async logout\(\)[\s\S]*?this\.clearSession\(\)/);
+  assert.match(auth, /fetch\('\/auth\/v1\/logout'/);
+  assert.match(auth, /fetch\('\/directus\/auth\/logout'[\s\S]*?mode: 'session'/);
+  assert.match(auth, /window\.location\.assign\('https:\/\/integrator-1653288\.okta\.com\/login\/signout'\)/);
+});
+
 test('operator-facing navigation labels use one language and hide implementation badges', () => {
   const shell = read('src/app/os/os-shell.ts');
   const admin = read('src/app/pages/admin-layout.ts');
@@ -244,6 +260,7 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     );
   }
   assert.match(capability, /response\.status === 404[\s\S]*?phase: 'not-configured'/);
+  assert.match(capability, /feature: 'externalChannels', path: '\/api\/notifications\/summary'/);
   assert.match(admin, /hasVisibleItems\(group\)/);
   assert.doesNotMatch(admin, /aria-disabled="true"/);
   assert.match(admin, /cm-capability-badge/);

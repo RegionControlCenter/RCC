@@ -227,6 +227,23 @@ export class AuthService {
     await this.activateSession(session);
   }
 
+  async stepUpWithTotp(code: string): Promise<void> {
+    if (!this.accessToken) throw new Error('로그인 세션이 없습니다. 다시 로그인하세요.');
+    const factors = await this.listMfaFactors(this.accessToken);
+    const factor = this.factorItems(factors)
+      .find((item) => item.factor_type === 'totp' && item.status === 'verified');
+    if (!factor?.id) throw new Error('등록된 인증 앱이 없습니다. 내 정보 → 보안에서 먼저 등록하세요.');
+    const session = await this.challengeAndVerify(factor.id, code, this.accessToken);
+    await this.activateSession(session);
+  }
+
+  async hasVerifiedTotp(): Promise<boolean> {
+    if (!this.accessToken) throw new Error('로그인 세션이 없습니다. 다시 로그인하세요.');
+    const factors = await this.listMfaFactors(this.accessToken);
+    return this.factorItems(factors)
+      .some((item) => item.factor_type === 'totp' && item.status === 'verified');
+  }
+
   async reAuthenticate(): Promise<void> {
     this.clearSession();
     this.loginRequired.set(true);
@@ -235,10 +252,22 @@ export class AuthService {
   async logout(): Promise<void> {
     const token = this.accessToken;
     this.clearSession();
-    if (token) {
-      await fetch('/auth/v1/logout', { method: 'POST', headers: { authorization: `Bearer ${token}` } }).catch(() => undefined);
-    }
     this.loginRequired.set(true);
+    await Promise.allSettled([
+      ...(token ? [fetch('/auth/v1/logout', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(5000),
+      })] : []),
+      fetch('/directus/auth/logout', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ mode: 'session' }),
+        signal: AbortSignal.timeout(5000),
+      }),
+    ]);
+    if (this.oktaMode) window.location.assign('https://integrator-1653288.okta.com/login/signout');
   }
 
   async refreshInitialSetup(): Promise<boolean> {

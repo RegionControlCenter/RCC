@@ -121,6 +121,19 @@ body.oaa-agent-open .content-container .content-area {
   min-width: 0;
 }
 
+main.content-area:has(> os-directus-page) {
+  display: flex;
+  flex-direction: column;
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+@media (max-width: 600px) {
+  main.content-area:has(> os-directus-page) {
+    padding-left: 3.5rem !important;
+  }
+}
+
 /* Full workspace is intentionally an overlay mode; it must not retain a stale
  * dock reservation from the normal desktop state. */
 body.oaa-agent-open.oaa-agent-full .content-container {

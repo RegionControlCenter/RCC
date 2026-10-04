@@ -2,7 +2,7 @@
 
 const net = require('node:net');
 
-const PROVIDERS = new Set(['slack', 'discord', 'smtp', 'twilio']);
+const PROVIDERS = new Set(['slack', 'discord', 'smtp', 'twilio', 'telegram']);
 const SEVERITIES = ['info', 'success', 'warning', 'error', 'critical'];
 
 function asText(value, label, { min = 0, max = 255, required = false } = {}) {
@@ -52,6 +52,7 @@ function redact(value) {
 function maskTarget(provider, config = {}) {
   if (provider === 'smtp') return (config.recipients || []).map(redact).join(', ');
   if (provider === 'twilio') return (config.recipients || []).map(redact).join(', ');
+  if (provider === 'telegram') return redact(config.chatId);
   return asText(config.target || '', 'target', { max: 160 }) || 'configured webhook';
 }
 
@@ -74,6 +75,15 @@ function channelInput(input) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw { code: 400, msg: 'SMTP port is invalid' };
     config = { host: safeSmtpHost(raw.host), port, secure: raw.secure === true, starttls: raw.starttls !== false, from: emailList([raw.from])[0], recipients: emailList(raw.recipients), titlePrefix: asText(raw.titlePrefix, 'title prefix', { max: 80 }) };
     normalizedSecret = { username: asText(secret.username, 'SMTP username', { required: true, max: 255 }), password: asText(secret.password, 'SMTP password', { required: true, max: 1024 }) };
+  } else if (provider === 'telegram') {
+    const chatId = asText(raw.chatId, 'Telegram chat ID', { required: true, max: 32 });
+    if (!/^-?\d{1,20}$/.test(chatId)) throw { code: 400, msg: 'Telegram chat ID is invalid' };
+    const botToken = asText(secret.botToken, 'Telegram bot token', { required: true, max: 128 });
+    const webhookSecret = asText(secret.webhookSecret, 'Telegram webhook secret', { required: true, max: 256 });
+    if (!/^\d{5,20}:[A-Za-z0-9_-]{20,}$/.test(botToken)) throw { code: 400, msg: 'Telegram bot token is invalid' };
+    if (!/^[A-Za-z0-9_-]{1,256}$/.test(webhookSecret)) throw { code: 400, msg: 'Telegram webhook secret is invalid' };
+    config = { chatId, titlePrefix: asText(raw.titlePrefix, 'title prefix', { max: 80 }) };
+    normalizedSecret = { botToken, webhookSecret };
   } else {
     config = { accountSid: asText(raw.accountSid, 'Twilio account SID', { required: true, max: 64 }), messagingServiceSid: asText(raw.messagingServiceSid, 'Twilio messaging service SID', { max: 64 }), from: asText(raw.from, 'Twilio sender', { max: 32 }), recipients: phoneList(raw.recipients), titlePrefix: asText(raw.titlePrefix, 'title prefix', { max: 80 }) };
     if (!config.messagingServiceSid && !config.from) throw { code: 400, msg: 'Twilio sender or messaging service is required' };
