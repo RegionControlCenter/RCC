@@ -1,0 +1,427 @@
+'use strict';
+
+/**
+ * RCC AI agent API contract (mocked Supabase, Kubernetes and gateway).
+ *
+ * Security properties pinned here:
+ *  - the LLM API key is write-only (never in any response);
+ *  - admin/key/model/config writes need console.agent.admin + AAL2;
+ *  - per-user isolation: own sessions only, admin sees metadata only, the
+ *    turn goes to the caller's own gateway with trusted-proxy identity;
+ *  - internal endpoints need a valid, fresh, non-replayed HMAC and an active
+ *    turn of that same user, and refuse forwarded (public) requests;
+ *  - the runtime controller never leaves the agent namespace;
+ *  - proposals never target Secrets/RBAC or protected namespaces;
+ *  - without a key the agent reports 'LLM 키 미설정'.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { Readable } = require('node:stream');
+const { randomUUID } = require('node:crypto');
+
+const { createAgentApi, validateProposal, LLM_KEY_MISSING_LABEL } = require('./agent-api');
+const { createAgentRuntimeController } = require('./agent-runtime');
+const { signRequest, createVerifier } = require('./agent-internal-signature');
+const { userHash, buildOpenClawConfig, buildRuntimeManifests, mcpTokenFor, validateLlmSettings } = require('./agent-openclaw');
+
+/** Backend modules throw `{ code, msg }` objects, not Error instances. */
+const msgMatches = (re) => (e) => re.test(String(e?.msg || e?.message || ''));
+
+const MASTER = 'm'.repeat(48);
+const INTERNAL = 'i'.repeat(48);
+const SECRET_KEY = 'sk-test-THIS-MUST-NEVER-LEAK-1234567890';
+const ALICE = { sub: '11111111-1111-4111-8111-111111111111', assurance: 'aal2', perms: ['console.agent.use'] };
+const BOB = { sub: '22222222-2222-4222-8222-222222222222', assurance: 'aal2', perms: ['console.agent.use'] };
+const ADMIN = { sub: '33333333-3333-4333-8333-333333333333', assurance: 'aal2', perms: ['console.agent.use', 'console.agent.admin', 'console.agent.approve'] };
+const ADMIN_AAL1 = { ...ADMIN, assurance: 'aal1' };
+
+/** Tiny in-memory PostgREST: eq filters, select projection, upsert. */
+function fakeRest() {
+  const tables = { agent_policy: [{ id: 1, enabled: true, default_retention_days: 30, max_retention_days: 90, idle_minutes: 30 }] };
+  const calls = [];
+  const parse = (query = '') => {
+    const params = new URLSearchParams(query);
+    const filters = [];
+    let select = '*';
+    for (const [k, v] of params) {
+      if (k === 'select') select = v;
+      else if (v.startsWith('eq.')) filters.push([k, v.slice(3)]);
+    }
+    return { filters, select, params };
+  };
+  const match = (row, filters) => filters.every(([k, v]) => String(row[k]) === v);
+  async function restRequest(table, { method = 'GET', query = '', body } = {}) {
+    calls.push({ table, method, query, body });
+    if (table.startsWith('rpc/')) return [{ sessions_deleted: 0, users_affected: 0 }];
+    const rows = (tables[table] ||= []);
+    const { filters, select, params } = parse(query);
+    if (method === 'GET') {
+      const found = rows.filter((r) => match(r, filters));
+      if (select === '*') return found.map((r) => ({ ...r }));
+      const cols = select.split(',');
+      return found.map((r) => Object.fromEntries(cols.map((c) => [c, r[c]])));
+    }
+    if (method === 'POST') {
+      const conflict = params.get('on_conflict');
+      const out = [];
+      for (const item of body) {
+        const existing = conflict ? rows.find((r) => r[conflict] === item[conflict]) : null;
+        if (existing) { Object.assign(existing, item); out.push(existing); continue; }
+        const row = { id: item.id || randomUUID(), created_at: new Date().toISOString(), message_count: 0, ...item };
+        rows.push(row); out.push(row);
+      }
+      return out;
+    }
+    if (method === 'PATCH') {
+      const found = rows.filter((r) => match(r, filters));
+      for (const r of found) Object.assign(r, body);
+      return found;
+    }
+    if (method === 'DELETE') {
+      tables[table] = rows.filter((r) => !match(r, filters));
+      return [];
+    }
+    throw new Error(`unexpected ${method}`);
+  }
+  return { tables, calls, restRequest };
+}
+
+function fakeRuntime() {
+  const state = { secret: null, ensured: [], scaled: [] };
+  return {
+    state,
+    namespace: 'polyon-rcc-agent',
+    async ensure(args) { state.ensured.push(args); return { state: 'ready', url: `http://oc-${args.hash}.polyon-rcc-agent.svc.cluster.local:18789` }; },
+    async status() { return { state: 'absent' }; },
+    async scale(hash, replicas) { state.scaled.push([hash, replicas]); return { hash, replicas }; },
+    async remove(hash) { return { removed: hash }; },
+    async list() { return []; },
+    async writeLlmSecret(key) { state.secret = key; },
+    async deleteLlmSecret() { state.secret = null; },
+    async llmSecretPresent() { return { present: Boolean(state.secret) }; },
+    serviceUrl(hash) { return `http://oc-${hash}.polyon-rcc-agent.svc.cluster.local:18789`; },
+  };
+}
+
+function sseBody(events) {
+  const text = events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
+  return Readable.from([Buffer.from(text)]);
+}
+
+function setup({ gatewayEvents, onGateway, governed } = {}) {
+  const rest = fakeRest();
+  const runtime = fakeRuntime();
+  const gatewayCalls = [];
+  const api = createAgentApi({
+    verifyAuthed: async (req) => {
+      const actor = req.actor;
+      if (!actor) throw { code: 401, msg: 'unauthenticated' };
+      return actor;
+    },
+    actorHasPermission: (actor, perm) => actor.perms.includes(perm),
+    restRequest: rest.restRequest,
+    readRawBody: async (req) => {
+      const chunks = [];
+      for await (const c of req) chunks.push(Buffer.from(c));
+      return Buffer.concat(chunks);
+    },
+    runtime,
+    governedChange: governed || (async () => ({ requestId: randomUUID(), pullRequest: { number: 12, url: 'https://gitea.example/polyon/cc1-config/pulls/12' } })),
+    approveGovernedChange: async () => ({ merged: false }),
+    fetchImpl: async (url, init) => {
+      gatewayCalls.push({ url, init });
+      if (onGateway) await onGateway(url, init);
+      return { ok: true, status: 200, body: sseBody(gatewayEvents || [
+        { type: 'response.output_text.delta', delta: '안녕하세요' },
+        { type: 'response.completed', response: { usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 } } },
+      ]) };
+    },
+    env: {
+      AGENT_MCP_MASTER_KEY: MASTER,
+      AGENT_INTERNAL_KEY: INTERNAL,
+      AGENT_TRUSTED_PROXY_CIDRS: '10.42.0.0/16',
+      POD_IP: '10.42.0.9',
+    },
+    log: () => {},
+  });
+  return { api, rest, runtime, gatewayCalls };
+}
+
+function request(actor, method, url, body, headers = {}) {
+  const payload = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
+  const req = Readable.from(payload ? [Buffer.from(payload)] : []);
+  Object.assign(req, { actor, method, url, headers: { host: 'backend', ...headers } });
+  return req;
+}
+
+function response() {
+  const res = {
+    status: 0, headers: {}, chunks: [], headersSent: false, writableEnded: false, listeners: {},
+    writeHead(status, headers) { this.status = status; this.headers = headers || {}; this.headersSent = true; },
+    write(chunk) { this.chunks.push(String(chunk)); return true; },
+    end(chunk) { if (chunk) this.chunks.push(String(chunk)); this.writableEnded = true; },
+    on(event, fn) { (this.listeners[event] ||= []).push(fn); return this; },
+    get text() { return this.chunks.join(''); },
+    get json() { return this.text ? JSON.parse(this.text) : null; },
+  };
+  return res;
+}
+
+async function call(api, actor, method, url, body, headers) {
+  const res = response();
+  const req = request(actor, method, url, body, headers);
+  const handled = url.startsWith('/internal/') ? await api.handleInternal(req, res) : await api.handle(req, res);
+  assert.equal(handled, true, `${method} ${url} must be handled`);
+  return res;
+}
+
+async function configureLlm(api) {
+  let r = await call(api, ADMIN, 'PUT', '/api/agent/models', { provider: 'openai', model: 'gpt-5.1' });
+  assert.equal(r.status, 200, r.text);
+  r = await call(api, ADMIN, 'PUT', '/api/agent/keys', { apiKey: SECRET_KEY });
+  assert.equal(r.status, 200, r.text);
+  return r;
+}
+
+test('without a key the agent is deployable but reports "LLM 키 미설정"', async () => {
+  const { api } = setup();
+  const health = await call(api, ALICE, 'GET', '/api/agent/health');
+  assert.equal(health.status, 200);
+  assert.equal(health.json.status, 'llm-key-missing');
+  assert.equal(health.json.label, LLM_KEY_MISSING_LABEL);
+  const chat = await call(api, ALICE, 'POST', '/api/agent/chat', { message: 'hi' });
+  assert.equal(chat.status, 409);
+  assert.equal(chat.json.error, LLM_KEY_MISSING_LABEL);
+});
+
+test('health is 503 (header chat hidden) when the agent plane keys are absent', async () => {
+  const rest = fakeRest();
+  const api = createAgentApi({
+    verifyAuthed: async (req) => req.actor, actorHasPermission: (a, p) => a.perms.includes(p),
+    restRequest: rest.restRequest, readRawBody: async () => Buffer.alloc(0), runtime: fakeRuntime(),
+    governedChange: async () => ({}), approveGovernedChange: async () => ({}), env: {}, log: () => {},
+  });
+  const res = await call(api, ALICE, 'GET', '/api/agent/health');
+  assert.equal(res.status, 503);
+});
+
+test('the LLM key is write-only: no response ever contains it', async () => {
+  const { api, rest, runtime } = setup();
+  const saved = await configureLlm(api);
+  assert.equal(runtime.state.secret, SECRET_KEY, 'key goes to the Kubernetes Secret writer');
+  const responses = [saved,
+    await call(api, ADMIN, 'GET', '/api/agent/keys'),
+    await call(api, ADMIN, 'GET', '/api/agent/config'),
+    await call(api, ADMIN, 'GET', '/api/agent/models'),
+    await call(api, ADMIN, 'GET', '/api/agent/admin/overview'),
+    await call(api, ALICE, 'GET', '/api/agent/health'),
+  ];
+  for (const r of responses) assert.ok(!r.text.includes(SECRET_KEY), `key leaked in ${r.text.slice(0, 80)}`);
+  assert.match(saved.json.fingerprint, /^sha256:[0-9a-f]{16}$/);
+  assert.equal(saved.json.configured, true);
+  for (const c of rest.calls) assert.ok(!JSON.stringify(c.body || '').includes(SECRET_KEY), `key written to Supabase table ${c.table}`);
+});
+
+test('admin writes require console.agent.admin and AAL2', async () => {
+  const { api } = setup();
+  for (const [method, url, body] of [
+    ['PUT', '/api/agent/keys', { apiKey: SECRET_KEY }],
+    ['PUT', '/api/agent/models', { provider: 'openai', model: 'gpt-5.1' }],
+    ['PUT', '/api/agent/config', { idleMinutes: 10 }],
+    ['PUT', '/api/agent/tools', { enabled: ['cluster_summary'] }],
+    ['DELETE', '/api/agent/keys'],
+  ]) {
+    assert.equal((await call(api, ALICE, method, url, body)).status, 403, `${url} without admin`);
+    assert.equal((await call(api, ADMIN_AAL1, method, url, body)).status, 403, `${url} without AAL2`);
+  }
+});
+
+test('LLM base URL must be https on the allowlist', () => {
+  assert.throws(() => validateLlmSettings({ provider: 'openai-compatible', baseUrl: 'http://api.openai.com/v1', model: 'm' }), msgMatches(/https/));
+  assert.throws(() => validateLlmSettings({ provider: 'openai-compatible', baseUrl: 'https://evil.example/v1', model: 'm' }), msgMatches(/AGENT_LLM_ALLOWED_HOSTS/));
+  assert.throws(() => validateLlmSettings({ provider: 'openai-compatible', baseUrl: 'https://user:pw@api.openai.com/v1', model: 'm' }), msgMatches(/credentials/));
+  assert.equal(validateLlmSettings({ provider: 'openai', model: 'gpt-5.1' }).baseUrl, 'https://api.openai.com/v1');
+});
+
+test('chat goes to the caller own gateway with trusted-proxy identity and is stored per user', async () => {
+  const { api, rest, runtime, gatewayCalls } = setup();
+  await configureLlm(api);
+  const res = await call(api, ALICE, 'POST', '/api/agent/chat', { message: 'pod 상태 알려줘' });
+  assert.equal(res.status, 200);
+  assert.match(res.text, /event: delta/);
+  assert.match(res.text, /event: done/);
+  const hash = userHash(ALICE.sub);
+  assert.equal(runtime.state.ensured[0].hash, hash);
+  assert.equal(runtime.state.ensured[0].mcpToken, mcpTokenFor(MASTER, hash));
+  assert.deepEqual(runtime.state.ensured[0].config.gateway.auth.trustedProxy.allowUsers, [ALICE.sub]);
+  const { url, init } = gatewayCalls[0];
+  assert.equal(url, `http://oc-${hash}.polyon-rcc-agent.svc.cluster.local:18789/v1/responses`);
+  assert.equal(init.headers['x-rcc-user'], ALICE.sub);
+  assert.equal(init.headers['x-openclaw-scopes'], 'operator.write');
+  assert.equal(init.headers.authorization, undefined, 'no shared gateway token on the user path');
+  const messages = rest.tables.agent_message;
+  assert.equal(messages.length, 2);
+  assert.ok(messages.every((m) => m.user_id === ALICE.sub));
+  assert.equal(messages[1].content, '안녕하세요');
+  assert.equal(rest.tables.agent_usage[0].total_tokens, 8);
+});
+
+test('per-user isolation: B cannot read or delete A session; admin sees metadata only', async () => {
+  const { api, rest } = setup();
+  await configureLlm(api);
+  await call(api, ALICE, 'POST', '/api/agent/chat', { message: '비밀 대화 제목' });
+  const sessionId = rest.tables.agent_session[0].id;
+  assert.equal((await call(api, ALICE, 'GET', `/api/agent/sessions/${sessionId}`)).status, 200);
+  assert.equal((await call(api, BOB, 'GET', `/api/agent/sessions/${sessionId}`)).status, 404);
+  assert.equal((await call(api, BOB, 'DELETE', `/api/agent/sessions/${sessionId}`)).status, 404);
+  const bobList = await call(api, BOB, 'GET', '/api/agent/sessions');
+  assert.deepEqual(bobList.json, []);
+  assert.equal((await call(api, BOB, 'GET', '/api/agent/sessions?scope=all')).status, 403);
+  const all = await call(api, ADMIN, 'GET', '/api/agent/sessions?scope=all');
+  assert.equal(all.json.length, 1);
+  assert.equal(all.json[0].title, undefined, 'admin must not see titles');
+  assert.ok(!all.text.includes('비밀 대화 제목'));
+  // B cannot continue A's session by id either.
+  const hijack = await call(api, BOB, 'POST', '/api/agent/chat', { message: 'x', sessionId });
+  assert.equal(hijack.status, 404);
+  assert.equal(rest.tables.agent_message.filter((m) => m.session_id === sessionId && m.user_id === BOB.sub).length, 0);
+  assert.equal(userHash(ALICE.sub) === userHash(BOB.sub), false);
+});
+
+test('per-user runtime manifests: distinct names, no SA token, digest pinned, single allowed user', () => {
+  const build = (actor) => {
+    const hash = userHash(actor.sub);
+    const config = buildOpenClawConfig({ subject: actor.sub, trustedProxyCidrs: '10.42.0.0/16', llm: null, mcpUrl: 'http://mcp/mcp' });
+    return buildRuntimeManifests({ namespace: 'polyon-rcc-agent', subject: actor.sub, hash, config, mcpToken: mcpTokenFor(MASTER, hash) });
+  };
+  const a = build(ALICE);
+  const b = build(BOB);
+  assert.notEqual(a.deployment.metadata.name, b.deployment.metadata.name);
+  assert.notEqual(a.secret.stringData['mcp-token'], b.secret.stringData['mcp-token']);
+  const spec = a.deployment.spec.template.spec;
+  assert.equal(spec.automountServiceAccountToken, false);
+  assert.match(spec.containers[0].image, /@sha256:[0-9a-f]{64}$/);
+  assert.ok(spec.volumes.every((v) => !v.persistentVolumeClaim && !v.hostPath));
+  assert.deepEqual(JSON.parse(a.configMap.data['openclaw.json']).gateway.auth.trustedProxy.allowUsers, [ALICE.sub]);
+  assert.throws(() => buildRuntimeManifests({ namespace: 'polyon-rcc-agent', subject: ALICE.sub, hash: userHash(ALICE.sub), config: {}, image: 'openclaw:latest', mcpToken: 'x' }), msgMatches(/digest/));
+});
+
+test('runtime controller refuses any Kubernetes path outside the agent namespace', async () => {
+  const paths = [];
+  const controller = createAgentRuntimeController({
+    namespace: 'polyon-rcc-agent',
+    k8sRequest: async (method, path) => { paths.push([method, path]); return { ok: true, status: 200, body: { items: [], status: { readyReplicas: 1 }, spec: { replicas: 1 }, metadata: { labels: {} } } }; },
+    sleep: async () => {},
+  });
+  assert.throws(() => controller.assertScoped('/api/v1/namespaces/polyon-rcc/secrets/x'), msgMatches(/outside the agent namespace/));
+  assert.throws(() => controller.assertScoped('/apis/rbac.authorization.k8s.io/v1/clusterroles'), msgMatches(/outside the agent namespace/));
+  await controller.list();
+  await controller.scale(userHash(ALICE.sub), 0).catch(() => undefined);
+  await controller.llmSecretPresent().catch(() => undefined);
+  assert.ok(paths.length > 0);
+  for (const [, p] of paths) assert.match(p, /^\/(api\/v1|apis\/apps\/v1)\/namespaces\/polyon-rcc-agent\//);
+});
+
+test('internal endpoints: HMAC required, replay/stale/forwarded rejected, active turn of that user required', async () => {
+  const path = '/internal/agent/evidence';
+  const body = JSON.stringify({ tool: 'list_pods', ok: true, summary: 's' });
+  const hash = userHash(ALICE.sub);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const results = {};
+  const { api } = setup({
+    onGateway: async () => {
+      const signed = signRequest(INTERNAL, { method: 'POST', path, userHash: hash, body });
+      results.good = await call(api, null, 'POST', path, body, signed);
+      results.replay = await call(api, null, 'POST', path, body, signed);
+      const bobSigned = signRequest(INTERNAL, { method: 'POST', path, userHash: userHash(BOB.sub), body });
+      results.otherUser = await call(api, null, 'POST', path, body, bobSigned);
+      const stale = signRequest(INTERNAL, { method: 'POST', path, userHash: hash, body, now: Date.now() - 10 * 60000 });
+      results.stale = await call(api, null, 'POST', path, body, stale);
+      const forwarded = signRequest(INTERNAL, { method: 'POST', path, userHash: hash, body });
+      results.forwarded = await call(api, null, 'POST', path, body, { ...forwarded, 'x-forwarded-host': 'rcc.example' });
+      const wrongKey = signRequest('w'.repeat(48), { method: 'POST', path, userHash: hash, body });
+      results.wrongKey = await call(api, null, 'POST', path, body, wrongKey);
+      const tampered = signRequest(INTERNAL, { method: 'POST', path, userHash: hash, body });
+      results.tampered = await call(api, null, 'POST', path, body.replace('list_pods', 'pod_logs'), tampered);
+      release();
+    },
+  });
+  await configureLlm(api);
+  const chat = await call(api, ALICE, 'POST', '/api/agent/chat', { message: 'hi' });
+  await gate;
+  assert.equal(results.good.status, 201, results.good.text);
+  assert.equal(results.replay.status, 401);
+  assert.equal(results.otherUser.status, 409, 'no active turn for another user');
+  assert.equal(results.stale.status, 401);
+  assert.equal(results.forwarded.status, 404);
+  assert.equal(results.wrongKey.status, 401);
+  assert.equal(results.tampered.status, 401);
+  assert.match(chat.text, /event: evidence/);
+  // Outside a turn the same signed call is refused.
+  const late = signRequest(INTERNAL, { method: 'POST', path, userHash: hash, body });
+  assert.equal((await call(api, null, 'POST', path, body, late)).status, 409);
+});
+
+test('signature verifier rejects skew and replays', () => {
+  const t = Date.now();
+  const verify = createVerifier(INTERNAL, { now: () => t });
+  const headers = signRequest(INTERNAL, { method: 'POST', path: '/internal/agent/proposals', userHash: 'a'.repeat(20), body: '{}', now: t });
+  assert.equal(verify({ method: 'POST', path: '/internal/agent/proposals', headers, body: '{}' }).ok, true);
+  assert.equal(verify({ method: 'POST', path: '/internal/agent/proposals', headers, body: '{}' }).ok, false);
+  const old = signRequest(INTERNAL, { method: 'POST', path: '/x', userHash: 'a'.repeat(20), body: '', now: t - 121000 });
+  assert.equal(verify({ method: 'POST', path: '/x', headers: old, body: '' }).ok, false);
+});
+
+test('proposals: only allowlisted kinds, never Secrets/RBAC or protected namespaces', () => {
+  const base = { title: 'scale web', reason: 'load is high today', namespace: 'apps', name: 'web' };
+  const denied = ['kube-system', 'polyon-rcc-agent'];
+  assert.equal(validateProposal({ ...base, operation: 'scale', kind: 'Deployment', replicas: 3 }, denied).replicas, 3);
+  for (const kind of ['Secret', 'Role', 'ClusterRole', 'RoleBinding', 'ClusterRoleBinding', 'ServiceAccount', 'Namespace', 'Node']) {
+    assert.throws(() => validateProposal({ ...base, operation: 'delete', kind }, denied), msgMatches(/kind must be one of/), kind);
+  }
+  assert.throws(() => validateProposal({ ...base, namespace: 'kube-system', operation: 'restart', kind: 'Deployment' }, denied), msgMatches(/protected/));
+  assert.throws(() => validateProposal({ ...base, operation: 'apply', kind: 'Deployment', manifest: { kind: 'Deployment', metadata: { name: 'web' }, spec: { template: { kind: 'Secret' } } } }, denied), msgMatches(/may not embed/));
+  assert.throws(() => validateProposal({ ...base, operation: 'exec', kind: 'Deployment' }, denied), msgMatches(/operation must be one of/));
+});
+
+test('proposal goes through governed change control (PR), never a direct Kubernetes write', async () => {
+  const governedCalls = [];
+  const path = '/internal/agent/proposals';
+  const hash = userHash(ALICE.sub);
+  let proposalRes;
+  const { api, rest, runtime } = setup({
+    governed: async (actor, req) => { governedCalls.push({ actor, req }); return { requestId: randomUUID(), pullRequest: { number: 3, url: 'https://gitea.example/pulls/3' } }; },
+    onGateway: async () => {
+      const body = JSON.stringify({ title: 'scale web', reason: 'load is high today', operation: 'scale', kind: 'Deployment', namespace: 'apps', name: 'web', replicas: 2 });
+      proposalRes = await call(api, null, 'POST', path, body, signRequest(INTERNAL, { method: 'POST', path, userHash: hash, body }));
+    },
+  });
+  await configureLlm(api);
+  const chat = await call(api, ALICE, 'POST', '/api/agent/chat', { message: 'web 늘려줘' });
+  assert.equal(proposalRes.status, 201, proposalRes.text);
+  assert.equal(governedCalls.length, 1);
+  assert.equal(governedCalls[0].req.consumerId, 'rcc-agent-k8s');
+  assert.equal(governedCalls[0].actor.sub, ALICE.sub, 'the human requester is the change creator');
+  assert.match(governedCalls[0].req.idempotencyKey, /^agent:/);
+  assert.equal(rest.tables.agent_proposal[0].status, 'proposed');
+  assert.match(chat.text, /event: proposal/);
+  assert.equal(runtime.state.scaled.length, 0);
+});
+
+test('approval of a proposal needs console.agent.approve and AAL2', async () => {
+  const { api } = setup();
+  const id = randomUUID();
+  assert.equal((await call(api, ALICE, 'POST', `/api/agent/proposals/${id}/approve`, { reason: 'looks right to me' })).status, 403);
+  assert.equal((await call(api, ADMIN_AAL1, 'POST', `/api/agent/proposals/${id}/approve`, { reason: 'looks right to me' })).status, 403);
+});
+
+test('retention: user value bounded by admin max', async () => {
+  const { api } = setup();
+  const ok = await call(api, ALICE, 'PUT', '/api/agent/retention', { retentionDays: 7 });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.effectiveDays, 7);
+  assert.equal((await call(api, ALICE, 'PUT', '/api/agent/retention', { retentionDays: 9999 })).status, 400);
+  const reset = await call(api, ALICE, 'PUT', '/api/agent/retention', { retentionDays: null });
+  assert.equal(reset.json.effectiveDays, 30);
+});

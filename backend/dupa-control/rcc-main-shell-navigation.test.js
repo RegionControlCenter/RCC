@@ -193,7 +193,7 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     ['platform-control', 'admin-platform-control', 'AdminPlatformControl'],
     ['data-identity', 'admin-data-identity', 'AdminDataIdentity'],
     ['change-control', 'admin-change-control', 'AdminChangeControl'],
-    ['oaa', 'admin-oaa', 'AdminOaa'],
+    ['agent', 'admin-agent', 'AdminAgent'],
     ['observability', 'admin-observability', 'AdminObservability'],
     ['notifications', 'admin-notifications', 'AdminNotifications'],
     ['external-channels', 'admin-external-channels', 'AdminExternalChannels'],
@@ -234,7 +234,7 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     '/manage/platform-control',
     '/manage/data-identity',
     '/manage/change-control',
-    '/manage/oaa',
+    '/manage/agent',
     '/manage/observability',
     '/manage/notifications',
     '/manage/external-channels',
@@ -247,7 +247,7 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   for (const [feature, endpoint] of [
     ['extensions', '/api/admin/plugins/catalog'],
     ['cli', '/api/cli/index.json'],
-    ['oaa', '/api/oaa/health'],
+    ['agent', '/api/agent/health'],
     ['observability', '/api/admin/observability/status'],
   ]) {
     assert.ok(

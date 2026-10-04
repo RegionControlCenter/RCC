@@ -74,7 +74,7 @@ test('no API path can fall through to the SPA', () => {
   // the catch-all.
   for (const prefix of [
     '/api/admin/', '/api/catalog/', '/api/cli/', '/api/external-channels/',
-    '/api/kubernetes/', '/api/notifications/', '/api/oaa/', '/api/status/',
+    '/api/kubernetes/', '/api/notifications/', '/api/agent/', '/api/status/',
   ]) {
     const specific = nginx.includes(`location ^~ ${prefix}`) || nginx.includes(`location ${prefix}`);
     assert.ok(specific || genericAt > 0, `${prefix} is not covered by any API route`);
@@ -192,9 +192,9 @@ test('the maintenance credential boundary is visible in the environment split', 
 });
 
 test('the manual seed the backend defaults to exists in the repository', () => {
-  const fallback = /RCC_MANUAL_SEED_FILE\s*\r?\n?\s*\|\|\s*path\.join\(__dirname, '\.\.', '([^']+)', '([^']+)', '([^']+)'\)/.exec(server);
+  const fallback = /RCC_MANUAL_SEED_FILE\s*\r?\n?\s*\|\|\s*path\.join\(__dirname, '\.\.', ((?:'[^']+'(?:, )?)+)\)/.exec(server);
   assert.ok(fallback, 'the manual seed default must be an explicit path join');
-  const rel = path.join('backend', fallback[1], fallback[2], fallback[3]);
+  const rel = path.join('backend', ...fallback[1].split(', ').map((segment) => segment.replace(/'/g, '')));
   assert.ok(fs.existsSync(path.join(repoRoot, rel)), `default manual seed ${rel} does not exist`);
 });
 

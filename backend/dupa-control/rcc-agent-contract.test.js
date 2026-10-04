@@ -1,0 +1,233 @@
+'use strict';
+
+/**
+ * RCC AI agent deployment + repository contract (static).
+ *
+ * Owner decisions pinned here:
+ *  1. per-user isolation (one gateway per user, single allowed user, no SA token);
+ *  3. the agent writes ONLY change proposals: no exec/shell/browser/web/cron tools,
+ *     no Kubernetes write path for the MCP, gateways cannot reach the k8s API;
+ *  5. the legacy OAA surface is gone while the Manual API keeps working.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const yaml = require('js-yaml');
+
+const repoRoot = path.resolve(__dirname, '..', '..');
+const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+const exists = (rel) => fs.existsSync(path.join(repoRoot, rel));
+
+const {
+  buildOpenClawConfig, buildRuntimeManifests, userHash, mcpTokenFor, AGENT_TOOL_IDS, OPENCLAW_IMAGE_DEFAULT,
+} = require('../opensphere-console-backend/agent-openclaw');
+
+const agentDocs = yaml.loadAll(read('deploy/agent/agent.yaml')
+  .replaceAll('__POLYON_RCC_MCP_IMAGE__', 'docker.io/library/polyon-rcc-ops-mcp:test')
+  .replaceAll('__POLYON_RCC_APISERVER_CIDR__', '192.0.2.10/32')).filter(Boolean);
+const byKind = (kind, name) => agentDocs.find((d) => d.kind === kind && d.metadata?.name === name);
+const SUB = '11111111-2222-4333-8444-555555555555';
+
+function config(llm = { provider: 'openai', api: 'openai-responses', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5.1' }) {
+  return buildOpenClawConfig({ subject: SUB, trustedProxyCidrs: '10.42.0.0/16', llm, mcpUrl: 'http://rcc-ops-mcp.polyon-rcc-agent.svc.cluster.local:8090/mcp' });
+}
+
+test('OpenClaw config exposes only rccops MCP tools and denies every exec/fs/web/browser/cron group', () => {
+  const c = config();
+  assert.equal(c.tools.profile, undefined, 'a profile is a separate filter layer; the allow list is the whole surface');
+  assert.deepEqual(c.tools.allow, AGENT_TOOL_IDS.map((id) => `rccops__${id}`));
+  for (const denied of ['group:runtime', 'group:fs', 'group:web', 'group:ui', 'group:automation', 'group:messaging', 'group:nodes', 'exec', 'process', 'browser', 'web_fetch', 'web_search', 'cron', 'gateway', 'apply_patch', 'write', 'edit']) {
+    assert.ok(c.tools.deny.includes(denied), `deny must include ${denied}`);
+  }
+  for (const allowed of c.tools.allow) assert.doesNotMatch(allowed, /exec|shell|browser|web|cron|write/);
+  assert.equal(c.tools.elevated.enabled, false);
+  assert.equal(c.tools.agentToAgent.enabled, false);
+  assert.equal(c.tools.sessions.visibility, 'self');
+  assert.deepEqual(c.tools.subagents.tools.deny, ['*']);
+  assert.deepEqual(c.gateway.tools.deny, ['*'], '/tools/invoke HTTP surface must deny everything');
+  assert.deepEqual(Object.keys(c.mcp.servers), ['rccops']);
+  assert.equal(c.mcp.servers.rccops.headers.authorization, 'Bearer ${RCC_MCP_TOKEN}', 'MCP credential is a SecretRef, never inline');
+});
+
+test('OpenClaw gateway surfaces are locked down (trusted-proxy, no control UI, no chat completions, no self-update)', () => {
+  const c = config();
+  assert.equal(c.gateway.auth.mode, 'trusted-proxy');
+  assert.equal(c.gateway.auth.token, undefined, 'no shared gateway token');
+  assert.deepEqual(c.gateway.auth.trustedProxy.allowUsers, [SUB]);
+  assert.equal(c.gateway.auth.trustedProxy.allowLoopback, false);
+  assert.equal(c.gateway.auth.trustedProxy.deviceAutoApprove.enabled, false);
+  assert.equal(c.gateway.controlUi.enabled, false);
+  assert.equal(c.gateway.http.endpoints.chatCompletions.enabled, false);
+  assert.equal(c.gateway.http.endpoints.responses.files.allowUrl, false);
+  assert.equal(c.update.auto.enabled, false);
+  assert.equal(c.update.checkOnStart, false);
+  assert.equal(c.cron.enabled, false);
+  assert.equal(c.browser.enabled, false);
+  assert.equal(c.channels, undefined, 'no messaging channels');
+  assert.equal(c.models.providers.rcc.apiKey.id, 'RCC_LLM_API_KEY', 'LLM key is an env SecretRef');
+  assert.ok(!JSON.stringify(c).match(/sk-[A-Za-z0-9]{8,}/));
+  assert.throws(() => buildOpenClawConfig({ subject: SUB, trustedProxyCidrs: '0.0.0.0/0', mcpUrl: 'x' }));
+  assert.equal(config(null).models, undefined, 'without an LLM the config still renders (LLM 키 미설정)');
+});
+
+test('per-user gateway pods: no SA token, restricted security context, digest-pinned, no PVC/hostPath', () => {
+  assert.match(OPENCLAW_IMAGE_DEFAULT, /@sha256:[0-9a-f]{64}$/);
+  const hash = userHash(SUB);
+  const m = buildRuntimeManifests({ namespace: 'polyon-rcc-agent', subject: SUB, hash, config: config(), mcpToken: mcpTokenFor('k'.repeat(40), hash) });
+  const spec = m.deployment.spec.template.spec;
+  assert.equal(m.deployment.metadata.name, `oc-${hash}`);
+  assert.equal(spec.serviceAccountName, 'polyon-agent-runtime');
+  assert.equal(spec.automountServiceAccountToken, false);
+  assert.equal(spec.securityContext.runAsNonRoot, true);
+  for (const c of [...spec.initContainers, ...spec.containers]) {
+    assert.equal(c.securityContext.allowPrivilegeEscalation, false);
+    assert.equal(c.securityContext.readOnlyRootFilesystem, true);
+    assert.deepEqual(c.securityContext.capabilities.drop, ['ALL']);
+  }
+  assert.ok(spec.volumes.every((v) => v.emptyDir || v.configMap));
+  const envFromSecrets = spec.containers[0].env.filter((e) => e.valueFrom?.secretKeyRef).map((e) => e.valueFrom.secretKeyRef.name);
+  assert.deepEqual(envFromSecrets.sort(), ['polyon-agent-llm', `oc-${hash}-mcp`].sort());
+});
+
+test('namespace is PSS restricted and gateways have no RBAC binding', () => {
+  const ns = byKind('Namespace', 'polyon-rcc-agent');
+  assert.equal(ns.metadata.labels['pod-security.kubernetes.io/enforce'], 'restricted');
+  const sa = byKind('ServiceAccount', 'polyon-agent-runtime');
+  assert.equal(sa.automountServiceAccountToken, false);
+  const bindings = agentDocs.filter((d) => /RoleBinding$/.test(d.kind));
+  for (const b of bindings) assert.ok(!b.subjects.some((s) => s.name === 'polyon-agent-runtime'), `${b.metadata.name} must not bind gateways`);
+});
+
+test('MCP RBAC is read-only: no secrets/configmaps, no write verbs, no exec/attach/portforward/proxy', () => {
+  for (const name of ['polyon-agent-mcp-reader', 'polyon-agent-mcp-logs']) {
+    const role = byKind('ClusterRole', name);
+    for (const rule of role.rules) {
+      for (const verb of rule.verbs) assert.ok(['get', 'list', 'watch'].includes(verb), `${name}: verb ${verb}`);
+      for (const resource of rule.resources) {
+        assert.ok(!['secrets', 'configmaps', 'serviceaccounts', 'pods/exec', 'pods/attach', 'pods/portforward', 'pods/proxy', 'services/proxy', 'nodes/proxy', '*'].includes(resource), `${name}: ${resource}`);
+      }
+    }
+  }
+  const script = read('deploy/rcc/deploy-cc1.sh');
+  assert.match(script, /polyon-agent-mcp-logs/, 'log access is bound per namespace by the deploy script');
+  assert.doesNotMatch(script, /ClusterRoleBinding[^\n]*polyon-agent-mcp-logs/);
+});
+
+test('backend controller Role is confined to the agent namespace and cannot create RBAC or exec', () => {
+  const role = byKind('Role', 'polyon-agent-controller');
+  assert.equal(role.metadata.namespace, 'polyon-rcc-agent');
+  const binding = byKind('RoleBinding', 'polyon-agent-controller');
+  assert.deepEqual(binding.subjects, [{ kind: 'ServiceAccount', name: 'polyon-rcc-backend', namespace: 'polyon-rcc' }]);
+  const resources = role.rules.flatMap((r) => r.resources);
+  for (const forbidden of ['pods/exec', 'pods/attach', 'roles', 'rolebindings', 'serviceaccounts', 'namespaces', '*']) assert.ok(!resources.includes(forbidden), forbidden);
+  const secretsRule = role.rules.find((r) => r.resources.includes('secrets'));
+  assert.ok(!secretsRule.verbs.includes('list') && !secretsRule.verbs.includes('watch'), 'backend must not enumerate secrets');
+  assert.ok(!agentDocs.some((d) => d.kind === 'ClusterRoleBinding' && d.subjects?.some((s) => s.name === 'polyon-rcc-backend')));
+});
+
+test('NetworkPolicies: default deny; gateway ingress only from backend; egress DNS, MCP and public 443 only', () => {
+  const deny = byKind('NetworkPolicy', 'agent-default-deny');
+  assert.deepEqual(deny.spec.podSelector, {});
+  assert.deepEqual(deny.spec.policyTypes.sort(), ['Egress', 'Ingress']);
+  const ingress = byKind('NetworkPolicy', 'agent-gateway-ingress');
+  assert.equal(ingress.spec.ingress.length, 1);
+  assert.equal(ingress.spec.ingress[0].from[0].podSelector.matchLabels['app.kubernetes.io/name'], 'polyon-rcc-backend');
+  assert.deepEqual(ingress.spec.ingress[0].ports, [{ protocol: 'TCP', port: 18789 }]);
+  const egress = byKind('NetworkPolicy', 'agent-gateway-egress').spec.egress;
+  const ports = egress.flatMap((e) => e.ports.map((p) => p.port)).sort((a, b) => a - b);
+  assert.deepEqual([...new Set(ports)], [53, 443, 8090]);
+  const external = egress.find((e) => e.to.some((t) => t.ipBlock));
+  const except = external.to[0].ipBlock.except;
+  for (const cidr of ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16']) assert.ok(except.includes(cidr), `gateways must not reach ${cidr}`);
+  const mcpIngress = byKind('NetworkPolicy', 'agent-mcp-ingress');
+  assert.equal(mcpIngress.spec.ingress[0].from[0].podSelector.matchLabels['app.kubernetes.io/name'], 'openclaw-gateway');
+});
+
+test('MCP deployment: restricted, keys via Secret volume, no write-capable env', () => {
+  const d = byKind('Deployment', 'rcc-ops-mcp');
+  const c = d.spec.template.spec.containers[0];
+  assert.equal(c.securityContext.allowPrivilegeEscalation, false);
+  assert.equal(c.securityContext.readOnlyRootFilesystem, true);
+  assert.equal(d.spec.template.spec.volumes[0].secret.secretName, 'polyon-rcc-ai-agent-keys');
+  assert.ok(!c.env.some((e) => e.value && /key/i.test(e.name) && !/_FILE$/.test(e.name)), 'keys are files, not env values');
+});
+
+test('backend wiring: agent API mounted, keys from mounted secret, nginx streams /api/agent/ and never proxies /internal/agent/', () => {
+  const server = read('backend/opensphere-console-backend/server.js');
+  assert.match(server, /agentApi\.handleInternal\(req, res\)/);
+  assert.match(server, /agentApi\.handle\(req, res\)/);
+  assert.match(server, /AGENT_MCP_MASTER_KEY_FILE/);
+  const dockerfile = read('backend/opensphere-console-backend/Dockerfile');
+  for (const mod of ['agent-api.js', 'agent-runtime.js', 'agent-openclaw.js', 'agent-internal-signature.js']) assert.match(dockerfile, new RegExp(mod.replace('.', '\\.')));
+  const nginx = read('nginx/rcc.conf.template');
+  assert.match(nginx, /location \^~ \/api\/agent\/ \{[\s\S]*?proxy_buffering off;/);
+  assert.doesNotMatch(nginx, /location[^\n]*\/internal\/agent/);
+  const cc1 = read('deploy/rcc/rcc-cc1.yaml');
+  assert.match(cc1, /AGENT_NAMESPACE/);
+  assert.match(cc1, /polyon-rcc-ai-agent-keys/);
+});
+
+test('the agent never writes Kubernetes outside its runtime namespace; proposals go through governed change', () => {
+  const api = read('backend/opensphere-console-backend/agent-api.js');
+  assert.doesNotMatch(api, /k8sRequest\(/, 'agent API has no direct Kubernetes client');
+  assert.match(api, /consumerId: 'rcc-agent-k8s'/);
+  const mcp = read('backend/rcc-ops-mcp/server.js') + read('backend/rcc-ops-mcp/tools.js');
+  assert.doesNotMatch(mcp, /method: '(POST|PUT|PATCH|DELETE)',\s*headers: \{ authorization: `Bearer \$\{token\}`/);
+  assert.doesNotMatch(mcp, /node-agent|nodeAgent/);
+  const migration = read('backend/supabase/migrations/0035_rcc_ai_agent.sql');
+  for (const table of ['agent_session', 'agent_message', 'agent_tool_call', 'agent_proposal', 'agent_usage', 'agent_audit_event', 'agent_user_setting', 'agent_policy', 'agent_runtime']) {
+    assert.match(migration, new RegExp(`alter table console\\.${table}\\s+enable row level security`, 'i'), `${table} has RLS`);
+  }
+  assert.match(migration, /agent_purge_expired/);
+  assert.doesNotMatch(migration, /api_key\s+text/i, 'no API key column in Supabase');
+});
+
+test('legacy OAA is removed', () => {
+  for (const rel of [
+    'src/app/os/os-oaa-agent.ts', 'src/app/pages/admin-oaa.ts', 'backend/opensphere-console-oaa-gateway', 'backend/oaa-governed-adapter',
+  ]) assert.equal(exists(rel), false, `${rel} must be deleted`);
+  const server = read('backend/opensphere-console-backend/server.js');
+  assert.doesNotMatch(server, /\/api\/oaa/);
+  assert.doesNotMatch(server, /\bOAA_[A-Z_]+/);
+  const routes = read('src/app/app.routes.ts');
+  assert.doesNotMatch(routes, /path: 'oaa'/);
+  assert.match(routes, /path: 'agent'/);
+  const capability = read('src/app/core/manage-capability.service.ts');
+  assert.doesNotMatch(capability, /\/api\/oaa/);
+  assert.match(capability, /\/api\/agent\/health/);
+  for (const nginxFile of ['nginx/rcc.conf.template', 'nginx/default.conf.template']) assert.doesNotMatch(read(nginxFile), /\/api\/oaa/);
+  const shell = read('src/app/os/os-shell.ts');
+  assert.match(shell, /<os-agent-chat \/>/);
+  assert.doesNotMatch(shell, /os-oaa-agent/);
+});
+
+test('Manual API still served: seed relocated, packaged in the image and routed by nginx', () => {
+  assert.ok(exists('backend/manual-seeds/opensphere-core-manuals.json'));
+  const seed = JSON.parse(read('backend/manual-seeds/opensphere-core-manuals.json'));
+  assert.ok(seed && typeof seed === 'object');
+  const dockerfile = read('backend/opensphere-console-backend/Dockerfile');
+  assert.match(dockerfile, /COPY manual-seeds\/opensphere-core-manuals\.json/);
+  const server = read('backend/opensphere-console-backend/server.js');
+  assert.match(server, /'manual-seeds', 'opensphere-core-manuals\.json'/);
+  assert.match(read('nginx/rcc.conf.template'), /\/api\/manual\//);
+  assert.match(read('nginx/default.conf.template'), /\/api\/manual/);
+  const pkg = JSON.parse(read('package.json'));
+  assert.match(pkg.scripts['manual:seed'], /backend\/manual-seeds/);
+});
+
+test('header chat only renders after a successful /api/agent/health and separates evidence from proposals', () => {
+  const chat = read('src/app/os/os-agent-chat.ts');
+  assert.match(chat, /@if \(agent\.health\(\); as health\)/);
+  assert.match(chat, /LLM 키 미설정/);
+  assert.match(chat, /근거/);
+  assert.match(chat, /변경 제안/);
+  assert.doesNotMatch(chat, /\[innerHTML\]|bypassSecurityTrust/);
+  const service = read('src/app/core/agent.service.ts');
+  assert.match(service, /'\/api\/agent\/health'/);
+  assert.match(service, /if \(!response\.ok\) \{\s*this\.health\.set\(null\)/);
+  const admin = read('src/app/pages/admin-agent.ts');
+  assert.match(admin, /clrPassword/);
+  assert.doesNotMatch(admin, /apiKey\s*\}\}/, 'the key is never rendered');
+  assert.match(read('src/app/pages/my-info.ts'), /\/api\/agent\/retention|setRetention/);
+});

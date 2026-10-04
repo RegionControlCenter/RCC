@@ -32,13 +32,13 @@ test('all Console management surfaces share task context, status and filtering c
   const admins = read('src', 'app', 'pages', 'console-admins.ts');
   const roles = read('src', 'app', 'pages', 'admin-roles.ts');
   const extensions = read('src', 'app', 'pages', 'admin-plugins.ts');
-  const oaa = read('src', 'app', 'pages', 'admin-oaa.ts');
+  const agent = read('src', 'app', 'pages', 'admin-agent.ts');
   const observability = read('src', 'app', 'pages', 'admin-observability.ts');
   const notifications = read('src', 'app', 'pages', 'admin-notifications.ts');
   const audit = read('src', 'app', 'pages', 'admin-audit.ts');
   assert.match(styles, /\.manage-status-rail/);
   assert.match(styles, /\.manage-toolbar/);
-  for (const source of [catalog, apis, admins, roles, extensions, oaa, observability, notifications, audit]) {
+  for (const source of [catalog, apis, admins, roles, extensions, agent, observability, notifications, audit]) {
     assert.match(source, /manage-status-rail/);
   }
   assert.match(catalog, /Catalog 검색/);
@@ -80,13 +80,14 @@ test('DUPA active runtime depends on Supabase audit and never ships legacy data 
   assert.doesNotMatch(deployment, /BACKBONE_PG_|BACKBONE_S3_/);
 });
 
-test('OAA runs in the Console namespace and HIS remains the telemetry owner', () => {
-  const gateway = read('backend', 'opensphere-console-oaa-gateway', 'server.js');
+test('legacy OAA is retired; Manual is served by the Backend and HIS remains the telemetry owner', () => {
   const nginx = read('nginx', 'default.conf.template');
   const plan = read('docs', 'PLAN-CONSOLE-PLATFORM-CONTROL-PLANE-V2-2026-07-22.md');
-  assert.match(gateway, /const OAA_NAMESPACE = process\.env\.OAA_NAMESPACE \|\| 'opensphere-console'/);
-  assert.doesNotMatch(gateway, /BACKBONE_NS/);
-  assert.match(nginx, /opensphere-console-oaa-gateway\.opensphere-console\.svc\.cluster\.local/);
+  assert.equal(fs.existsSync(path.join(root, 'backend', 'opensphere-console-oaa-gateway')), false);
+  assert.doesNotMatch(nginx, /opensphere-console-oaa-gateway/);
+  assert.doesNotMatch(nginx, /location \/api\/oaa\//);
+  assert.match(nginx, /location \/api\/manual\/ \{\n\s+set \$console_backend_upstream opensphere-console-backend/);
+  assert.match(nginx, /location \^~ \/api\/agent\/ \{[\s\S]{0,400}proxy_buffering off/);
   assert.match(plan, /Binding이 없어도 bootstrap·진단·연결 복구 화면은 동작/);
   assert.match(plan, /Console은 Prometheus\/Operator\/CRD\/retention\/scrape\/Alertmanager를 설치·구성·운영하지 않는다/);
 });
