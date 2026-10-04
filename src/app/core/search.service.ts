@@ -43,7 +43,14 @@ export class SearchService {
   private readonly featureForPath: Readonly<Record<string, ManageFeature>> = {
     '/manage/extensions': 'extensions',
     '/manage/cli': 'cli',
-    '/manage/agent': 'agent',
+    '/manage/openclaw': 'agent',
+    '/manage/openclaw/llm': 'agent',
+    '/manage/openclaw/gateways': 'agent',
+    '/manage/openclaw/system': 'agent',
+    '/manage/openclaw/skills': 'agent',
+    '/manage/openclaw/activity': 'agent',
+    '/manage/openclaw/retention': 'agent',
+    '/manage/openclaw/version': 'agent',
     '/manage/observability': 'observability',
     '/manage/catalog': 'catalog',
     '/manage/apis': 'apis',
@@ -72,7 +79,7 @@ export class SearchService {
     { label: '역할/권한(RBAC)', sublabel: 'Identity', path: '/manage/roles', kind: 'result' },
     { label: '콘솔 관리자 온보딩', sublabel: 'Identity', path: '/manage/console-admins', kind: 'result' },
     { label: 'AI 에이전트 대화', sublabel: 'AI Agent · 대화', path: '/agent', kind: 'result' },
-    { label: 'AI 에이전트 관리', sublabel: 'AI Agent · 관리', path: '/manage/agent', kind: 'result' },
+    { label: 'OpenClaw 관리', sublabel: 'AI Agent · 관리', path: '/manage/openclaw', kind: 'result' },
     { label: 'Platform Support Profile', sublabel: '플랫폼 수명주기 · PFS 설치 준비', path: '/manage/platform-readiness', kind: 'result' },
   ];
 
@@ -94,7 +101,14 @@ export class SearchService {
     { label: 'Console CLI', sublabel: '관리 · 자산 및 확장', path: '/manage/cli', kind: 'page' },
     { label: 'Extensions', sublabel: '관리 · 자산 및 확장', path: '/manage/extensions', kind: 'page' },
     { label: 'AI 에이전트 대화', sublabel: 'AI 에이전트 · 대화', path: '/agent', kind: 'page' },
-    { label: 'AI 에이전트 관리', sublabel: '관리 · 플랫폼 제어', path: '/manage/agent', kind: 'page' },
+    { label: 'OpenClaw 관리 · 개요', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw', kind: 'page' },
+    { label: 'LLM · API 키', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/llm', kind: 'page' },
+    { label: '게이트웨이(사용자별)', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/gateways', kind: 'page' },
+    { label: '시스템 에이전트', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/system', kind: 'page' },
+    { label: '스킬 · 도구', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/skills', kind: 'page' },
+    { label: '세션 · 사용량 · 감사', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/activity', kind: 'page' },
+    { label: '에이전트 보존 정책', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/retention', kind: 'page' },
+    { label: 'OpenClaw 버전 · 상태', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/version', kind: 'page' },
     { label: '플랫폼 준비 상태', sublabel: '관리 · 플랫폼 수명주기', path: '/manage/platform-readiness', kind: 'page' },
   ];
 

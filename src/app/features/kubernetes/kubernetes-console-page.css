@@ -193,6 +193,9 @@ polyon-kubernetes-console .card .label { margin: 3px 4px 3px 0; }
 .os-iconbtn { border: 0; background: transparent; cursor: pointer; padding: 5px; border-radius: 3px; display: inline-flex; color: var(--os-brand-500); }
 .os-iconbtn:hover { background: rgba(76,111,255,0.10); }
 .os-iconbtn-danger { color: var(--os-danger); }
+.os-ask-ai { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 3px 9px; border: 1px solid var(--os-brand-500); border-radius: 3px; background: transparent; color: var(--os-brand-500); font-size: 0.75rem; cursor: pointer; }
+.os-ask-ai:hover { background: rgba(76,111,255,0.10); }
+.os-ask-ai .os-ic { width: 16px; height: 16px; }
 .os-iconbtn-danger:hover { background: rgba(194,29,0,0.10); }
 .os-ic { width: 18px; height: 18px; fill: currentColor; display: block; }
 

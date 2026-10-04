@@ -9,7 +9,7 @@
 | 항목 | 결정 |
 |---|---|
 | 격리 | **사용자마다 별도 OpenClaw 게이트웨이**(Deployment + Service + ConfigMap + Secret)를 백엔드가 필요할 때 생성하고, 유휴 시 0으로 축소합니다. |
-| LLM | 외부 API. 관리자가 `/manage/agent`에서 공급자·Base URL(https 허용 목록)·모델·API 키를 나중에 설정/교체합니다. 키가 없으면 모든 것이 배포되며 `LLM 키 미설정` 상태를 보여 줍니다. |
+| LLM | 외부 API. 관리자가 **관리 → OpenClaw 관리 → LLM · API 키**(`/manage/openclaw/llm`)에서 공급자·Base URL(https 허용 목록)·모델·API 키를 나중에 설정/교체합니다. 키가 없으면 모든 것이 배포되며 `LLM 키 미설정` 상태를 보여 줍니다. |
 | 쓰기 | **Kubernetes 변경 제안만** 가능합니다. 제안은 기존 Gitea 변경 통제(2인 승인, 기존 reconciler)로 PR이 됩니다. 직접 k8s 쓰기, 노드 에이전트 작업, exec/셸/브라우저/웹/cron 도구는 없습니다. |
 | 저장 | 대화, 메시지, 도구 호출 근거, 제안, 사용량, 감사, 사용자 설정은 Supabase(`console.agent_*`, RLS)에 저장합니다. 보관 기간은 사용자별로 설정하며 관리자 기본값과 최대값을 따릅니다. 매시간 예약 정리가 실행됩니다. |
 | 권한 | `console.agent.use`(대화), `console.agent.admin`(설정, AAL2), `console.agent.approve`(제안 승인, AAL2, 2인 규칙) |
@@ -85,7 +85,7 @@ Browser ──(Supabase JWT, AAL)──▶ nginx /api/agent/* ──▶ Console 
 ## 4. LLM 키를 나중에 설정하는 방법
 
 1. `console.agent.admin` 권한이 있는 관리자로 로그인하고 **내 정보 → 보안**에서 TOTP 추가 인증(AAL2)을 완료합니다.
-2. **관리 → 플랫폼 제어 → AI 에이전트**(`/manage/agent`) → **LLM · API 키** 탭으로 이동합니다.
+2. **관리 → OpenClaw 관리 → LLM · API 키**(`/manage/openclaw/llm`)로 이동합니다.
 3. **공급자와 모델(먼저 저장)**: 공급자 프리셋(openai, anthropic, google, xai, deepseek, openrouter, mistral, openai-compatible)을 고르고 모델 ID를 입력한 뒤 저장합니다. Base URL은 https여야 하고 호스트가 `AGENT_LLM_ALLOWED_HOSTS`에 있어야 합니다. 다른 호스트를 쓰려면 먼저 rcc-cc1.yaml의 허용 목록을 바꿉니다. CC1 기본 허용 목록은 모든 프리셋 호스트(`api.openai.com`, `api.anthropic.com`, `generativelanguage.googleapis.com`, `api.x.ai`, `api.deepseek.com`, `openrouter.ai`, `api.mistral.ai`)입니다. 화면은 허용 목록 밖의 Base URL이면 저장 버튼을 막고 이유를 표시합니다.
 4. **API 키**: 3단계가 저장된 뒤에만 입력란이 활성화됩니다(저장 전에는 백엔드도 `409 configure the LLM provider and model before setting the key`로 거부합니다). 키를 입력하고 저장합니다. 키는 Kubernetes Secret `polyon-rcc-agent/polyon-agent-llm`(`api-key`)에만 기록됩니다. Supabase에는 지문(`sha256:` 앞 16자리)과 변경자만 남습니다. API와 UI 어디에서도 키 원문을 다시 반환하지 않습니다.
 5. 교체할 때는 새 키를 같은 방법으로 저장합니다. `llm_revision`이 올라가므로 각 사용자 런타임은 다음 대화에서 새 설정으로 재적용됩니다. 키를 삭제하면 다시 `LLM 키 미설정` 상태가 됩니다.
@@ -94,7 +94,7 @@ CLI 대안(비상 시): `kubectl -n polyon-rcc-agent create secret generic polyo
 
 ## 5. 보관과 정리
 
-* 관리자: `/manage/agent` → **보관·정책**에서 기본 보관 기간(기본 30일), 최대 보관 기간(기본 90일), 유휴 축소 시간을 정합니다.
+* 관리자: **관리 → OpenClaw 관리 → 보존 정책**(`/manage/openclaw/retention`)에서 기본 보관 기간(기본 30일), 최대 보관 기간(기본 90일), 유휴 축소 시간을 정합니다.
 * 사용자: **내 정보 → AI 대화 보관**에서 1일부터 최대값까지 고를 수 있습니다. 비워 두면 기본값을 따릅니다.
 * 정리: 백엔드가 매시간 `console.agent_purge_expired()`를 호출합니다. 만료된 세션과 그에 딸린 메시지, 근거, 제안 기록을 지우고 감사 행을 남깁니다. 감사(`agent_audit_event`)는 append-only입니다. 관리자는 "지금 만료 대화 정리"로 즉시 실행할 수도 있습니다.
 * 사용자는 자기 대화를 바로 삭제할 수 있습니다.
@@ -124,7 +124,7 @@ CLI 대안(비상 시): `kubectl -n polyon-rcc-agent create secret generic polyo
   두 화면은 같은 대화를 공유한다. 대화 목록은 본인 것만 보이며 보관 기간이 지나면 자동 삭제된다.
 - Kubernetes 리소스 상세(Pod·Service 등)와 진단 카드, 알림 상세의 **에이전트에게 묻기**는 리소스 식별자와 상태만
   입력창에 미리 채운다(자동 전송 없음, YAML·비밀값은 넣지 않음).
-- 검색: "AI 에이전트 대화"(`/agent`)와 "AI 에이전트 관리"(`/manage/agent`)가 분리되어 있다.
+- 검색: "AI 에이전트 대화"(`/agent`)와 "OpenClaw 관리"(`/manage/openclaw`)가 분리되어 있다.
 
 ### 관리 → AI 에이전트 탭
 | 탭 | 내용 |
@@ -148,3 +148,23 @@ rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
   판정이 경고·위험·실패이면 RCC 알림(헤더 알림함, 감사 이벤트 `agent.system-check`)으로 표시된다.
 - 게이트웨이 로그 화면은 토큰·키·이메일·UUID를 가리고, 대화 본문이 담긴 줄은 제외한다.
 
+
+
+## OpenClaw 관리 메뉴 (관리 → OpenClaw 관리)
+
+| 화면 | 경로 | 내용 |
+|---|---|---|
+| 개요 | `/manage/openclaw` | 에이전트 플레인 상태, LLM, 게이트웨이, 시스템 점검 요약 |
+| LLM · API 키 | `/manage/openclaw/llm` | 공급자·모델 저장(1단계) → API 키 저장(2단계, 쓰기 전용·지문만 표시) |
+| 게이트웨이(사용자별) | `/manage/openclaw/gateways` | 사용자별 OpenClaw 게이트웨이 상태, 상세·로그, 시작/중지/재시작 |
+| 시스템 에이전트 | `/manage/openclaw/system` | 점검 주기, 지금 점검, 점검 보고서(보고서에서 "AI에게 물어보기") |
+| 스킬 · 도구 | `/manage/openclaw/skills` | rcc-ops MCP 읽기 전용 도구 허용 목록, RCC 운영 스킬 팩 |
+| 세션 · 사용량 · 감사 | `/manage/openclaw/activity` | 사용자별 사용량, 세션 메타데이터(내용 비공개), 변경 제안, 감사 로그 |
+| 보존 정책 | `/manage/openclaw/retention` | 대화 보관 기간, 유휴 축소, 점검 보고서 보관 기간, 만료 정리 |
+| 버전 · 상태 | `/manage/openclaw/version` | RCC 백엔드·OpenClaw·MCP·시스템 에이전트 이미지와 상태 |
+
+## AI 에이전트 호출 방법
+
+* 사이드바 **AI 에이전트**(`/agent`): 전체 화면 대화(대화 기록, 스트리밍, 근거·도구 호출, 변경 제안 카드).
+* 헤더 **AI 에이전트** 버튼: 현재 화면을 떠나지 않고 같은 대화를 오른쪽 패널로 엽니다.
+* 리소스 상세·알림·시스템 점검 보고서의 **AI에게 물어보기**: 해당 항목의 메타데이터를 문맥으로 채워 패널을 엽니다(자동 전송 없음).

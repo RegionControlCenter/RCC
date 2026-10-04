@@ -179,10 +179,23 @@ export const routes: Routes = [
       { path: 'backbone', redirectTo: 'data-identity', pathMatch: 'full' },
       // RCC AI Agent (per-user OpenClaw runtime). Data/audit authority is
       // Supabase; the agent can only propose Gitea change-control PRs.
-      {
-        path: 'agent',
+      // 관리 → OpenClaw 관리: RCC 내장 OpenClaw 에이전트. 하위 화면은 같은 컴포넌트가 data.section으로 그린다.
+      ...([
+        ['openclaw', 'overview'],
+        ['openclaw/llm', 'llm'],
+        ['openclaw/gateways', 'gateways'],
+        ['openclaw/system', 'system'],
+        ['openclaw/skills', 'skills'],
+        ['openclaw/activity', 'activity'],
+        ['openclaw/retention', 'retention'],
+        ['openclaw/version', 'version'],
+      ] as const).map(([path, section]) => ({
+        path,
         loadComponent: () => import('./pages/admin-agent').then((module) => module.AdminAgent),
-      },
+        data: { section },
+      })),
+      // 이전 주소 호환(/manage/agent → OpenClaw 관리 개요).
+      { path: 'agent', redirectTo: 'openclaw', pathMatch: 'full' },
       {
         path: 'observability',
         loadComponent: () => import('./pages/admin-observability').then((module) => module.AdminObservability),

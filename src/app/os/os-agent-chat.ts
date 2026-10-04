@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject, OnDestroy, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, OnDestroy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
@@ -13,7 +13,8 @@ import { OsPanel } from './os-panel';
  * RCC AI 에이전트 헤더 대화 (빠른 대화 패널).
  *
  * - `/api/agent/health`가 200일 때만 헤더 버튼을 렌더한다(미구성 CC에서는 완전히 숨김).
- * - 버튼은 아이콘 + "AI 에이전트" 라벨. 대화는 Clarity side panel(os-panel)로 연다.
+ * - 버튼은 아이콘 + "AI 에이전트" 라벨(매뉴얼 버튼과 같은 헤더 스타일). 대화는 Clarity side panel(os-panel)로 연다.
+ * - 각 화면의 "AI에게 물어보기"는 AgentChatStore.ask()로 이 패널을 문맥과 함께 연다.
  * - 대화 상태는 AgentChatStore(루트)에 있어 전체 화면 /agent와 같은 대화를 공유한다.
  * - 에이전트 출력은 텍스트 바인딩만 사용한다(os-agent-transcript, innerHTML 금지).
  */
@@ -22,20 +23,20 @@ import { OsPanel } from './os-panel';
   imports: [ClarityModule, FormsModule, RouterLink, CarbonIcon, OsPanel, OsAgentTranscript],
   template: `
     @if (agent.health(); as health) {
-      <button type="button" class="os-agent-trigger" (click)="toggle()" title="AI 에이전트" aria-label="AI 에이전트 대화 열기">
+      <button type="button" class="os-agent-trigger" [class.active]="store.panelOpen()" (click)="toggle()" title="AI 에이전트 — 빠른 대화" aria-label="AI 에이전트 빠른 대화 열기">
         <os-cicon [icon]="iconChat" [size]="18" />
         <span class="os-agent-trigger-label">AI 에이전트</span>
         @if (health.status === 'llm-key-missing') {
           <span class="os-agent-dot" aria-hidden="true"></span>
         }
       </button>
-      <os-panel [open]="open()" title="AI 에이전트" subtitle="읽기 전용 진단 · 변경은 PR 제안만" (closed)="open.set(false)">
+      <os-panel [open]="store.panelOpen()" title="AI 에이전트" subtitle="OpenClaw · 읽기 전용 진단 · 변경은 PR 제안만" (closed)="store.panelOpen.set(false)">
         @if (health.status === 'llm-key-missing') {
           <clr-alert clrAlertType="warning" [clrAlertClosable]="false">
             <clr-alert-item>
               <span class="alert-text">
                 <strong>LLM 키 미설정</strong> — 관리자가 LLM 공급자와 API 키를 설정하면 대화를 시작할 수 있습니다.
-                @if (health.permissions?.admin) { <a routerLink="/manage/agent" (click)="open.set(false)">AI 에이전트 관리로 이동</a> }
+                @if (health.permissions?.admin) { <a routerLink="/manage/openclaw/llm" (click)="store.panelOpen.set(false)">OpenClaw 관리 → LLM · API 키</a> }
               </span>
             </clr-alert-item>
           </clr-alert>
@@ -62,7 +63,7 @@ import { OsPanel } from './os-panel';
           @if (store.sessionId()) {
             <button type="button" class="btn btn-sm btn-link btn-danger" (click)="store.deleteCurrent()" [disabled]="store.busy()">이 대화 삭제</button>
           }
-          <a class="btn btn-sm btn-link" routerLink="/agent" (click)="open.set(false)">전체 화면</a>
+          <a class="btn btn-sm btn-link" routerLink="/agent" (click)="store.panelOpen.set(false)">전체 화면으로 열기</a>
           @if (store.runtimeState()) { <span class="label label-info">{{ store.runtimeLabel() }}</span> }
         </div>
 
@@ -100,13 +101,13 @@ import { OsPanel } from './os-panel';
         padding: 0 0.5rem;
         background: transparent;
         border: 0;
-        color: var(--os-header-ink);
+        color: #c7d0e8;
         cursor: pointer;
-        border-radius: var(--os-radius);
+        border-radius: 4px;
         font-size: 0.75rem;
         white-space: nowrap;
       }
-      .os-agent-trigger:hover { color: var(--os-canvas); }
+      .os-agent-trigger:hover, .os-agent-trigger.active { color: #fff; background: rgba(255, 255, 255, 0.08); }
       .os-agent-dot {
         position: absolute;
         inset-block-start: 0.4rem;
@@ -127,7 +128,6 @@ export class OsAgentChat implements OnDestroy {
   readonly agent = inject(AgentService);
   readonly store = inject(AgentChatStore);
   readonly iconChat = ChatBot16;
-  readonly open = signal(false);
   private readonly timer: number;
 
   constructor() {
@@ -141,7 +141,9 @@ export class OsAgentChat implements OnDestroy {
   }
 
   toggle(): void {
-    this.open.set(!this.open());
-    if (this.open()) void this.agent.probe();
+    // 전체 화면 대화를 보고 있을 때는 같은 대화를 패널로 겹쳐 열지 않는다.
+    if (this.store.onAgentPage()) { this.store.panelOpen.set(false); return; }
+    this.store.panelOpen.set(!this.store.panelOpen());
+    if (this.store.panelOpen()) { void this.agent.probe(); void this.store.loadSessions(); }
   }
 }

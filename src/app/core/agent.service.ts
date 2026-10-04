@@ -218,6 +218,21 @@ export interface AgentUsage {
   users: { userId: string; turns: number; inputTokens: number; outputTokens: number; totalTokens: number }[];
 }
 
+export interface AgentVersionView {
+  checkedAt: string;
+  configured: boolean;
+  namespace: string;
+  state: string;
+  backend: { version: string | null; image: string | null };
+  openclaw: { image: string; digest: string | null; controlUi: boolean; terminal: boolean; plugins: boolean };
+  mcp: { name: string; state: string; ready: number | null; replicas: number | null; image: string | null; error: string | null };
+  system: { name: string; enabled: boolean; state: string; ready: number | null; image: string | null; error: string | null };
+  gateways: { total: number; running: number; stopped: number } | null;
+  llm: { provider: string | null; model: string | null; revision: number; keyConfigured: boolean };
+  skills: { digest: string; items: Array<{ name: string; version: string; digest: string }> };
+  tools: { catalog: number; enabled: number };
+}
+
 export interface AgentAuditRow {
   id: number | string;
   at: string;
@@ -252,7 +267,18 @@ export class AgentService {
   /** Last observed health; `null` until probed. The header chat renders only when status is not 'unavailable'. */
   readonly health = signal<AgentHealth | null>(null);
 
-  async probe(): Promise<AgentHealth | null> {
+  private probing: Promise<AgentHealth | null> | null = null;
+  private probedAt = 0;
+
+  /** 여러 화면이 동시에 불러도 한 번만 요청하고 5초 안의 재호출은 마지막 결과를 쓴다. */
+  probe(force = false): Promise<AgentHealth | null> {
+    if (this.probing) return this.probing;
+    if (!force && this.probedAt && Date.now() - this.probedAt < 5000) return Promise.resolve(this.health());
+    this.probing = this.probeOnce().finally(() => { this.probing = null; this.probedAt = Date.now(); });
+    return this.probing;
+  }
+
+  private async probeOnce(): Promise<AgentHealth | null> {
     try {
       const response = await this.http.request('/api/agent/health');
       if (!response.ok) {
@@ -361,6 +387,12 @@ export class AgentService {
   }
   systemReport(id: string): Promise<AgentSystemReport> {
     return this.call(`/api/agent/admin/system/reports/${encodeURIComponent(id)}`);
+  }
+  version(): Promise<AgentVersionView> {
+    return this.call('/api/agent/admin/version');
+  }
+  saveReportRetention(reportRetentionDays: number): Promise<AgentSystemView> {
+    return this.call('/api/agent/admin/system', { method: 'PUT', body: JSON.stringify({ reportRetentionDays }) });
   }
   gateways(): Promise<AgentGateways> {
     return this.call('/api/agent/admin/gateways');

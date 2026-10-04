@@ -6,7 +6,7 @@ import { OsPageHeader } from '../os/os-page-header';
 import { OsPanel } from '../os/os-panel';
 import { NotificationService, OsNotification, OsSeverity } from '../core/notification.service';
 import { AgentService } from '../core/agent.service';
-import { buildAskPrompt } from '../core/agent-chat.store';
+import { AgentChatStore, buildAskPrompt } from '../core/agent-chat.store';
 
 /**
  * 알림 — 셸 단일 인박스를 "콘솔 관리" 섹션으로 흡수(정식 홈). 헤더 벨/드로어는 transient 표시,
@@ -189,7 +189,7 @@ import { buildAskPrompt } from '../core/agent-chat.store';
               <button class="btn btn-primary" (click)="go(n)">관련 화면으로 이동</button>
             }
             @if (agent.health()) {
-              <button class="btn btn-outline" (click)="askAgent(n)">에이전트에게 묻기</button>
+              <button class="btn btn-outline" (click)="askAgent(n)">AI에게 물어보기</button>
             }
           </section>
         }
@@ -257,6 +257,7 @@ export class AdminNotifications {
     });
   });
   private router = inject(Router);
+  private readonly chat = inject(AgentChatStore);
   readonly agent = inject(AgentService);
 
   constructor() {
@@ -311,7 +312,7 @@ export class AdminNotifications {
     const n = this.selected();
     return n ? `${n.source} · ${n.category || '일반'} · ${this.fmt(n.time)}` : '';
   }
-  /** "에이전트에게 묻기" — 알림 메타데이터(출처·분류·제목·심각도)만 문맥으로 /agent 입력창을 채운다. */
+  /** "AI에게 물어보기" — 알림 메타데이터(출처·분류·제목·심각도)만 문맥으로 헤더 대화 패널을 연다. */
   askAgent(n: OsNotification): void {
     this.close();
     const prompt = buildAskPrompt({
@@ -320,7 +321,7 @@ export class AdminNotifications {
       detail: [n.source, n.category, n.severity].filter(Boolean).join(' · '),
       question: '이 알림의 원인을 읽기 전용 도구로 확인하고 영향과 조치(필요하면 변경 제안)를 알려줘.',
     });
-    void this.router.navigate(['/agent'], { queryParams: { ask: prompt } });
+    this.chat.ask(prompt);
   }
 
   go(n: OsNotification, event?: Event): void {

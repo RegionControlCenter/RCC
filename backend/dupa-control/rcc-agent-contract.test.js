@@ -374,19 +374,29 @@ test('PHASE 1 chat UX: /agent page, sidebar entry, labelled header button, split
   assert.match(shell, /@if \(agent\.health\(\)\) \{\s*<a clrVerticalNavLink routerLink="\/agent"/, 'sidebar entry only when the agent answers health');
   const search = read('src/app/core/search.service.ts');
   assert.match(search, /label: 'AI 에이전트 대화'[^}]*path: '\/agent'/);
-  assert.match(search, /label: 'AI 에이전트 관리'[^}]*path: '\/manage\/agent'/);
+  assert.match(search, /label: 'OpenClaw 관리'[^}]*path: '\/manage\/openclaw'/);
+  assert.doesNotMatch(search, /'\/manage\/agent'/, 'search no longer points at the retired admin path');
   const detail = read('src/app/features/kubernetes/shared/resource-detail.component.ts');
-  assert.match(detail, /\*ngIf="agent\.health\(\)" title="에이전트에게 묻기"/);
-  assert.match(detail, /navigate\(\['\/agent'\], \{ queryParams: \{ ask: prompt \} \}\)/);
+  assert.match(detail, /class="os-ask-ai" \*ngIf="agent\.health\(\)"[^>]*aria-label="AI에게 물어보기"/);
+  assert.match(detail, /this\.chat\.ask\(prompt\)/, 'ask opens the header panel in place');
+  assert.match(store, /ask\(text: string\): void \{\s*this\.prefill\(text\);/);
+  assert.match(chat, /\[open\]="store\.panelOpen\(\)"/, 'panel state lives in the shared store');
+  assert.match(page, /<os-page-header title="AI 에이전트"/, '/agent uses the RCC page template');
+  assert.match(page, /class="manage-status-rail"/);
   assert.doesNotMatch(detail.slice(detail.indexOf('askAgent(detail'), detail.indexOf('/** C3 — 진단 카드')), /dump\(|draft\(\)/, 'ask context never carries YAML bodies');
-  assert.match(read('src/app/pages/admin-notifications.ts'), /에이전트에게 묻기/);
+  assert.match(read('src/app/pages/admin-notifications.ts'), /AI에게 물어보기/);
+  assert.match(read('src/app/pages/admin-agent.ts'), /askAboutReport\(rp\)">AI에게 물어보기</);
+  for (const f of ['src/app/os/os-agent-chat.ts', 'src/app/pages/agent-chat-page.ts', 'src/app/core/search.service.ts', 'src/app/core/manage-capability.service.ts']) {
+    assert.doesNotMatch(read(f), /\/manage\/agent\b/, `${f} links to /manage/openclaw`);
+  }
   assert.match(store, /export function buildAskPrompt/);
   assert.match(store, /slice\(0, ASK_MAX\)/, 'ask prompt is bounded');
 });
 
 test('PHASE 1 admin gateway tab: routes, masked logs, start/stop/restart, no conversation content', () => {
   const page = read('src/app/pages/admin-agent.ts');
-  assert.match(page, /select\('gateways'\)">게이트웨이</);
+  assert.match(page, /@case \('gateways'\)/);
+  assert.match(page, /\{ id: 'gateways', label: '게이트웨이\(사용자별\)', route: '\/manage\/openclaw\/gateways'/);
   assert.match(page, /gatewayAction\(r\.hash, 'start'\)/);
   assert.match(page, /gatewayAction\(r\.hash, 'restart'\)/);
   assert.match(page, /loadGatewayLogs/);
@@ -446,8 +456,8 @@ test('PHASE 1 system agent: fixed name, read-only, schedule in Supabase, migrati
   assert.ok(deploy.indexOf('0036_rcc_agent_phase1.sql') > deploy.indexOf('0035_rcc_ai_agent.sql'), '0036 follows 0035');
   assert.match(read('backend/opensphere-console-backend/server.js'), /actor_type: \['service', 'system'\]\.includes\(opts\.actorType\) \? opts\.actorType : 'human'/);
   const page = read('src/app/pages/admin-agent.ts');
-  assert.match(page, /select\('system'\)">시스템 에이전트</);
-  assert.match(page, /select\('tools'\)">스킬·도구</);
+  assert.match(page, /\{ id: 'system', label: '시스템 에이전트', route: '\/manage\/openclaw\/system'/);
+  assert.match(page, /\{ id: 'skills', label: '스킬 · 도구', route: '\/manage\/openclaw\/skills'/);
   assert.match(page, /runSystemCheck\(\)/);
 });
 
@@ -461,4 +471,21 @@ test('CC1 does not point the backend at a Beszel hub it does not run', () => {
   const cc2 = read('deploy/rcc/rcc.yaml');
   assert.match(cc2, /RCC_BESZEL_URL, value: "https:\/\/beszel\.cc2\.opl\.io\.kr"/);
   assert.match(cc2, /secretName: polyon-rcc-beszel-reader/);
+});
+
+test('OpenClaw 관리: admin menu group, eight real-data sections, version endpoint without secrets', () => {
+  const admin = read('src/app/pages/admin-layout.ts');
+  assert.match(admin, /id: 'openclaw',\s*label: 'OpenClaw 관리'/);
+  assert.doesNotMatch(admin, /label: 'AI 에이전트', route: '\/manage\/agent'/, 'old single entry under 플랫폼 제어 is gone');
+  const page = read('src/app/pages/admin-agent.ts');
+  for (const id of ['overview', 'llm', 'gateways', 'system', 'skills', 'activity', 'retention', 'version']) {
+    assert.match(page, new RegExp(`@case \\('${id}'\\)`), `${id} section renders`);
+  }
+  assert.match(page, /<os-page-header \[title\]="meta\(\)\.label" tag="OpenClaw 관리"/);
+  assert.match(page, /saveReportRetention/);
+  const api = read('backend/opensphere-console-backend/agent-api.js');
+  assert.match(api, /async function versionView\(actor\) \{\s*need\(actor, PERM_ADMIN\);/);
+  const body = api.slice(api.indexOf('async function versionView'), api.indexOf('async function versionView') + 4000);
+  assert.doesNotMatch(body, /apiKey:|token:|secret\b/i, 'version view carries no secret material');
+  assert.match(read('deploy/rcc/rcc-cc1.yaml'), /RCC_BACKEND_IMAGE, value: "__POLYON_RCC_BACKEND_IMAGE__"|name: RCC_BACKEND_IMAGE/);
 });

@@ -1,4 +1,5 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import {
   AgentEvidence,
   AgentProposal,
@@ -15,7 +16,7 @@ export interface ChatTurn {
   proposals: AgentProposal[];
 }
 
-/** "에이전트에게 묻기" 문맥(리소스/알림) — 프롬프트 텍스트만 만든다. 자동 전송하지 않는다. */
+/** "AI에게 물어보기" 문맥(리소스/알림) — 프롬프트 텍스트만 만든다. 자동 전송하지 않는다. */
 export interface AgentAskContext {
   kind?: string;
   namespace?: string;
@@ -45,6 +46,7 @@ export function buildAskPrompt(ctx: AgentAskContext): string {
 @Injectable({ providedIn: 'root' })
 export class AgentChatStore {
   readonly agent = inject(AgentService);
+  private readonly router = inject(Router);
 
   readonly busy = signal(false);
   readonly turns = signal<ChatTurn[]>([]);
@@ -52,6 +54,8 @@ export class AgentChatStore {
   readonly sessionId = signal<string | null>(null);
   readonly runtimeState = signal('');
   readonly error = signal('');
+  /** 헤더 빠른 대화 패널 열림 상태(어느 화면에서든 "AI에게 물어보기"로 연다). */
+  readonly panelOpen = signal(false);
   /** 텍스트 입력(ngModel 바인딩용 일반 필드). */
   draft = '';
   private controller: AbortController | null = null;
@@ -70,6 +74,21 @@ export class AgentChatStore {
     if (!value) return;
     if (!this.busy()) this.newChat();
     this.draft = value;
+  }
+
+  /**
+   * "AI에게 물어보기" — 현재 화면의 문맥으로 입력창을 채우고 헤더 대화 패널을 연다.
+   * 페이지를 떠나지 않으며 자동 전송하지 않는다(사용자가 확인 후 보내기).
+   */
+  ask(text: string): void {
+    this.prefill(text);
+    // 전체 화면 대화(/agent)에서는 같은 입력창이 이미 보이므로 패널을 겹쳐 열지 않는다.
+    if (!this.onAgentPage()) this.panelOpen.set(true);
+    void this.agent.probe();
+  }
+
+  onAgentPage(): boolean {
+    return this.router.url === '/agent' || this.router.url.startsWith('/agent?');
   }
 
   async loadSessions(): Promise<void> {

@@ -193,7 +193,6 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     ['platform-control', 'admin-platform-control', 'AdminPlatformControl'],
     ['data-identity', 'admin-data-identity', 'AdminDataIdentity'],
     ['change-control', 'admin-change-control', 'AdminChangeControl'],
-    ['agent', 'admin-agent', 'AdminAgent'],
     ['observability', 'admin-observability', 'AdminObservability'],
     ['notifications', 'admin-notifications', 'AdminNotifications'],
     ['external-channels', 'admin-external-channels', 'AdminExternalChannels'],
@@ -209,12 +208,17 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     );
   }
 
+  // OpenClaw 관리: 8개 하위 화면이 같은 lazy 컴포넌트를 data.section으로 공유하고, 이전 주소는 개요로 넘어간다.
+  assert.match(routes, /\['openclaw', 'overview'\][\s\S]*?\['openclaw\/version', 'version'\][\s\S]*?loadComponent: \(\) => import\('\.\/pages\/admin-agent'\)\.then\(\(module\) => module\.AdminAgent\),\s*data: \{ section \}/);
+  assert.match(routes, /\{ path: 'agent', redirectTo: 'openclaw', pathMatch: 'full' \}/);
+
   const groupIds = [...admin.matchAll(/\bid: '([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual(groupIds, [
     'bbss',
     'developer-tools',
     'console-access',
     'platform-control',
+    'openclaw',
     'operations-evidence',
     'kubernetes',
     'linux-hosts',
@@ -234,7 +238,14 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     '/manage/platform-control',
     '/manage/data-identity',
     '/manage/change-control',
-    '/manage/agent',
+    '/manage/openclaw',
+    '/manage/openclaw/llm',
+    '/manage/openclaw/gateways',
+    '/manage/openclaw/system',
+    '/manage/openclaw/skills',
+    '/manage/openclaw/activity',
+    '/manage/openclaw/retention',
+    '/manage/openclaw/version',
     '/manage/observability',
     '/manage/notifications',
     '/manage/external-channels',

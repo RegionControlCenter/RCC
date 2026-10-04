@@ -170,7 +170,7 @@ export class ManageCapabilityService {
         if (body.status === 'llm-key-missing') {
           return [probe.feature, {
             phase: 'not-configured', label: 'LLM 키 미설정',
-            detail: '관리자가 /manage/agent 에서 LLM 공급자와 API 키를 설정해야 대화를 시작할 수 있습니다.', observedAt,
+            detail: '관리자가 관리 → OpenClaw 관리 → LLM · API 키에서 LLM 공급자와 API 키를 설정해야 대화를 시작할 수 있습니다.', observedAt,
           }];
         }
         if (body.status === 'disabled') {

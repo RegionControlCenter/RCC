@@ -870,6 +870,35 @@ function createAgentApi({
     return { namespace: base.namespace, state: base.state, runtimes: base.runtimes.map(({ userId, ...r }) => r), runtimeError: base.runtimeError, mcp, tools: toolsView(base.policy) };
   }
 
+  /** OpenClaw 관리 → 버전·상태: component versions and health, metadata only. */
+  async function versionView(actor) {
+    need(actor, PERM_ADMIN);
+    const policy = await loadPolicy();
+    const pub = publicPolicy(policy);
+    const settle = (promise, fallback) => promise.catch((error) => ({ ...fallback, error: error?.msg || 'unreachable' }));
+    const [mcp, system, list] = await Promise.all([
+      settle(runtime.mcpStatus(), { state: 'unknown' }),
+      settle(runtime.detail(SYSTEM_HASH), { state: 'unknown' }),
+      runtime.list().catch(() => null),
+    ]);
+    const users = Array.isArray(list) ? list.filter((r) => r.hash !== SYSTEM_HASH) : [];
+    const gatewayImage = settings.image || agentOpenClaw.OPENCLAW_IMAGE_DEFAULT;
+    return {
+      checkedAt: new Date(now()).toISOString(),
+      configured,
+      namespace: settings.namespace,
+      state: llmState(policy),
+      backend: { version: env.APP_VERSION || null, image: env.RCC_BACKEND_IMAGE || null },
+      openclaw: { image: gatewayImage, digest: (/@(sha256:[0-9a-f]{64})$/.exec(gatewayImage) || [])[1] || null, controlUi: false, terminal: false, plugins: false },
+      mcp: { name: mcp.name || 'rcc-ops-mcp', state: mcp.state, ready: mcp.ready ?? null, replicas: mcp.replicas ?? null, image: mcp.image || null, error: mcp.error || null },
+      system: { name: runtimeName(SYSTEM_HASH), enabled: pub.system.enabled, state: system.state, ready: system.ready ?? null, image: system.image || null, error: system.error || null },
+      gateways: users.length === 0 && !list ? null : { total: users.length, running: users.filter((r) => r.replicas > 0 && r.ready > 0).length, stopped: users.filter((r) => r.replicas === 0).length },
+      llm: { provider: pub.llm.provider || null, model: pub.llm.model || null, revision: policy.llm_revision ?? 0, keyConfigured: (await keysView()).configured === true },
+      skills: { digest: skillPack.digest, items: skillPack.skills.map((sk) => ({ name: sk.name, version: sk.version, digest: sk.digest })) },
+      tools: { catalog: AGENT_TOOL_CATALOG.length, enabled: pub.enabledTools.length },
+    };
+  }
+
   async function adminRuntime(actor, hash, action) {
     need(actor, PERM_ADMIN); requireStepUp(actor);
     if (!/^[0-9a-f]{20}$/.test(hash)) throw httpError(400, 'invalid runtime id');
@@ -1129,6 +1158,7 @@ function createAgentApi({
       }
       if (p === `${ROUTE_PREFIX}/admin/overview` && m === 'GET') return send(res, 200, await overview(actor)), true;
       if (p === `${ROUTE_PREFIX}/admin/gateways` && m === 'GET') return send(res, 200, await gateways(actor)), true;
+      if (p === `${ROUTE_PREFIX}/admin/version` && m === 'GET') return send(res, 200, await versionView(actor)), true;
       if (p === `${ROUTE_PREFIX}/skills` && m === 'GET') { need(actor, PERM_ADMIN); return send(res, 200, skillsView(publicPolicy(await loadPolicy()))), true; }
       if (p === `${ROUTE_PREFIX}/skills` && m === 'PUT') return send(res, 200, await putSkills(actor, await readJson(req))), true;
       if (p === `${ROUTE_PREFIX}/admin/system` && m === 'GET') return send(res, 200, await systemView(actor)), true;

@@ -186,6 +186,8 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - { name: APP_VERSION, value: "0.1.0-cc1" }
+            # Shown in 관리 → OpenClaw 관리 → 버전 · 상태 (same image reference as above).
+            - { name: RCC_BACKEND_IMAGE, value: "__POLYON_RCC_BACKEND_IMAGE__" }
             - { name: AUTH_PROVIDER, value: supabase }
             - { name: RCC_AUTH_MODE, value: hybrid }
             - name: OKTA_ADMIN_EMAIL

@@ -10,7 +10,7 @@ RCC 모니터링·유지보수(이후 확장) 전용 에이전트로 최적화�
 | 사용자 대화는 사용자별 격리 | 사용자별 OpenClaw 게이트웨이(`agent-<hash>`), MCP 토큰 = HMAC(master, hash) |
 | 쓰기는 K8s 변경 PR만(Gitea, 2인 승인) | MCP 도구는 읽기 + `propose_change`만. 반영은 기존 reconciler |
 | 대화는 Supabase에 보관 기간과 함께 저장 | `console.agent_session/agent_message`(+retention purge) |
-| Control UI 쓰기·터미널·플러그인 노출 금지 | Control UI는 RCC에 노출하지 않는다. RCC 자체 화면만 제공(`/agent`, `/manage/agent`) |
+| Control UI 쓰기·터미널·플러그인 노출 금지 | Control UI는 RCC에 노출하지 않는다. RCC 자체 화면만 제공(`/agent`, `/manage/openclaw/*`) |
 | 관리자는 남의 대화 내용을 읽지 않는다 | 관리 API는 메타데이터(건수·시간·토큰·상태)만 반환. 게이트웨이 로그는 마스킹·대화 본문 제외 |
 
 ## 2. 아키텍처
@@ -29,7 +29,7 @@ rcc-ops-mcp (polyon-rcc-agent) ── K8s 읽기 SA + propose_change → Gitea P
 
 ## 3. 구성요소
 1. **채팅 UX(웹)** — 루트 스토어 `AgentChatStore`(대화 상태 단일화)를 헤더 패널과 전체 화면 `/agent`가 공유.
-   - 사이드바 "AI 에이전트"(health OK일 때), 헤더 아이콘에 글자 라벨, 검색은 "AI 에이전트 대화"(/agent)와 "AI 에이전트 관리"(/manage/agent)로 분리.
+   - 사이드바 "AI 에이전트"(health OK일 때), 헤더 아이콘에 글자 라벨, 검색은 "AI 에이전트 대화"(/agent)와 "OpenClaw 관리"(/manage/openclaw)로 분리. 관리 화면은 관리 → OpenClaw 관리 그룹(8개 하위 화면).
    - "에이전트에게 묻기": K8s 리소스 상세(Pod/Service 등 전 리소스)·진단 카드·알림 화면에서 `/agent?ask=<문맥>`으로 이동해 입력창을 미리 채운다(자동 전송하지 않음).
 2. **관리 → AI 에이전트 탭** — 개요 / LLM / 게이트웨이 / 시스템 에이전트 / 스킬·도구 / 세션·제안 / 사용량·감사 / 보관.
    - 게이트웨이: 사용자 게이트웨이 목록(해시만, 이메일 비노출), 상태·리소스·이미지·config digest, 정리된 설정(비밀값 제거),

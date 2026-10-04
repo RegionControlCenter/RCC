@@ -13,7 +13,7 @@ import { CodeEditorComponent } from './code-editor.component';
 import { LogViewerComponent } from './log-viewer.component';
 import { Router } from '@angular/router';
 import { AgentService } from '../../../core/agent.service';
-import { buildAskPrompt } from '../../../core/agent-chat.store';
+import { AgentChatStore, buildAskPrompt } from '../../../core/agent-chat.store';
 
 // 인라인 SVG 아이콘(material 계열 path) — 웹컴포넌트 의존 없이 안전한 아이콘 액션.
 const ICON = {
@@ -59,7 +59,7 @@ const ICON = {
       <button class="os-iconbtn" *ngIf="!readOnly && cordonable && !unschedulable()" title="Cordon (스케줄 차단)" aria-label="Cordon" (click)="cordon(true)"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.cordon"/></svg></button>
       <button class="os-iconbtn" *ngIf="!readOnly && cordonable && unschedulable()" title="Uncordon (스케줄 허용)" aria-label="Uncordon" (click)="cordon(false)"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.uncordon"/></svg></button>
       <button class="os-iconbtn os-iconbtn-danger" *ngIf="!readOnly && cordonable" title="Drain (파드 축출)" aria-label="Drain" (click)="drainOpen.set(true)"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.drain"/></svg></button>
-      <button class="os-iconbtn" *ngIf="agent.health()" title="에이전트에게 묻기" aria-label="에이전트에게 묻기" (click)="askAgent()"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.chat"/></svg></button>
+      <button class="os-ask-ai" *ngIf="agent.health()" title="이 리소스 문맥으로 AI 에이전트 대화 열기" aria-label="AI에게 물어보기" (click)="askAgent()"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.chat"/></svg><span>AI에게 물어보기</span></button>
       <button class="os-iconbtn" *ngIf="kind === 'Pod'" title="Logs" aria-label="Logs" (click)="openLogs()"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.logs"/></svg></button>
       <button class="os-iconbtn" *ngIf="!readOnly && kind === 'Pod'" title="Terminal (exec)" aria-label="Terminal" (click)="openExec()"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.terminal"/></svg></button>
       <button class="os-iconbtn os-iconbtn-danger" *ngIf="!readOnly" title="Delete" aria-label="Delete" (click)="deleteOpen.set(true)"><svg viewBox="0 0 24 24" class="os-ic"><path [attr.d]="ic.trash"/></svg></button>
@@ -193,8 +193,9 @@ export class ResourceDetailComponent implements OnInit {
 
   private k8s = inject(K8sService);
   private router = inject(Router);
-  /** AI 에이전트 health — 200일 때만 "에이전트에게 묻기" 노출. */
+  /** AI 에이전트 health — 200일 때만 "AI에게 물어보기" 노출. */
   readonly agent = inject(AgentService);
+  private readonly chat = inject(AgentChatStore);
   readonly ic = ICON;
   readonly obj = signal<any>(null);
   readonly loading = signal(true);
@@ -300,14 +301,14 @@ export class ResourceDetailComponent implements OnInit {
     });
   }
 
-  /** "에이전트에게 묻기" — 리소스 식별자(+상태·진단 요약)만 문맥으로 /agent 입력창을 채운다. 비밀값·YAML 본문은 넣지 않는다. */
+  /** "AI에게 물어보기" — 리소스 식별자(+상태·진단 요약)만 문맥으로 헤더 대화 패널을 연다(페이지 유지). 비밀값·YAML 본문은 넣지 않는다. */
   askAgent(detail?: string): void {
     const phase = this.obj()?.status?.phase;
     const prompt = buildAskPrompt({
       kind: this.kind, namespace: this.namespace || undefined, name: this.name,
       detail: [phase ? `상태 ${phase}` : '', detail || ''].filter(Boolean).join(' · ') || undefined,
     });
-    void this.router.navigate(['/agent'], { queryParams: { ask: prompt } });
+    this.chat.ask(prompt);
   }
 
   /** C3 — 진단 카드 액션 라우팅. logs=로그 열기(기존), explain=AI Phase0 스텁(write·LLM 0), navigate/editField=후속 단계 안내. */
