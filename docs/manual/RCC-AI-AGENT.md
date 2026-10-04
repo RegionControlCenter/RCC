@@ -138,7 +138,8 @@ CLI 대안(비상 시): `kubectl -n polyon-rcc-agent create secret generic polyo
 
 ### RCC 운영 스킬
 `backend/agent-skills/<이름>/SKILL.md`(버전 관리)에서 백엔드가 `polyon-rcc-agent/polyon-agent-skills` ConfigMap으로 게시하고,
-게이트웨이는 켠 스킬만 `/rcc-skills`에 읽기 전용으로 마운트한다. 스킬: rcc-architecture, rcc-health-check, rcc-pod-failure,
+게이트웨이는 켠 스킬만 `/rcc-skills`에 읽기 전용으로 마운트하고, 그 본문을 에이전트 지침(AGENTS.md)에 포함해 모델이 바로 따르게 한다
+(파일 읽기 도구는 계속 거부). 스킬: rcc-architecture, rcc-health-check, rcc-pod-failure,
 rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
 
 ### 시스템 에이전트

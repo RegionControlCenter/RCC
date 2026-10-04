@@ -189,6 +189,23 @@ const AGENTS_MD = `# PolyON RCC 운영 에이전트
 6. 한국어로, 간결하게 답합니다.
 `;
 
+function stripFrontmatter(text) {
+  return String(text || '').replace(/^---\n[\s\S]*?\n---\n/, '').trim();
+}
+
+/**
+ * AGENTS.md (bootstrap context) = base rules + the enabled RCC ops skills.
+ * skillDocs: [{ name, version, description, content }] from the repo pack.
+ */
+function buildAgentsMd(skillDocs = []) {
+  const docs = (Array.isArray(skillDocs) ? skillDocs : []).filter((d) => d && d.name && d.content);
+  if (!docs.length) return AGENTS_MD;
+  const parts = [AGENTS_MD.trimEnd(), '', '## RCC 운영 스킬 (저장소 버전, 읽기 전용)',
+    '아래 절차는 관리자가 켠 RCC 운영 스킬입니다. 해당 작업을 할 때 그대로 따르십시오. 파일로 다시 읽을 필요는 없습니다.'];
+  for (const d of docs) parts.push('', `### 스킬: ${d.name} (v${d.version || '0.0.0'})`, d.description ? `> ${d.description}` : '', stripFrontmatter(d.content));
+  return `${parts.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n')}\n`;
+}
+
 /**
  * The locked-down OpenClaw configuration for one user.
  *
@@ -206,7 +223,6 @@ function buildOpenClawConfig({
   // RCC ops skills visible to this gateway (OpenClaw agent allowlist). null =
   // no skills pack mounted (legacy); [] = mounted but none enabled.
   skills = null,
-  skillsDir = '/rcc-skills',
 }) {
   if (!subject) throw { code: 400, msg: 'subject is required' };
   const proxies = (Array.isArray(trustedProxyCidrs) ? trustedProxyCidrs : String(trustedProxyCidrs || '').split(','))
@@ -273,9 +289,9 @@ function buildOpenClawConfig({
       // No tools.profile: OpenClaw applies the profile as its own filter
       // layer and "minimal" would drop MCP tools before the allow list is
       // consulted. The allow list below is therefore the whole surface.
-      // skills_read/skills_search only read the mounted RCC skills pack
-      // (read-only ConfigMap); general fs tools stay denied.
-      allow: [...tools.map((id) => `${MCP_SERVER_NAME}__${id}`), ...(Array.isArray(skills) && skills.length ? ['skills_read', 'skills_search'] : [])],
+      // RCC skills are inlined into AGENTS.md (see buildAgentsMd): OpenClaw's
+      // skill loader needs the fs `read` tool, which stays denied.
+      allow: tools.map((id) => `${MCP_SERVER_NAME}__${id}`),
       deny: [...DENIED_TOOLS],
       elevated: { enabled: false },
       sessions: { visibility: 'self' },
@@ -309,8 +325,10 @@ function buildOpenClawConfig({
     },
   };
   if (Array.isArray(skills)) {
-    config.skills = { load: { extraDirs: [skillsDir], watch: false } };
-    config.agents.defaults.skills = [...skills];
+    // Empty OpenClaw skill allowlist: no bundled/loader skills in the prompt.
+    // The administrator-enabled RCC skills reach the model through AGENTS.md
+    // (bootstrap context), never through a readable filesystem path.
+    config.agents.defaults.skills = [];
   }
   if (llm) {
     config.models = {
@@ -391,6 +409,8 @@ function buildRuntimeManifests({
   resources = GATEWAY_RESOURCES_DEFAULT,
   // { configMap, items: [names], digest, mountPath } — RCC skills pack, read-only.
   skillsMount = null,
+  // Enabled skill documents inlined into AGENTS.md.
+  skillDocs = [],
 }) {
   const name = runtimeName(hash);
   if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(String(namespace || ''))) throw { code: 500, msg: 'invalid agent namespace' };
@@ -415,7 +435,7 @@ function buildRuntimeManifests({
   const configMap = {
     apiVersion: 'v1', kind: 'ConfigMap',
     metadata: { name: `${name}-config`, namespace, labels, annotations: { 'rcc.polyon.io/subject': String(subject) } },
-    data: { 'openclaw.json': configJson, 'AGENTS.md': AGENTS_MD },
+    data: { 'openclaw.json': configJson, 'AGENTS.md': buildAgentsMd(skillDocs) },
   };
   const deployment = {
     apiVersion: 'apps/v1', kind: 'Deployment',
@@ -529,6 +549,7 @@ module.exports = {
   LLM_APIS,
   DEFAULT_LLM_ALLOWED_HOSTS,
   AGENTS_MD,
+  buildAgentsMd,
   SYSTEM_SUBJECT,
   SYSTEM_RUNTIME_NAME,
   get SYSTEM_HASH() { return SYSTEM_HASH; },

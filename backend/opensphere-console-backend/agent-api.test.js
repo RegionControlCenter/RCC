@@ -493,9 +493,21 @@ test('skills pack: repo skills listed, admin-only toggle within the pack, gatewa
   assert.equal((await call(api, ALICE, 'POST', '/api/agent/chat', { message: 'hi' })).status, 200);
   const ensured = runtime.state.ensured.at(-1);
   assert.deepEqual(ensured.skills, ['rcc-health-check', 'rcc-architecture']);
-  assert.deepEqual(ensured.config.agents.defaults.skills, ['rcc-health-check', 'rcc-architecture']);
-  assert.deepEqual(ensured.config.skills.load.extraDirs, ['/rcc-skills']);
-  assert.ok(ensured.config.tools.allow.includes('skills_read'));
+  // Skills reach the model via AGENTS.md; OpenClaw's loader (needs fs read) stays off.
+  assert.deepEqual(ensured.config.agents.defaults.skills, []);
+  assert.equal(ensured.config.skills, undefined);
+  assert.ok(!ensured.config.tools.allow.some((t) => /^skills_/.test(t)));
+  const { buildRuntimeManifests, buildAgentsMd } = require('./agent-openclaw');
+  const pack = ensured.skillsPack;
+  const docs = pack.skills.filter((sk) => ensured.skills.includes(sk.name));
+  const md = buildAgentsMd(docs);
+  assert.match(md, /### 스킬: rcc-health-check \(v\d+\.\d+\.\d+\)/);
+  assert.match(md, /### 스킬: rcc-architecture/);
+  assert.doesNotMatch(md, /rcc-rollback-proposal \(v/, 'disabled skills are not inlined');
+  assert.doesNotMatch(md, /^---\nname:/m, 'frontmatter stripped');
+  const objs = buildRuntimeManifests({ namespace: 'polyon-rcc-agent', subject: ALICE.sub, hash: 'a'.repeat(20), image: `x@sha256:${'0'.repeat(64)}`, config: ensured.config, mcpToken: 't', skillsMount: { configMap: 'polyon-agent-skills', items: ensured.skills, digest: pack.digest }, skillDocs: docs });
+  const cm = (Array.isArray(objs) ? objs : Object.values(objs)).find((o) => o && o.kind === 'ConfigMap');
+  assert.equal(cm.data['AGENTS.md'], md);
   for (const denied of ['read', 'write', 'exec', 'group:fs']) assert.ok(ensured.config.tools.deny.includes(denied), denied);
 });
 
@@ -530,6 +542,10 @@ test('system agent: read-only gateway, scheduled/manual check stores a report an
   assert.ok(note, 'warn raises an RCC notification');
   assert.equal(note.opts.actorType, 'system');
   assert.equal(note.result, 'warning');
+  const sysAudit = rest.tables.agent_audit_event.find((a) => a.action === 'agent.system.check');
+  assert.ok(sysAudit, 'system check is audited');
+  assert.equal(sysAudit.result, 'ok', 'agent_audit_event.result only allows ok/denied/failed');
+  assert.equal(sysAudit.detail.status, 'warn');
   const view = await call(api, ADMIN, 'GET', '/api/agent/admin/system');
   assert.equal(view.status, 200);
   assert.equal(view.json.name, 'rcc-system-agent');
@@ -554,6 +570,18 @@ test('system agent cannot submit proposals even with a valid turn', async () => 
   const headers = signRequest(INTERNAL, { method: 'POST', path: '/internal/agent/proposals', userHash: SYSTEM_HASH, body });
   const res = await call(api, null, 'POST', '/internal/agent/proposals', body, headers);
   assert.equal(res.status, 403);
+});
+
+test('system report parsing keeps only the final report after tool-call narration', () => {
+  const { parseSystemReport } = require('./agent-api');
+  const text = "I'll start by loading the skill.\n\nGood progress.\n- `polyon-rcc`: raw note\n\n---\n\n**정기 헬스체크 결과**\n\n- [polyon-rcc] 정상\n- [polyon-rcc-data] auth 재시작 증가\n\nSTATUS: WARN";
+  const r = parseSystemReport(text);
+  assert.equal(r.status, 'warn');
+  assert.equal(r.summary, '정기 헬스체크 결과');
+  assert.deepEqual(r.findings, ['[polyon-rcc] 정상', '[polyon-rcc-data] auth 재시작 증가']);
+  const noRule = parseSystemReport('Let me check pods.\n전체적으로 정상입니다.\n- [polyon-rcc] 정상\nSTATUS: OK');
+  assert.equal(noRule.summary, '전체적으로 정상입니다.');
+  assert.deepEqual(noRule.findings, ['[polyon-rcc] 정상']);
 });
 
 test('system report parsing defaults to WARN when the status line is missing', () => {

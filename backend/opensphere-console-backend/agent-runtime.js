@@ -120,7 +120,8 @@ function createAgentRuntimeController({
       : null;
     if (skillsMount && skillsMount.items.length === 0) skillsMount = null;
     if (skillsMount) await apply(`${nsBase}/configmaps`, skillsConfigMap(namespace, skillsPack, { [LABEL_MANAGED]: MANAGED_BY }));
-    const manifests = buildRuntimeManifests({ namespace, subject, hash, image, config, llmRevision, llmSecretName, mcpToken, resources, replicas: 1, skillsMount });
+    const skillDocs = skillsMount ? skillsPack.skills.filter((s) => skillsMount.items.includes(s.name)) : [];
+    const manifests = buildRuntimeManifests({ namespace, subject, hash, image, config, llmRevision, llmSecretName, mcpToken, resources, replicas: 1, skillsMount, skillDocs });
     await apply(`${nsBase}/secrets`, manifests.secret);
     await apply(`${nsBase}/configmaps`, manifests.configMap);
     await apply(`${nsBase}/services`, manifests.service);

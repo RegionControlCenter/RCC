@@ -49,8 +49,8 @@ const SYSTEM_REPORT_STATUSES = Object.freeze(['ok', 'warn', 'critical', 'failed'
 const SYSTEM_CHECK_PROMPT = [
   '[RCC 시스템 점검] 예약된 읽기 전용 헬스체크입니다.',
   'rcc-health-check 스킬의 절차와 출력 형식을 따르십시오(필요하면 rcc-architecture, rcc-pod-failure, rcc-cert-disk-backup 스킬 참고).',
-  '대상 네임스페이스: polyon-rcc, polyon-rcc-data, polyon-rcc-change, polyon-rcc-agent.',
-  '변경 제안은 하지 마십시오. 발견 사항은 "- [네임스페이스] 내용" 목록으로 쓰고,',
+  '대상 네임스페이스: polyon-rcc, polyon-rcc-data, polyon-rcc-change. (polyon-rcc-agent는 격리되어 조회 대상이 아니며, 게이트웨이 상태는 관리 화면이 따로 봅니다. 미확인을 경고로 세지 마십시오.)',
+  '변경 제안은 하지 마십시오. 도구 조회 후 최종 보고만 한국어로 쓰십시오: 첫 줄은 한 문장 요약, 이어서 발견 사항은 "- [네임스페이스] 내용" 목록,',
   '마지막 줄은 반드시 STATUS: OK, STATUS: WARN, STATUS: CRITICAL 중 하나로 끝내십시오.',
 ].join('\n');
 
@@ -60,8 +60,24 @@ function parseSystemReport(text) {
   const m = /STATUS:\s*(OK|WARN|WARNING|CRITICAL)\b/i.exec(body.slice(-400)) || /STATUS:\s*(OK|WARN|WARNING|CRITICAL)\b/i.exec(body);
   const raw = m ? m[1].toUpperCase() : null;
   const status = raw === 'OK' ? 'ok' : raw === 'CRITICAL' ? 'critical' : raw ? 'warn' : 'warn';
-  const findings = body.split('\n').map((l) => l.trim()).filter((l) => /^[-*•]\s+/.test(l)).map((l) => l.replace(/^[-*•]\s+/, '').slice(0, 300)).slice(0, 30);
-  const summary = (body.split('\n').map((l) => l.trim()).find((l) => l && !/^#/.test(l) && !/^STATUS:/i.test(l)) || '').replace(/[*_`]/g, '').slice(0, 500);
+  // The model narrates between tool calls; the report is the last segment
+  // (after the last horizontal rule, else from the first "- [ns]" finding block).
+  const lines = body.split('\n').map((l) => l.trim());
+  const ruleAt = lines.reduce((at, l, i) => (/^(-{3,}|\*{3,}|_{3,})$/.test(l) ? i : at), -1);
+  const firstTagged = lines.findIndex((l) => /^[-*•]\s+\[/.test(l));
+  let start = ruleAt >= 0 ? ruleAt + 1 : 0;
+  if (ruleAt < 0 && firstTagged > 0) {
+    start = firstTagged;
+    while (start > 0 && lines[start - 1] && !/^[-*•]\s+/.test(lines[start - 1])) start -= 1; // include the lead paragraph
+  }
+  const final = lines.slice(start);
+  const bullets = final.filter((l) => /^[-*•]\s+/.test(l));
+  const tagged = bullets.filter((l) => /^[-*•]\s+\[/.test(l));
+  const findings = (tagged.length ? tagged : bullets).map((l) => l.replace(/^[-*•]\s+/, '').slice(0, 300)).slice(0, 30);
+  const isProse = (l) => l && !/^[-*•]\s+/.test(l) && !/^STATUS:/i.test(l) && !/^#+\s*$/.test(l);
+  const firstBullet = final.findIndex((l) => /^[-*•]\s+/.test(l));
+  const lead = firstBullet > 0 ? final.slice(0, firstBullet).filter(isProse).at(-1) : null;
+  const summary = (lead || final.find(isProse) || '').replace(/^#+\s*/, '').replace(/[*_`]/g, '').slice(0, 500);
   return { status, findings, summary, parsed: Boolean(raw) };
 }
 
@@ -311,7 +327,7 @@ function createAgentApi({
       enabledTools: isSystem ? pub.enabledTools.filter((id) => SYSTEM_TOOL_IDS.includes(id)) : pub.enabledTools,
       skills,
     });
-    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? skillPack.digest : 'noskills'}`;
+    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? `${skillPack.digest}/${skills.join(',')}` : 'noskills'}`;
     const [row, current] = await Promise.all([runtimeRow(actor.sub), runtime.status(hash)]);
     if (current.state === 'ready' && row?.config_digest === digest) {
       return { ...current, url: runtime.serviceUrl(hash), hash };
@@ -1023,7 +1039,7 @@ function createAgentApi({
         .catch((error) => log({ level: 'warn', msg: 'system check notification failed', error: error?.msg || String(error) }));
     }
     await restRequest('agent_system_report', { method: 'PATCH', query: `id=eq.${id}`, body: { ...finished, notified }, prefer: 'return=minimal' });
-    await audit(null, 'agent.system.check', runtimeName(SYSTEM_HASH), finished.status, { reportId: id, trigger, notified }, 'system');
+    await audit(null, 'agent.system.check', runtimeName(SYSTEM_HASH), finished.status === 'failed' ? 'failed' : 'ok', { reportId: id, trigger, notified, status: finished.status }, 'system');
   }
 
   async function systemTick() {

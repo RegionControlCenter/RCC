@@ -36,8 +36,9 @@ rcc-ops-mcp (polyon-rcc-agent) ── K8s 읽기 SA + propose_change → Gitea P
      허용 도구, MCP 상태, 최근 로그(마스킹, 최대 200줄), 시작(scale 1)·중지(scale 0)·재시작(rollout).
 3. **RCC 운영 스킬 팩** — `backend/agent-skills/<name>/SKILL.md`(저장소 버전 관리, frontmatter `version`, 백엔드 이미지에 포함).
    백엔드가 공용 ConfigMap `polyon-rcc-agent/polyon-agent-skills`로 게시하고, 각 게이트웨이는 켠 스킬만 `/rcc-skills`에 **읽기 전용** 마운트
-   (`skills.load.extraDirs`). OpenClaw `agents.defaults.skills` 허용 목록 = 관리자가 켠 스킬. `skills_read`/`skills_search`만 허용하고
-   일반 fs·exec 도구는 계속 거부. 스킬 팩 digest가 바뀌면 게이트웨이가 다음 대화에서 갱신된다.
+   (버전 산출물·롤링 기준). 모델에는 켠 스킬 본문을 게이트웨이 `AGENTS.md`(부트스트랩 컨텍스트)에 넣어 전달한다.
+   OpenClaw 스킬 로더는 fs `read` 도구가 필요하므로 쓰지 않는다(`agents.defaults.skills=[]`, `read`/`group:fs`/exec 거부 유지;
+   CC1 실측: `skills_read`는 존재하지 않는 도구로 무시됨). 스킬 팩 digest가 바뀌면 게이트웨이가 다음 대화에서 갱신된다.
    스킬: rcc-architecture, rcc-health-check, rcc-pod-failure, rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
 4. **시스템 에이전트** — 상시 1개 게이트웨이 `polyon-rcc-agent/rcc-system-agent`(사용자 게이트웨이와 같은 매니페스트 빌더,
    주체 = 고정 시스템 UUID). 도구는 읽기 전용만(`propose_change` 제외: 설정·MCP toolFilter에서 빠지고, 백엔드도 시스템 턴의 제안을 403으로 거부).
