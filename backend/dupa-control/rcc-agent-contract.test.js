@@ -323,3 +323,16 @@ test('LLM tab saves provider/model before the key and explains failures in Korea
   const api = read('backend/opensphere-console-backend/agent-api.js');
   assert.match(api, /if \(!policy\.llm_provider \|\| !policy\.llm_model\) throw httpError\(409/);
 });
+
+test('Gitea webhooks may reach the backend, and only from the Gitea pod', () => {
+  const docs = yaml.loadAll(read('deploy/rcc/rcc-cc1.yaml').replace(/__[A-Z_]+__/g, 'x')).filter(Boolean);
+  const np = docs.find((d) => d.kind === 'NetworkPolicy' && d.metadata?.name === 'polyon-rcc-backend-ingress');
+  const gitea = np.spec.ingress.filter((rule) => rule.from.some((peer) => peer.namespaceSelector?.matchLabels?.['kubernetes.io/metadata.name'] === 'polyon-rcc-change'));
+  assert.equal(gitea.length, 1);
+  assert.deepEqual(gitea[0].from, [{
+    namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'polyon-rcc-change' } },
+    podSelector: { matchLabels: { app: 'polyon-gitea', 'polyon.io/component': 'gitea' } },
+  }], 'namespace AND pod selector in one peer (not two peers)');
+  assert.deepEqual(gitea[0].ports, [{ protocol: 'TCP', port: 8080 }]);
+  for (const rule of np.spec.ingress) for (const peer of rule.from) assert.ok(peer.podSelector, 'every backend ingress peer names a pod');
+});

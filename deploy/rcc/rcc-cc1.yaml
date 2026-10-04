@@ -607,3 +607,15 @@ spec:
               app.kubernetes.io/name: rcc-ops-mcp
       ports:
         - { protocol: TCP, port: 8080 }
+    # Gitea -> /api/platform/gitea/webhook (HMAC-signed with the webhook
+    # secret). Without it PR merge/close never reaches change_execution.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: polyon-rcc-change
+          podSelector:
+            matchLabels:
+              app: polyon-gitea
+              polyon.io/component: gitea
+      ports:
+        - { protocol: TCP, port: 8080 }
