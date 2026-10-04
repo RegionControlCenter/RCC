@@ -215,13 +215,15 @@ spec:
             # and refuses the heartbeat route entirely when it is absent or
             # malformed, so an unenrolled cluster cannot accept host reports.
             - { name: RCC_AGENT_KEYS_FILE, value: /etc/rcc/agent-keys/agent-keys.json }
-            # Server-side, read-only Beszel integration. The browser receives
-            # projected metrics only; the PocketBase credential stays in this
-            # backend-only Secret volume and must authenticate with role
-            # `readonly` or the adapter refuses to start.
-            - { name: RCC_BESZEL_URL, value: "https://beszel.cc1.opl.io.kr" }
-            - { name: RCC_BESZEL_CONFIG_FILE, value: /etc/rcc/beszel/config.json }
-            - { name: RCC_BESZEL_TIMEOUT_MS, value: "8000" }
+            # Beszel host metrics are NOT configured on CC1: there is no Beszel
+            # hub here (no beszel-system namespace, no beszel.cc1 ingress) and
+            # no `readonly` reader. Without RCC_BESZEL_URL/RCC_BESZEL_CONFIG_FILE
+            # the backend logs "not configured" and only the host Metrics
+            # endpoint answers 503. To enable later: deploy the hub
+            # (deploy/his/beszel), enrol the CC1 host agent, provision the
+            # reader (provision-rcc-reader.mjs, binding cc1/<node>), create
+            # Secret polyon-rcc-beszel-reader and restore the env + volume as
+            # in rcc.yaml (CC2).
             # BBSS live availability reads only these three owned namespaces.
             # The API projects bounded health/capacity evidence and exposes no
             # Secret, raw Kubernetes object or mutable operation.
@@ -288,7 +290,6 @@ spec:
             capabilities: { drop: ["ALL"] }
           volumeMounts:
             - { name: rcc-agent-keys, mountPath: /etc/rcc/agent-keys, readOnly: true }
-            - { name: rcc-beszel-reader, mountPath: /etc/rcc/beszel, readOnly: true }
             - { name: rcc-maintenance-key, mountPath: /etc/rcc/maintenance, readOnly: true }
             - { name: rcc-ai-agent-keys, mountPath: /etc/rcc/ai-agent, readOnly: true }
       volumes:
@@ -313,12 +314,6 @@ spec:
             # Decimal on purpose: 288 == 0o440 (owner+group read, no write, no
             # exec). A leading-zero literal is octal under YAML 1.1 and decimal
             # under YAML 1.2, so the ambiguity is avoided entirely.
-            defaultMode: 288
-        - name: rcc-beszel-reader
-          secret:
-            secretName: polyon-rcc-beszel-reader
-            optional: true
-            # 288 == 0o440. The backend validates this file again before use.
             defaultMode: 288
 ---
 apiVersion: v1

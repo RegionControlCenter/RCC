@@ -450,3 +450,15 @@ test('PHASE 1 system agent: fixed name, read-only, schedule in Supabase, migrati
   assert.match(page, /select\('tools'\)">스킬·도구</);
   assert.match(page, /runSystemCheck\(\)/);
 });
+
+test('CC1 does not point the backend at a Beszel hub it does not run', () => {
+  const cc1 = read('deploy/rcc/rcc-cc1.yaml');
+  // No hub/reader on CC1: configuring the source only produced a startup error.
+  const live = cc1.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
+  assert.doesNotMatch(live, /name: RCC_BESZEL_URL|name: RCC_BESZEL_CONFIG_FILE|secretName: polyon-rcc-beszel-reader|mountPath: \/etc\/rcc\/beszel/);
+  assert.doesNotMatch(read('deploy/rcc/deploy-cc1.sh'), /polyon-rcc-beszel-reader/);
+  // CC2 keeps its reviewed TLS origin and backend-only reader Secret.
+  const cc2 = read('deploy/rcc/rcc.yaml');
+  assert.match(cc2, /RCC_BESZEL_URL, value: "https:\/\/beszel\.cc2\.opl\.io\.kr"/);
+  assert.match(cc2, /secretName: polyon-rcc-beszel-reader/);
+});
