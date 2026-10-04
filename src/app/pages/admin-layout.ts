@@ -274,7 +274,7 @@ export class AdminLayout {
         { label: '제어 평면', route: '/manage/platform-control' },
         { label: '데이터 및 신원', route: '/manage/data-identity' },
         { label: '변경 통제', route: '/manage/change-control', feature: 'giteaChange' },
-        { label: 'OAA', route: '/manage/oaa', feature: 'oaa' },
+        { label: 'AI 에이전트', route: '/manage/agent', feature: 'agent' },
         { label: 'HIS Observability', route: '/manage/observability', feature: 'observability' },
       ],
     },

@@ -43,7 +43,7 @@ export class SearchService {
   private readonly featureForPath: Readonly<Record<string, ManageFeature>> = {
     '/manage/extensions': 'extensions',
     '/manage/cli': 'cli',
-    '/manage/oaa': 'oaa',
+    '/manage/agent': 'agent',
     '/manage/observability': 'observability',
     '/manage/catalog': 'catalog',
     '/manage/apis': 'apis',
@@ -71,7 +71,7 @@ export class SearchService {
     { label: 'Extensions 관리', sublabel: 'Console', path: '/manage/extensions', kind: 'result' },
     { label: '역할/권한(RBAC)', sublabel: 'Identity', path: '/manage/roles', kind: 'result' },
     { label: '콘솔 관리자 온보딩', sublabel: 'Identity', path: '/manage/console-admins', kind: 'result' },
-    { label: 'OAA Gateway 관리', sublabel: 'OAA · Platform Foundation', path: '/manage/oaa', kind: 'result' },
+    { label: 'AI 에이전트 관리', sublabel: 'AI Agent · Platform Control', path: '/manage/agent', kind: 'result' },
     { label: 'Platform Support Profile', sublabel: '플랫폼 수명주기 · PFS 설치 준비', path: '/manage/platform-readiness', kind: 'result' },
   ];
 
@@ -92,7 +92,7 @@ export class SearchService {
     { label: 'APIs', sublabel: '관리 · 자산 및 확장', path: '/manage/apis', kind: 'page' },
     { label: 'Console CLI', sublabel: '관리 · 자산 및 확장', path: '/manage/cli', kind: 'page' },
     { label: 'Extensions', sublabel: '관리 · 자산 및 확장', path: '/manage/extensions', kind: 'page' },
-    { label: 'OAA Gateway', sublabel: '관리 · 플랫폼 기반', path: '/manage/oaa', kind: 'page' },
+    { label: 'AI 에이전트', sublabel: '관리 · 플랫폼 제어', path: '/manage/agent', kind: 'page' },
     { label: '플랫폼 준비 상태', sublabel: '관리 · 플랫폼 수명주기', path: '/manage/platform-readiness', kind: 'page' },
   ];
 

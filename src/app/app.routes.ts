@@ -90,7 +90,7 @@ export const routes: Routes = [
     canActivate: [authenticatedGuard],
     data: { pluginId: 'linux-host-manager' },
   },
-  // Manual — Main Shell 네이티브 페이지(subShell/plugin/Consumer 아님). OAA Manual Registry
+  // Manual — Main Shell 네이티브 페이지(subShell/plugin/Consumer 아님). Console Manual Registry
   // (/api/manual/*)를 ManualService로 직접 소비. 딥링크 `/manual?doc=<sourceId>`.
   { path: 'manual', component: ManualPage, canActivate: [authenticatedGuard] },
   // Containers 섹션은 DUPA subShell(shell-template)로 이전됨 → 네이티브 라우트 제거. /p/shell-template 로 진입.
@@ -171,11 +171,11 @@ export const routes: Routes = [
       // Permanent compatibility path. Preserve old bookmarks without exposing
       // the former screen in current Console navigation.
       { path: 'backbone', redirectTo: 'data-identity', pathMatch: 'full' },
-      // OAA Core is Main Shell native; its data/audit authority is Supabase and
-      // every applied operation follows the Gitea declarative change chain.
+      // RCC AI Agent (per-user OpenClaw runtime). Data/audit authority is
+      // Supabase; the agent can only propose Gitea change-control PRs.
       {
-        path: 'oaa',
-        loadComponent: () => import('./pages/admin-oaa').then((module) => module.AdminOaa),
+        path: 'agent',
+        loadComponent: () => import('./pages/admin-agent').then((module) => module.AdminAgent),
       },
       {
         path: 'observability',

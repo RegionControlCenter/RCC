@@ -1,0 +1,359 @@
+import { Injectable, inject, signal } from '@angular/core';
+import { AuthService } from './auth.service';
+import { HttpService } from './http.service';
+
+/**
+ * RCC AI Agent client (per-user OpenClaw runtime behind `/api/agent/*`).
+ *
+ * The browser never talks to an agent gateway directly: the Console Backend
+ * resolves the caller's own runtime and forwards the turn with trusted-proxy
+ * identity. The LLM API key is never returned by the API; only its fingerprint.
+ */
+export type AgentHealthStatus = 'ok' | 'llm-key-missing' | 'disabled' | 'unavailable';
+
+export interface AgentHealth {
+  status: AgentHealthStatus;
+  label?: string | null;
+  reason?: string;
+  llm?: { configured: boolean; provider: string | null; model: string | null };
+  runtime?: { state: string; busy: boolean };
+  tools?: string[];
+  permissions?: { use: boolean; admin: boolean; approve: boolean };
+}
+
+export interface AgentSessionSummary {
+  id: string;
+  title?: string;
+  user_id?: string;
+  message_count: number;
+  created_at: string;
+  last_message_at: string | null;
+}
+
+export interface AgentEvidence {
+  id?: string;
+  tool: string;
+  ok: boolean;
+  summary: string;
+  arguments?: unknown;
+  resultDigest?: string;
+}
+
+export interface AgentProposal {
+  id: string;
+  title: string;
+  operation?: string;
+  target?: string;
+  status: string;
+  requestId?: string | null;
+  pullRequest?: { number: number | null; url: string | null };
+  error?: string;
+}
+
+export interface AgentProposalRow {
+  id: string;
+  message_id?: string | null;
+  user_id?: string;
+  title: string;
+  reason?: string;
+  operation: string;
+  kind: string;
+  namespace: string;
+  name: string;
+  status: string;
+  change_request_id: string | null;
+  pull_url: string | null;
+  pull_number: number | null;
+  error: string | null;
+  created_at: string;
+}
+
+export interface AgentRetention {
+  retentionDays: number | null;
+  effectiveDays: number;
+  defaultDays: number;
+  maxDays: number;
+}
+
+export interface AgentLlmView {
+  configured: boolean;
+  provider: string | null;
+  api: string | null;
+  baseUrl: string | null;
+  model: string | null;
+  keyFingerprint: string | null;
+  revision: number;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export interface AgentPolicy {
+  enabled: boolean;
+  defaultRetentionDays: number;
+  maxRetentionDays: number;
+  idleMinutes: number;
+  enabledTools: string[];
+  llm: AgentLlmView;
+  updatedAt: string | null;
+}
+
+export interface AgentKeysView {
+  configured: boolean;
+  state: string;
+  label: string | null;
+  fingerprint: string | null;
+  secretPresent: boolean;
+  provider: string | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export interface AgentRuntimeRow {
+  name: string;
+  hash: string | null;
+  replicas: number;
+  ready: number;
+  userId: string | null;
+  lastActiveAt: string | null;
+  busy: boolean;
+  createdAt: string | null;
+}
+
+export interface AgentOverview {
+  configured: boolean;
+  namespace: string;
+  state: string;
+  policy: AgentPolicy;
+  keys: AgentKeysView;
+  allowedHosts: string[];
+  runtimes: AgentRuntimeRow[];
+  runtimeError: string | null;
+}
+
+export interface AgentToolView {
+  tools: { id: string; kind: string; title: string; description: string; enabled: boolean }[];
+  deniedAlways: string[];
+}
+
+export interface AgentUsage {
+  scope: string;
+  days: number;
+  totals: { turns: number; inputTokens: number; outputTokens: number; totalTokens: number };
+  users: { userId: string; turns: number; inputTokens: number; outputTokens: number; totalTokens: number }[];
+}
+
+export interface AgentAuditRow {
+  id: number | string;
+  at: string;
+  actor_id: string | null;
+  actor_kind: string;
+  subject_id: string | null;
+  action: string;
+  target: string;
+  result: string;
+}
+
+export type AgentStreamEvent =
+  | { type: 'session'; sessionId: string; messageId: string }
+  | { type: 'runtime'; state: string }
+  | { type: 'delta'; text: string }
+  | { type: 'evidence'; evidence: AgentEvidence }
+  | { type: 'proposal'; proposal: AgentProposal }
+  | { type: 'error'; error: string; state?: string | null }
+  | { type: 'done'; status: string };
+
+export class AgentApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+@Injectable({ providedIn: 'root' })
+export class AgentService {
+  private readonly http = inject(HttpService);
+  private readonly auth = inject(AuthService);
+
+  /** Last observed health; `null` until probed. The header chat renders only when status is not 'unavailable'. */
+  readonly health = signal<AgentHealth | null>(null);
+
+  async probe(): Promise<AgentHealth | null> {
+    try {
+      const response = await this.http.request('/api/agent/health');
+      if (!response.ok) {
+        this.health.set(null);
+        return null;
+      }
+      const body = (await response.json()) as AgentHealth;
+      this.health.set(body);
+      return body;
+    } catch {
+      this.health.set(null);
+      return null;
+    }
+  }
+
+  private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers);
+    if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+    const response = await this.http.request(path, { ...init, headers });
+    if (response.status === 204) return null as T;
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new AgentApiError(response.status, String(body?.error || `HTTP ${response.status}`));
+    return body as T;
+  }
+
+  sessions(scope: 'me' | 'all' = 'me'): Promise<AgentSessionSummary[]> {
+    return this.call(`/api/agent/sessions${scope === 'all' ? '?scope=all' : ''}`);
+  }
+  session(id: string): Promise<{
+    session: AgentSessionSummary;
+    messages: { id: string; role: string; content: string; status: string; created_at: string }[];
+    evidence: { id: string; message_id: string; tool: string; ok: boolean; summary: string; created_at: string }[];
+    proposals: AgentProposalRow[];
+  }> {
+    return this.call(`/api/agent/sessions/${encodeURIComponent(id)}`);
+  }
+  deleteSession(id: string): Promise<null> {
+    return this.call(`/api/agent/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+  proposals(scope: 'me' | 'all' = 'me'): Promise<AgentProposalRow[]> {
+    return this.call(`/api/agent/proposals${scope === 'all' ? '?scope=all' : ''}`);
+  }
+  /** Second-person approval through the existing change-control flow (reason ≥ 8 chars, AAL2, creator ≠ approver). */
+  approveProposal(id: string, reason: string): Promise<{ merged?: boolean }> {
+    return this.call(`/api/agent/proposals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ reason }) });
+  }
+  runtime(action: 'start' | 'stop'): Promise<unknown> {
+    return this.call('/api/agent/runtime', { method: 'POST', body: JSON.stringify({ action }) });
+  }
+  retention(): Promise<AgentRetention> {
+    return this.call('/api/agent/retention');
+  }
+  setRetention(retentionDays: number | null): Promise<AgentRetention> {
+    return this.call('/api/agent/retention', { method: 'PUT', body: JSON.stringify({ retentionDays }) });
+  }
+
+  // ── administration (console.agent.admin, AAL2 on writes) ──
+  overview(): Promise<AgentOverview> {
+    return this.call('/api/agent/admin/overview');
+  }
+  models(): Promise<{ presets: Record<string, { api: string; baseUrl: string }>; current: AgentLlmView; allowedHosts: string[] }> {
+    return this.call('/api/agent/models');
+  }
+  saveModels(body: { provider: string; api?: string; baseUrl?: string; model: string }): Promise<AgentLlmView> {
+    return this.call('/api/agent/models', { method: 'PUT', body: JSON.stringify(body) });
+  }
+  keys(): Promise<AgentKeysView> {
+    return this.call('/api/agent/keys');
+  }
+  /** Write-only: the key is sent once and only its fingerprint ever comes back. */
+  saveKey(apiKey: string): Promise<AgentKeysView> {
+    return this.call('/api/agent/keys', { method: 'PUT', body: JSON.stringify({ apiKey }) });
+  }
+  deleteKey(): Promise<AgentKeysView> {
+    return this.call('/api/agent/keys', { method: 'DELETE' });
+  }
+  tools(): Promise<AgentToolView> {
+    return this.call('/api/agent/tools');
+  }
+  saveTools(enabled: string[]): Promise<AgentToolView> {
+    return this.call('/api/agent/tools', { method: 'PUT', body: JSON.stringify({ enabled }) });
+  }
+  saveConfig(body: Partial<Pick<AgentPolicy, 'enabled' | 'idleMinutes' | 'defaultRetentionDays' | 'maxRetentionDays'>>): Promise<AgentPolicy> {
+    return this.call('/api/agent/config', { method: 'PUT', body: JSON.stringify(body) });
+  }
+  usage(days = 30): Promise<AgentUsage> {
+    return this.call(`/api/agent/usage?days=${days}`);
+  }
+  audit(limit = 100): Promise<AgentAuditRow[]> {
+    return this.call(`/api/agent/audit?limit=${limit}`);
+  }
+  adminRuntime(hash: string, action: 'stop' | 'delete'): Promise<unknown> {
+    return this.call(`/api/agent/admin/runtimes/${encodeURIComponent(hash)}/${action}`, { method: 'POST', body: '{}' });
+  }
+  purgeNow(): Promise<{ sessionsDeleted: number; usersAffected: number }> {
+    return this.call('/api/agent/admin/purge', { method: 'POST', body: '{}' });
+  }
+
+  /**
+   * Streams one chat turn. Uses fetch directly (not HttpService) because a turn
+   * can legitimately exceed the 15 s request timeout; the caller owns abort.
+   */
+  async chat(message: string, sessionId: string | null, signal: AbortSignal, onEvent: (event: AgentStreamEvent) => void): Promise<void> {
+    const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'text/event-stream' });
+    const token = this.auth.token();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    headers.set('X-OS-Correlation-ID', crypto.randomUUID());
+    headers.set('X-OS-Idempotency-Key', crypto.randomUUID());
+    const response = await fetch('/api/agent/chat', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ message, sessionId }),
+      signal,
+      credentials: 'same-origin',
+    });
+    if (!response.ok || !response.body) {
+      const body = await response.json().catch(() => ({}));
+      throw new AgentApiError(response.status, String(body?.error || `HTTP ${response.status}`));
+    }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let index: number;
+      while ((index = buffer.indexOf('\n\n')) >= 0) {
+        const block = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        const parsed = parseSseBlock(block);
+        if (parsed) onEvent(parsed);
+      }
+    }
+  }
+}
+
+export function parseSseBlock(block: string): AgentStreamEvent | null {
+  let event = 'message';
+  const data: string[] = [];
+  for (const line of block.split('\n')) {
+    if (line.startsWith('event:')) event = line.slice(6).trim();
+    else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+  }
+  if (!data.length) return null;
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(data.join('\n'));
+  } catch {
+    return null;
+  }
+  switch (event) {
+    case 'session':
+      return { type: 'session', sessionId: String(payload['sessionId']), messageId: String(payload['messageId']) };
+    case 'runtime':
+      return { type: 'runtime', state: String(payload['state'] || '') };
+    case 'delta':
+      return { type: 'delta', text: String(payload['text'] || '') };
+    case 'evidence':
+      return { type: 'evidence', evidence: payload as unknown as AgentEvidence };
+    case 'proposal':
+      return { type: 'proposal', proposal: payload as unknown as AgentProposal };
+    case 'error':
+      return { type: 'error', error: String(payload['error'] || ''), state: (payload['state'] as string) ?? null };
+    case 'done':
+      return { type: 'done', status: String(payload['status'] || '') };
+    default:
+      return null;
+  }
+}
+
+/** Only Gitea/https PR links are rendered as anchors. */
+export function safePullUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url, window.location.origin);
+    return parsed.protocol === 'https:' || parsed.origin === window.location.origin ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}

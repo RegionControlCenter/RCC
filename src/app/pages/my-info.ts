@@ -5,10 +5,11 @@ import { ClarityModule } from '@clr/angular';
 import { AuthService, TotpEnrollment } from '../core/auth.service';
 import { HttpService } from '../core/http.service';
 import { ManageCapabilityService } from '../core/manage-capability.service';
+import { AgentRetention, AgentService } from '../core/agent.service';
 import { PerspectiveService } from '../core/perspective.service';
 import { OsPanel } from '../os/os-panel';
 
-type ProfileTab = 'details' | 'access' | 'resources' | 'credentials' | 'security' | 'activity';
+type ProfileTab = 'details' | 'access' | 'resources' | 'credentials' | 'security' | 'agent' | 'activity';
 
 interface IdUser {
   id: string;
@@ -437,6 +438,38 @@ interface AuditEvent {
           </clr-tab-content>
         </clr-tab>
 
+        @if (agent.health()) {
+          <clr-tab>
+            <button clrTabLink (click)="selectTab('agent')">AI 대화 보관</button>
+            <clr-tab-content *clrIfActive="tab() === 'agent'">
+              <section class="tab-section">
+                <h2>AI 에이전트 대화 보관 기간</h2>
+                <p class="section-lead">
+                  내 AI 에이전트 대화(메시지·근거·제안 기록)는 Supabase에 저장되며, 보관 기간이 지나면 예약 정리 작업이 자동으로 삭제합니다.
+                  관리자가 정한 최대 기간을 넘길 수 없습니다.
+                </p>
+                @if (agentRetention(); as r) {
+                  <dl class="kv-list security-list">
+                    <div><dt>현재 적용 기간</dt><dd>{{ r.effectiveDays }}일</dd></div>
+                    <div><dt>관리자 기본값</dt><dd>{{ r.defaultDays }}일</dd></div>
+                    <div><dt>관리자 최대값</dt><dd>{{ r.maxDays }}일</dd></div>
+                  </dl>
+                  <form clrForm clrLayout="vertical" (ngSubmit)="saveAgentRetention()">
+                    <clr-input-container>
+                      <label>내 보관 기간(일)</label>
+                      <input clrInput type="number" name="agent-retention" min="1" [max]="r.maxDays" [(ngModel)]="agentRetentionInput" placeholder="비우면 관리자 기본값 사용">
+                      <clr-control-helper>1–{{ r.maxDays }}일. 비우면 관리자 기본값({{ r.defaultDays }}일)을 따릅니다.</clr-control-helper>
+                    </clr-input-container>
+                    <button class="btn btn-sm btn-primary" type="submit" [disabled]="busy()">저장</button>
+                  </form>
+                } @else {
+                  <p class="section-lead">보관 설정을 불러오는 중입니다.</p>
+                }
+              </section>
+            </clr-tab-content>
+          </clr-tab>
+        }
+
         <clr-tab>
           <button clrTabLink (click)="selectTab('activity')">활동</button>
           <clr-tab-content *clrIfActive="tab() === 'activity'">
@@ -618,6 +651,7 @@ export class MyInfo {
   readonly psp = inject(PerspectiveService);
   private readonly http = inject(HttpService);
   readonly capabilities = inject(ManageCapabilityService);
+  readonly agent = inject(AgentService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
 
@@ -645,6 +679,8 @@ export class MyInfo {
   readonly passwordError = signal('');
   readonly totpEnrollment = signal<TotpEnrollment | null>(null);
   readonly totpState = signal<'loading' | 'verified' | 'none' | 'error'>('loading');
+  readonly agentRetention = signal<AgentRetention | null>(null);
+  agentRetentionInput: number | null = null;
 
   edit = { displayName: '', email: '', reason: '' };
   tokenLabel = '';
@@ -699,6 +735,9 @@ export class MyInfo {
       }
     });
     void this.refresh();
+    void this.agent.probe().then((health) => {
+      if (health && this.tab() === 'agent') void this.loadAgentRetention();
+    });
   }
 
   selectTab(tab: ProfileTab): void {
@@ -708,6 +747,31 @@ export class MyInfo {
     if (tab === 'credentials') void this.loadCredentials();
     if (tab === 'activity') void this.loadActivity();
     if (tab === 'security') void this.loadMfaState();
+    if (tab === 'agent') void this.loadAgentRetention();
+  }
+
+  async loadAgentRetention(): Promise<void> {
+    try {
+      const retention = await this.agent.retention();
+      this.agentRetention.set(retention);
+      this.agentRetentionInput = retention.retentionDays;
+    } catch (error) {
+      this.message.set({ type: 'danger', text: `AI 대화 보관 설정을 불러오지 못했습니다: ${(error as Error).message}` });
+    }
+  }
+
+  async saveAgentRetention(): Promise<void> {
+    this.busy.set(true);
+    try {
+      const raw = this.agentRetentionInput;
+      const value = raw === null || raw === undefined || String(raw) === '' ? null : Number(raw);
+      this.agentRetention.set(await this.agent.setRetention(value));
+      this.message.set({ type: 'success', text: 'AI 대화 보관 기간을 저장했습니다.' });
+    } catch (error) {
+      this.message.set({ type: 'danger', text: `저장하지 못했습니다: ${(error as Error).message}` });
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   async refresh(): Promise<void> {
@@ -1097,6 +1161,6 @@ export class MyInfo {
   }
 
   private validTab(tab: string): tab is ProfileTab {
-    return ['details', 'access', 'resources', 'credentials', 'security', 'activity'].includes(tab);
+    return ['details', 'access', 'resources', 'credentials', 'security', 'agent', 'activity'].includes(tab);
   }
 }

@@ -1,7 +1,7 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { HttpService } from './http.service';
 
-export type ManageFeature = 'extensions' | 'cli' | 'oaa' | 'observability'
+export type ManageFeature = 'extensions' | 'cli' | 'agent' | 'observability'
   | 'catalog' | 'apis' | 'beszel' | 'giteaChange' | 'externalChannels';
 export type ManageFeaturePhase =
   | 'checking'
@@ -25,7 +25,7 @@ interface FeatureProbe {
 const PROBES: readonly FeatureProbe[] = [
   { feature: 'extensions', path: '/api/admin/plugins/catalog' },
   { feature: 'cli', path: '/api/cli/index.json' },
-  { feature: 'oaa', path: '/api/oaa/health' },
+  { feature: 'agent', path: '/api/agent/health' },
   { feature: 'observability', path: '/api/admin/observability/status' },
   { feature: 'catalog', path: '/api/catalog/entities?limit=1' },
   { feature: 'apis', path: '/api/catalog/entities?filter=kind=api&limit=1' },
@@ -47,10 +47,10 @@ const INITIAL_STATE: Readonly<Record<ManageFeature, ManageFeatureState>> = Objec
     detail: 'CLI 배포 인덱스를 확인하고 있습니다.',
     observedAt: '',
   },
-  oaa: {
+  agent: {
     phase: 'checking',
     label: '확인 중',
-    detail: 'OAA Gateway를 확인하고 있습니다.',
+    detail: 'AI 에이전트 상태를 확인하고 있습니다.',
     observedAt: '',
   },
   observability: {
@@ -162,25 +162,22 @@ export class ManageCapabilityService {
         }
       }
 
-      if (probe.feature === 'oaa') {
-        const body = (await response
-          .clone()
-          .json()
-          .catch(() => ({}))) as {
+      if (probe.feature === 'agent') {
+        const body = (await response.clone().json().catch(() => ({}))) as {
           status?: string;
-          degraded?: boolean;
-          degradedReason?: string | null;
+          label?: string;
         };
-        if (body.degraded || (body.status && body.status !== 'ready')) {
-          return [
-            probe.feature,
-            {
-              phase: 'degraded',
-              label: '저하',
-              detail: body.degradedReason || body.status || 'OAA readiness가 저하되었습니다.',
-              observedAt,
-            },
-          ];
+        if (body.status === 'llm-key-missing') {
+          return [probe.feature, {
+            phase: 'not-configured', label: 'LLM 키 미설정',
+            detail: '관리자가 /manage/agent 에서 LLM 공급자와 API 키를 설정해야 대화를 시작할 수 있습니다.', observedAt,
+          }];
+        }
+        if (body.status === 'disabled') {
+          return [probe.feature, {
+            phase: 'restricted', label: '비활성',
+            detail: '관리자가 AI 에이전트를 비활성화했습니다.', observedAt,
+          }];
         }
       }
 
