@@ -43,7 +43,8 @@ function createK8sGet({ apiBase, tokenPath, fetchImpl = fetch }) {
     // GET only: this client has no way to express a write.
     const r = await fetchImpl(`${apiBase}${path}`, {
       method: 'GET',
-      headers: { authorization: `Bearer ${token}`, accept: text ? 'text/plain' : 'application/json' },
+      // The API server answers 406 to a bare 'text/plain' on pods/log (k3s v1.36).
+      headers: { authorization: `Bearer ${token}`, accept: text ? 'text/plain, */*' : 'application/json' },
       signal: AbortSignal.timeout(10000),
     });
     if (!r.ok) throw { code: r.status === 404 ? 404 : r.status === 403 ? 403 : 502, msg: `Kubernetes API answered ${r.status}` };
