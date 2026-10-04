@@ -78,7 +78,7 @@ Browser ──(Supabase JWT, AAL)──▶ nginx /api/agent/* ──▶ Console 
 4. 마이그레이션 `0035_rcc_ai_agent.sql`을 적용합니다(`-v agent_gitea_repository=polyon/cc1-config`).
 5. OpenClaw 이미지는 `k3s ctr images pull`로 미리 받아 둡니다(다이제스트 고정).
 
-백엔드 env(`deploy/rcc/rcc-cc1.yaml`): `AGENT_NAMESPACE`, `AGENT_MCP_URL`, `AGENT_MCP_MASTER_KEY_FILE`, `AGENT_INTERNAL_KEY_FILE`, `AGENT_TRUSTED_PROXY_CIDRS`(기본 `10.42.0.0/16`), `AGENT_LLM_ALLOWED_HOSTS`, `AGENT_PROPOSAL_DENIED_NAMESPACES`, `POD_IP`. 키 파일이 없으면 `/api/agent/health`가 503을 반환하고 헤더 대화 버튼이 숨겨집니다.
+백엔드 env(`deploy/rcc/rcc-cc1.yaml`): `AGENT_NAMESPACE`, `AGENT_MCP_URL`, `AGENT_MCP_MASTER_KEY_FILE`, `AGENT_INTERNAL_KEY_FILE`, `AGENT_TRUSTED_PROXY_CIDRS`(기본 `10.42.0.0/16`), `AGENT_LLM_ALLOWED_HOSTS`, `AGENT_PROPOSAL_DENIED_NAMESPACES`, `POD_IP`, `AGENT_FORWARDED_FOR`(기본 `192.0.2.1`). 백엔드가 게이트웨이에 보내는 `X-Forwarded-For`는 trusted-proxy CIDR **밖의** 주소여야 합니다. OpenClaw는 신뢰 프록시를 모두 건너뛴 뒤 남는 클라이언트 주소가 없으면 `403 proxy_attribution_required`로 거부하므로 파드 IP는 쓸 수 없습니다. 키 파일이 없으면 `/api/agent/health`가 503을 반환하고 헤더 대화 버튼이 숨겨집니다.
 
 ## 4. LLM 키를 나중에 설정하는 방법
 

@@ -176,7 +176,13 @@ function createAgentApi({
     namespace: runtime?.namespace || env.AGENT_NAMESPACE || 'polyon-rcc-agent',
     image: env.AGENT_OPENCLAW_IMAGE || undefined,
     trustedProxyCidrs: env.AGENT_TRUSTED_PROXY_CIDRS || '10.42.0.0/16',
-    forwardedFor: env.POD_IP || env.AGENT_FORWARDED_FOR || '10.42.0.1',
+    // Client address the backend asserts in X-Forwarded-For. OpenClaw walks
+    // X-Forwarded-For right-to-left past gateway.trustedProxies and rejects the
+    // request (403 proxy_attribution_required) when no untrusted client address
+    // remains, so this must NOT be inside AGENT_TRUSTED_PROXY_CIDRS (the pod
+    // IP never works). The gateway serves exactly one user and only keys its
+    // auth rate limit on it, so a fixed RFC 5737 attribution address is enough.
+    forwardedFor: env.AGENT_FORWARDED_FOR || '192.0.2.1',
     mcpUrl: env.AGENT_MCP_URL || 'http://rcc-ops-mcp.polyon-rcc-agent.svc.cluster.local:8090/mcp',
     mcpMasterKey: env.AGENT_MCP_MASTER_KEY || '',
     internalKey: env.AGENT_INTERNAL_KEY || '',
