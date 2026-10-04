@@ -391,6 +391,17 @@ const documents = [
     tags: ['help-center', 'perspective-home', 'manual-band-build', 'order-05'],
   }),
   doc({
+    sourceId: 'help-center/rcc-ai-agent',
+    title: true,
+    path: 'OpenSphere-console/docs/manual/RCC-AI-AGENT.md',
+    documentType: 'guide', authorityTier: 2,
+    perspective: ['ai-level'], plane: ['p1-control', 'p4-intelligence'],
+    component: ['rcc', 'ai-agent', 'openclaw', 'rcc-ops-mcp'],
+    audience: ['admin', 'operator'],
+    tags: ['help-center', 'manual-band-build', 'rcc', 'ai-agent', 'openclaw', 'per-user-isolation',
+      'governed-change', 'llm-key', 'retention'],
+  }),
+  doc({
     sourceId: 'help-center/perspective-06-api',
     title: '6. API',
     path: 'OpenSphere-console/docs/manual/06-API.md',

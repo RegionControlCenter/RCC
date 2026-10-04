@@ -270,3 +270,34 @@ catalog executed through `console.host_operation`. Promoting this package to
 OCI delivery with cosign/SLSA attestation is **not** Stage 2; it is an optional
 future governance enhancement, worth doing when RCC needs provenance guarantees
 independent of image custody.
+
+## CC1 — RCC AI agent (OpenClaw, per-user)
+
+The normative documentation is `docs/manual/RCC-AI-AGENT.md`. This section
+lists the deployment-side artifacts for `./deploy/rcc/deploy-cc1.sh`.
+
+| Artifact | Purpose |
+|---|---|
+| `deploy/agent/agent.yaml` | `polyon-rcc-agent` namespace (PSS restricted), gateway SA without token, MCP read-only ClusterRoles, backend controller Role (agent namespace only), `rcc-ops-mcp`, default-deny NetworkPolicies |
+| `backend/rcc-ops-mcp/` | Read-only Kubernetes MCP server image (`polyon-rcc-ops-mcp`) |
+| `backend/opensphere-console-backend/agent-*.js` | `/api/agent/*`, per-user runtime controller, OpenClaw config builder, internal HMAC |
+| `backend/supabase/migrations/0035_rcc_ai_agent.sql` | `console.agent_*` tables, RLS, `console.agent.*` permissions, retention purge |
+
+Deploy step [5/9] creates the `polyon-rcc-ai-agent-keys` Secret when absent
+(MCP master key + internal key; both copied into `polyon-rcc-agent`), applies
+the manifest with the MCP image and API server CIDR substituted, binds
+`polyon-agent-mcp-logs` in each `RCC_AGENT_LOG_NAMESPACES` namespace, applies
+migration 0035 and pre-pulls the digest-pinned OpenClaw image with `k3s ctr`.
+
+Per-user gateways (`oc-<hash>`) are **not** in the manifest: the backend creates
+them on a user's first chat and scales them to zero after `idle_minutes`.
+
+No LLM key is needed at deploy time. Everything starts and the console shows
+`LLM 키 미설정` until an administrator (with `console.agent.admin` and AAL2)
+sets the provider, model and key under `/manage/agent`. The key is written only
+to the `polyon-rcc-agent/polyon-agent-llm` Secret; Supabase keeps its fingerprint.
+
+Allowed LLM hosts are set by `AGENT_LLM_ALLOWED_HOSTS` on the backend
+(`deploy/rcc/rcc-cc1.yaml`). Agent proposals require the governed change tables
+and a reconciler that understands `polyon.rcc.agent-proposal/v1`; without them
+`propose_change` answers 503 and nothing is changed.
