@@ -19,6 +19,43 @@ const {
 } = require('./agent-openclaw');
 
 const FIELD_MANAGER = 'polyon-rcc-agent-controller';
+const LOG_TAIL_MAX = 200;
+const LOG_LINE_MAX = 300;
+const SENSITIVE_KEY = /token|secret|password|passwd|api[-_]?key|authorization|cookie|credential/i;
+
+/** Remove anything credential-shaped from a rendered gateway config (admin view). */
+function sanitizeConfig(value, key = '') {
+  if (SENSITIVE_KEY.test(key)) {
+    if (value && typeof value === 'object' && value.source === 'env') return { source: 'env', id: value.id };
+    return '[redacted]';
+  }
+  if (Array.isArray(value)) return value.map((v) => sanitizeConfig(v, ''));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, sanitizeConfig(v, k)]));
+  }
+  return value;
+}
+
+/**
+ * Mask a gateway log line for the admin view: bearer tokens, key-like strings,
+ * JWTs, e-mail addresses and UUIDs never leave the backend. Lines that carry
+ * model input/output (prompt/response/content/message bodies) are dropped so
+ * admins cannot read other users' conversations through logs.
+ */
+const CONVERSATION_LINE = /"(input|output|prompt|completion|content|text|messages?|delta|reasoning)"\s*:\s*"/i;
+function maskLogLine(line) {
+  let out = String(line || '');
+  if (CONVERSATION_LINE.test(out)) return null;
+  out = out
+    .replace(/(bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1[masked]')
+    .replace(/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[jwt]')
+    .replace(/\b(sk|xai|pk|rk|ghp|gho|glpat)[-_][A-Za-z0-9_-]{8,}/g, '[key]')
+    .replace(/((?:token|secret|password|api[-_]?key|authorization)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi, '$1[masked]')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '[uuid]')
+    .replace(/\b[A-Za-z0-9+/_-]{40,}={0,2}/g, '[opaque]');
+  return out.length > LOG_LINE_MAX ? `${out.slice(0, LOG_LINE_MAX)}…` : out;
+}
 
 function createAgentRuntimeController({
   namespace,
@@ -131,6 +168,80 @@ function createAgentRuntimeController({
     }));
   }
 
+  /** Admin detail: workload status, resources, pods, sanitized config. No Secret is read. */
+  async function detail(hash) {
+    const base = await status(hash);
+    if (base.state === 'absent') return { ...base, pods: [], config: null };
+    const name = runtimeName(hash);
+    const d = (await call('GET', `${appsBase}/deployments/${name}`)).body || {};
+    const container = (d.spec?.template?.spec?.containers || []).find((c) => c.name === 'gateway') || d.spec?.template?.spec?.containers?.[0] || {};
+    const selector = encodeURIComponent(`${LABEL_USER}=${hash},app.kubernetes.io/name=openclaw-gateway`);
+    const podsResp = await call('GET', `${nsBase}/pods?labelSelector=${selector}`);
+    const pods = (podsResp.ok ? podsResp.body?.items || [] : []).map((p) => ({
+      name: p.metadata?.name,
+      phase: p.status?.phase || null,
+      ready: (p.status?.containerStatuses || []).every((c) => c.ready),
+      restarts: (p.status?.containerStatuses || []).reduce((n, c) => n + Number(c.restartCount || 0), 0),
+      startedAt: p.status?.startTime || null,
+      node: p.spec?.nodeName || null,
+    }));
+    const cm = await call('GET', `${nsBase}/configmaps/${name}-config`);
+    let config = null;
+    try { config = cm.ok ? sanitizeConfig(JSON.parse(cm.body?.data?.['openclaw.json'] || 'null')) : null; } catch { config = null; }
+    return {
+      ...base,
+      image: container.image || null,
+      resources: container.resources || null,
+      createdAt: d.metadata?.creationTimestamp || null,
+      configDigest: d.spec?.template?.metadata?.annotations?.['rcc.polyon.io/config-digest'] || null,
+      pods,
+      config,
+      allowedTools: Array.isArray(config?.tools?.allow) ? config.tools.allow : [],
+      mcp: config?.mcp?.servers ? Object.entries(config.mcp.servers).map(([id, m]) => ({ id, enabled: m.enabled !== false, url: m.url, include: m.toolFilter?.include || [] })) : [],
+    };
+  }
+
+  /** Masked recent gateway log lines (pods/log, agent namespace only). */
+  async function logs(hash, tail = 100) {
+    const lines = Math.max(1, Math.min(LOG_TAIL_MAX, Number(tail) || 100));
+    const info = await detail(hash);
+    const pod = info.pods?.find((p) => p.phase === 'Running') || info.pods?.[0];
+    if (!pod) return { pod: null, lines: [], dropped: 0 };
+    const r = await call('GET', `${nsBase}/pods/${pod.name}/log?container=gateway&tailLines=${lines}`);
+    if (!r.ok) throw { code: 502, msg: `agent runtime log read failed (${r.status})` };
+    const text = typeof r.body?.message === 'string' ? r.body.message : JSON.stringify(r.body ?? '');
+    let dropped = 0;
+    const out = [];
+    for (const raw of text.split('\n')) {
+      if (!raw.trim()) continue;
+      const masked = maskLogLine(raw);
+      if (masked === null) dropped += 1; else out.push(masked);
+    }
+    return { pod: pod.name, lines: out.slice(-lines), dropped };
+  }
+
+  /** rcc-ops-mcp workload status (Deployment read; the MCP port itself only admits gateways). */
+  async function mcpStatus(name = 'rcc-ops-mcp') {
+    const r = await call('GET', `${appsBase}/deployments/${name}`);
+    if (r.status === 404) return { state: 'absent', name };
+    if (!r.ok) return { state: 'unknown', name, error: r.status };
+    const d = r.body || {};
+    const replicas = Number(d.spec?.replicas || 0);
+    const ready = Number(d.status?.readyReplicas || 0);
+    return { state: ready >= 1 ? 'ready' : replicas === 0 ? 'stopped' : 'degraded', name, replicas, ready, image: d.spec?.template?.spec?.containers?.[0]?.image || null };
+  }
+
+  /** Rolling restart (template annotation bump). */
+  async function restart(hash) {
+    const name = runtimeName(hash);
+    const r = await call('PATCH', `${appsBase}/deployments/${name}`, {
+      spec: { template: { metadata: { annotations: { 'rcc.polyon.io/restarted-at': new Date(now()).toISOString() } } } },
+    }, 'application/merge-patch+json');
+    if (r.status === 404) return { state: 'absent', name };
+    if (!r.ok) throw { code: 502, msg: `agent runtime restart failed (${r.status})` };
+    return { state: 'restarting', name };
+  }
+
   /** Roll running gateways after an LLM key/model change (annotation bump). */
   async function bumpLlmRevision(revision) {
     const rolled = [];
@@ -175,7 +286,7 @@ function createAgentRuntimeController({
     return { present: Boolean(data['api-key']), fingerprint: r.body?.metadata?.annotations?.['rcc.polyon.io/fingerprint'] || null };
   }
 
-  return { namespace, ensure, scale, remove, status, list, bumpLlmRevision, writeLlmSecret, deleteLlmSecret, llmSecretPresent, serviceUrl, assertScoped };
+  return { namespace, ensure, scale, remove, status, detail, logs, restart, mcpStatus, list, bumpLlmRevision, writeLlmSecret, deleteLlmSecret, llmSecretPresent, serviceUrl, assertScoped };
 }
 
-module.exports = { createAgentRuntimeController, FIELD_MANAGER };
+module.exports = { createAgentRuntimeController, FIELD_MANAGER, sanitizeConfig, maskLogLine, LOG_TAIL_MAX };

@@ -425,3 +425,52 @@ test('retention: user value bounded by admin max', async () => {
   const reset = await call(api, ALICE, 'PUT', '/api/agent/retention', { retentionDays: null });
   assert.equal(reset.json.effectiveDays, 30);
 });
+
+test('gateway tab: metadata only, logs masked and step-up, start/restart audited', async () => {
+  const { api, runtime, rest } = setup();
+  const hash = userHash(ALICE.sub);
+  Object.assign(runtime, {
+    async list() { return [{ name: `oc-${hash}`, hash, replicas: 1, ready: 1, llmRevision: '3', createdAt: null }]; },
+    async mcpStatus() { return { state: 'ready', replicas: 1, ready: 1 }; },
+    async detail(h) { return { state: 'ready', name: `oc-${h}`, replicas: 1, ready: 1, pods: [], config: { gateway: { auth: { token: '[redacted]' } } } }; },
+    async logs() { return { pod: 'p', lines: ['ok'], dropped: 2 }; },
+    async restart(h) { return { state: 'restarting', name: `oc-${h}` }; },
+  });
+  rest.tables.agent_runtime = [{ user_id: ALICE.sub, user_hash: hash, state: 'ready' }];
+
+  const list = await call(api, ADMIN, 'GET', '/api/agent/admin/gateways');
+  assert.equal(list.status, 200);
+  assert.equal(list.json.runtimes.length, 1);
+  assert.ok(!('userId' in list.json.runtimes[0]), 'gateway list never carries the user id');
+  assert.equal(list.json.mcp.state, 'ready');
+  assert.equal((await call(api, ALICE, 'GET', '/api/agent/admin/gateways')).status, 403);
+
+  const detail = await call(api, ADMIN, 'GET', `/api/agent/admin/runtimes/${hash}`);
+  assert.equal(detail.status, 200);
+  assert.ok(!JSON.stringify(detail.json).includes(ALICE.sub), 'detail does not expose the subject');
+
+  assert.equal((await call(api, ADMIN_AAL1, 'GET', `/api/agent/admin/runtimes/${hash}/logs`)).status, 403, 'logs need AAL2');
+  const logs = await call(api, ADMIN, 'GET', `/api/agent/admin/runtimes/${hash}/logs?limit=500`);
+  assert.equal(logs.status, 200);
+  assert.deepEqual(logs.json.lines, ['ok']);
+
+  assert.equal((await call(api, ADMIN_AAL1, 'POST', `/api/agent/admin/runtimes/${hash}/restart`, {})).status, 403);
+  assert.equal((await call(api, ADMIN, 'POST', `/api/agent/admin/runtimes/${hash}/restart`, {})).status, 200);
+  assert.equal((await call(api, ADMIN, 'POST', `/api/agent/admin/runtimes/${hash}/start`, {})).status, 200);
+  assert.deepEqual(runtime.state.scaled.at(-1), [hash, 1]);
+  const actions = (rest.tables.agent_audit_event || []).map((r) => r.action);
+  for (const a of ['agent.runtime.logs', 'agent.runtime.admin-restart', 'agent.runtime.admin-start']) assert.ok(actions.includes(a), a);
+});
+
+test('gateway log masking and config sanitizing never leak credentials or conversation text', () => {
+  const { maskLogLine, sanitizeConfig } = require('./agent-runtime');
+  const line = maskLogLine('auth Bearer abc.def-123 user alice@example.com id 11111111-1111-4111-8111-111111111111 key sk-proj-ABCDEFGH12345678 token=xyz123 eyJhbGciOiJI.eyJzdWIiOiIxMjM0.c2lnbmF0dXJlMTIz');
+  for (const leak of ['abc.def-123', 'alice@example.com', '11111111-1111', 'sk-proj-ABCDEFGH', 'xyz123', 'eyJhbGci']) assert.ok(!line.includes(leak), leak);
+  assert.equal(maskLogLine('{"level":"debug","content":"사용자의 질문 본문"}'), null, 'conversation lines are dropped');
+  assert.equal(maskLogLine('{"msg":"x","prompt":"secret plans"}'), null);
+  assert.ok(maskLogLine('x'.repeat(1000)).length <= 301);
+  const config = buildOpenClawConfig({ subject: ALICE.sub, trustedProxyCidrs: '10.42.0.0/16', mcpUrl: 'http://mcp:8090/mcp', llm: { provider: 'deepseek', api: 'openai-completions', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash' } });
+  const clean = JSON.stringify(sanitizeConfig(config));
+  assert.ok(!clean.includes('Bearer'), 'authorization header redacted');
+  assert.match(clean, /"apiKey":\{"source":"env","id":"RCC_LLM_API_KEY"\}/, 'env references stay visible as references');
+});

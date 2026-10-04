@@ -116,6 +116,11 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
+  # Admin gateway tab: masked recent gateway logs (read only, this namespace only;
+  # no pods/exec, pods/attach or pods/portforward).
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

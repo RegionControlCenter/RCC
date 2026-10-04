@@ -778,12 +778,50 @@ function createAgentApi({
     };
   }
 
+  /** Gateway tab: per-user gateway detail (metadata + sanitized config only, never conversation content). */
+  async function runtimeDetail(actor, hash) {
+    need(actor, PERM_ADMIN);
+    if (!/^[0-9a-f]{20}$/.test(hash)) throw httpError(400, 'invalid runtime id');
+    const [info, rows] = await Promise.all([
+      runtime.detail(hash),
+      restRequest('agent_runtime', { query: `select=state,last_active_at,last_started_at,last_stopped_at,config_digest&user_hash=eq.${hash}` }),
+    ]);
+    return { ...info, hash, busy: turns.has(hash), record: Array.isArray(rows) ? rows[0] || null : null };
+  }
+
+  /** Gateway tab: masked recent log lines. Step-up because logs are operational evidence. */
+  async function runtimeLogs(actor, hash, url) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    if (!/^[0-9a-f]{20}$/.test(hash)) throw httpError(400, 'invalid runtime id');
+    const result = await runtime.logs(hash, limitParam(url, 100, 200));
+    await audit(actor, 'agent.runtime.logs', `oc-${hash}`, 'ok', { lines: result.lines.length, dropped: result.dropped });
+    return result;
+  }
+
+  async function gateways(actor) {
+    need(actor, PERM_ADMIN);
+    const [base, mcp] = await Promise.all([overview(actor), runtime.mcpStatus().catch(() => ({ state: 'unknown' }))]);
+    return { namespace: base.namespace, state: base.state, runtimes: base.runtimes.map(({ userId, ...r }) => r), runtimeError: base.runtimeError, mcp, tools: toolsView(base.policy) };
+  }
+
   async function adminRuntime(actor, hash, action) {
     need(actor, PERM_ADMIN); requireStepUp(actor);
     if (!/^[0-9a-f]{20}$/.test(hash)) throw httpError(400, 'invalid runtime id');
     const rows = await restRequest('agent_runtime', { query: `select=user_id&user_hash=eq.${hash}` });
     const subjectId = Array.isArray(rows) && rows[0] ? rows[0].user_id : null;
     if (action === 'stop') return stopRuntime(actor, hash, subjectId, 'agent.runtime.admin-stop');
+    if (action === 'start') {
+      const result = await runtime.scale(hash, 1);
+      if (subjectId && result.state !== 'absent') await upsertRuntimeRow(subjectId, hash, { state: 'starting', last_started_at: new Date(now()).toISOString() });
+      await audit(actor, 'agent.runtime.admin-start', `oc-${hash}`, result.state === 'absent' ? 'absent' : 'ok', { subjectId });
+      return result;
+    }
+    if (action === 'restart') {
+      if (turns.has(hash)) throw httpError(409, 'agent turn in progress');
+      const result = await runtime.restart(hash);
+      await audit(actor, 'agent.runtime.admin-restart', `oc-${hash}`, result.state === 'absent' ? 'absent' : 'ok', { subjectId });
+      return result;
+    }
     if (turns.has(hash)) throw httpError(409, 'agent turn in progress');
     const result = await runtime.remove(hash);
     if (subjectId) await upsertRuntimeRow(subjectId, hash, { state: 'absent', config_digest: null });
@@ -855,7 +893,12 @@ function createAgentApi({
         return send(res, 200, await retention(actor, m, m === 'PUT' ? await readJson(req) : {})), true;
       }
       if (p === `${ROUTE_PREFIX}/admin/overview` && m === 'GET') return send(res, 200, await overview(actor)), true;
-      const runtimeAdmin = p.match(/^\/api\/agent\/admin\/runtimes\/([0-9a-f]{20})\/(stop|delete)$/);
+      if (p === `${ROUTE_PREFIX}/admin/gateways` && m === 'GET') return send(res, 200, await gateways(actor)), true;
+      const runtimeInfo = p.match(/^\/api\/agent\/admin\/runtimes\/([0-9a-f]{20})$/);
+      if (runtimeInfo && m === 'GET') return send(res, 200, await runtimeDetail(actor, runtimeInfo[1])), true;
+      const runtimeLog = p.match(/^\/api\/agent\/admin\/runtimes\/([0-9a-f]{20})\/logs$/);
+      if (runtimeLog && m === 'GET') return send(res, 200, await runtimeLogs(actor, runtimeLog[1], url)), true;
+      const runtimeAdmin = p.match(/^\/api\/agent\/admin\/runtimes\/([0-9a-f]{20})\/(start|stop|restart|delete)$/);
       if (runtimeAdmin && m === 'POST') return send(res, 200, await adminRuntime(actor, runtimeAdmin[1], runtimeAdmin[2])), true;
       if (p === `${ROUTE_PREFIX}/admin/purge` && m === 'POST') {
         need(actor, PERM_ADMIN); requireStepUp(actor);

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { JsonPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
@@ -6,6 +7,8 @@ import { AuthService } from '../core/auth.service';
 import {
   AgentApiError,
   AgentAuditRow,
+  AgentGatewayDetail,
+  AgentGateways,
   AgentOverview,
   AgentProposalRow,
   AgentService,
@@ -16,7 +19,7 @@ import {
 } from '../core/agent.service';
 import { OsPageHeader } from '../os/os-page-header';
 
-type AgentTab = 'overview' | 'llm' | 'tools' | 'sessions' | 'proposals' | 'audit' | 'usage' | 'retention';
+type AgentTab = 'overview' | 'llm' | 'gateways' | 'tools' | 'sessions' | 'proposals' | 'audit' | 'usage' | 'retention';
 
 /**
  * RCC AI 에이전트 관리 (/manage/agent).
@@ -27,7 +30,7 @@ type AgentTab = 'overview' | 'llm' | 'tools' | 'sessions' | 'proposals' | 'audit
  */
 @Component({
   selector: 'os-admin-agent',
-  imports: [ClarityModule, FormsModule, RouterLink, OsPageHeader],
+  imports: [ClarityModule, FormsModule, JsonPipe, RouterLink, OsPageHeader],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="os-page">
@@ -160,6 +163,77 @@ type AgentTab = 'overview' | 'llm' | 'tools' | 'sessions' | 'proposals' | 'audit
               <button class="btn btn-sm btn-primary" type="submit" [disabled]="busy() || !savedLlm() || apiKey.trim().length < 16">키 저장/교체</button>
               <button class="btn btn-sm btn-danger-outline" type="button" [disabled]="busy() || !overview()?.keys?.fingerprint" (click)="deleteKey()">키 삭제</button>
             </form>
+          </clr-tab-content>
+        </clr-tab>
+
+        <clr-tab>
+          <button clrTabLink (click)="select('gateways')">게이트웨이</button>
+          <clr-tab-content *clrIfActive="tab() === 'gateways'">
+            <p class="os-sub">사용자별 OpenClaw 게이트웨이(네임스페이스 {{ gw()?.namespace || '—' }}). 사용자는 해시로만 표시하며 대화 내용은 이 화면에 나타나지 않습니다.
+              로그는 토큰·키·이메일·UUID를 가리고 대화 본문이 담긴 줄은 제외합니다.</p>
+            @if (gw(); as g) {
+              <div class="gw-summary">
+                <span>MCP(rcc-ops-mcp): <span class="label" [class.label-success]="g.mcp.state === 'ready'" [class.label-danger]="g.mcp.state !== 'ready'">{{ g.mcp.state }}</span>
+                  @if (g.mcp.ready !== undefined) { {{ g.mcp.ready }}/{{ g.mcp.replicas }} }</span>
+                <span>허용 도구: @for (t of g.tools?.tools || []; track t.id) { @if (t.enabled) { <code>{{ t.id }}</code> } }</span>
+                <button class="btn btn-sm btn-link" (click)="select('gateways')" [disabled]="busy()">새로고침</button>
+              </div>
+              @if (g.runtimeError) {
+                <clr-alert clrAlertType="warning" [clrAlertClosable]="false"><clr-alert-item><span class="alert-text">게이트웨이 목록 조회 실패: {{ g.runtimeError }}</span></clr-alert-item></clr-alert>
+              }
+              <clr-datagrid>
+                <clr-dg-column>게이트웨이</clr-dg-column>
+                <clr-dg-column>상태</clr-dg-column>
+                <clr-dg-column>LLM rev</clr-dg-column>
+                <clr-dg-column>최근 활동</clr-dg-column>
+                <clr-dg-column>작업</clr-dg-column>
+                @for (r of g.runtimes; track r.name) {
+                  <clr-dg-row [class.gw-selected]="gwDetail()?.hash === r.hash">
+                    <clr-dg-cell><button class="btn btn-sm btn-link" (click)="openGateway(r.hash)" [disabled]="!r.hash"><code>{{ r.name }}</code></button></clr-dg-cell>
+                    <clr-dg-cell>
+                      <span class="label" [class.label-success]="r.ready > 0">{{ r.replicas === 0 ? '중지(0)' : r.ready > 0 ? '실행 중' : '시작 중' }}</span>
+                      @if (r.busy) { <span class="label label-info">대화 중</span> }
+                    </clr-dg-cell>
+                    <clr-dg-cell>{{ r.llmRevision || '—' }}</clr-dg-cell>
+                    <clr-dg-cell>{{ fmt(r.lastActiveAt) }}</clr-dg-cell>
+                    <clr-dg-cell>
+                      <button class="btn btn-sm btn-link" [disabled]="busy() || !r.hash || r.replicas > 0" (click)="gatewayAction(r.hash, 'start')">시작</button>
+                      <button class="btn btn-sm btn-link" [disabled]="busy() || !r.hash || r.replicas === 0" (click)="gatewayAction(r.hash, 'stop')">중지</button>
+                      <button class="btn btn-sm btn-link" [disabled]="busy() || !r.hash || r.replicas === 0 || r.busy" (click)="gatewayAction(r.hash, 'restart')">재시작</button>
+                    </clr-dg-cell>
+                  </clr-dg-row>
+                }
+                <clr-dg-placeholder>아직 생성된 사용자 게이트웨이가 없습니다. 사용자가 첫 대화를 시작하면 생성됩니다.</clr-dg-placeholder>
+              </clr-datagrid>
+            }
+            @if (gwDetail(); as d) {
+              <h3>{{ d.name }} <small class="os-sub">{{ d.state }} · {{ d.ready }}/{{ d.replicas }}</small></h3>
+              <div class="gw-grid">
+                <div><strong>이미지</strong><div><code>{{ d.image || '—' }}</code></div></div>
+                <div><strong>리소스</strong><div>요청 {{ d.resources?.requests?.['cpu'] || '—' }} / {{ d.resources?.requests?.['memory'] || '—' }} · 한도 {{ d.resources?.limits?.['cpu'] || '—' }} / {{ d.resources?.limits?.['memory'] || '—' }}</div></div>
+                <div><strong>config digest</strong><div><code>{{ d.configDigest || '—' }}</code></div></div>
+                <div><strong>생성</strong><div>{{ fmt(d.createdAt || null) }}</div></div>
+              </div>
+              <h4>Pod</h4>
+              <ul class="list-unstyled">
+                @for (p of d.pods; track p.name) {
+                  <li><code>{{ p.name }}</code> {{ p.phase }} · {{ p.ready ? 'Ready' : 'NotReady' }} · 재시작 {{ p.restarts }} · {{ fmt(p.startedAt) }}</li>
+                } @empty { <li class="os-sub">실행 중인 Pod가 없습니다.</li> }
+              </ul>
+              <h4>허용 도구 · MCP</h4>
+              <div>@for (t of d.allowedTools || []; track t) { <code>{{ t }}</code> } @empty { <span class="os-sub">없음</span> }</div>
+              @for (m of d.mcp || []; track m.id) {
+                <div class="os-sub">{{ m.id }} · {{ m.enabled ? '사용' : '중지' }} · {{ m.url }} · include {{ m.include.join(', ') }}</div>
+              }
+              <h4>정리된 설정 <small class="os-sub">(비밀값 제거)</small></h4>
+              <pre class="gw-pre">{{ d.config | json }}</pre>
+              <h4>최근 로그 <small class="os-sub">(마스킹, 최대 200줄, MFA 필요)</small></h4>
+              <button class="btn btn-sm btn-outline" (click)="loadGatewayLogs(d.hash)" [disabled]="busy()">로그 불러오기</button>
+              @if (gwLogs(); as l) {
+                <div class="os-sub">{{ l.pod || 'Pod 없음' }} · {{ l.lines.length }}줄 표시 · 대화 본문 포함으로 제외 {{ l.dropped }}줄</div>
+                <pre class="gw-pre">{{ l.lines.join(newline) }}</pre>
+              }
+            }
           </clr-tab-content>
         </clr-tab>
 
@@ -309,6 +383,9 @@ type AgentTab = 'overview' | 'llm' | 'tools' | 'sessions' | 'proposals' | 'audit
     `
       .os-sub { color: var(--os-muted); font-size: 0.75rem; margin: 0 0 0.8rem; }
       h3 { margin-top: 1rem; }
+      .gw-summary { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; font-size: 0.75rem; }
+      .gw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0.6rem; font-size: 0.75rem; }
+      .gw-pre { max-height: 22rem; overflow: auto; font-size: 0.7rem; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--os-surface-1); padding: 0.5rem; }
     `,
   ],
 })
@@ -329,6 +406,10 @@ export class AdminAgent {
   readonly audit = signal<AgentAuditRow[]>([]);
   readonly usage = signal<AgentUsage | null>(null);
   readonly approving = signal<AgentProposalRow | null>(null);
+  readonly newline = String.fromCharCode(10);
+  readonly gw = signal<AgentGateways | null>(null);
+  readonly gwDetail = signal<AgentGatewayDetail | null>(null);
+  readonly gwLogs = signal<{ pod: string | null; lines: string[]; dropped: number } | null>(null);
   readonly presetNames = computed(() => Object.keys(this.presets()));
   /** Provider/model as persisted in agent_policy (not the unsaved form). */
   readonly savedLlm = computed(() => {
@@ -383,6 +464,11 @@ export class AdminAgent {
       proposals: async () => this.proposals.set(await this.agent.proposals('all')),
       audit: async () => this.audit.set(await this.agent.audit(200)),
       usage: async () => this.usage.set(await this.agent.usage(30)),
+      gateways: async () => {
+        this.gw.set(await this.agent.gateways());
+        const current = this.gwDetail()?.hash;
+        if (current) this.gwDetail.set(await this.agent.gatewayDetail(current));
+      },
     };
     void loaders[tab]?.().catch((error) => this.message.set({ type: 'danger', text: this.describe(error) }));
   }
@@ -439,6 +525,23 @@ export class AdminAgent {
       const result = await this.agent.purgeNow();
       this.message.set({ type: 'success', text: `만료 대화 ${result.sessionsDeleted}건(${result.usersAffected}명)을 삭제했습니다.` });
     }, false);
+  }
+
+  async openGateway(hash: string | null): Promise<void> {
+    if (!hash) return;
+    this.gwLogs.set(null);
+    try { this.gwDetail.set(await this.agent.gatewayDetail(hash)); } catch (error) { this.message.set({ type: 'danger', text: this.describe(error) }); }
+  }
+
+  async loadGatewayLogs(hash: string): Promise<void> {
+    await this.run('', async () => this.gwLogs.set(await this.agent.gatewayLogs(hash, 200)), false);
+  }
+
+  async gatewayAction(hash: string | null, action: 'start' | 'stop' | 'restart'): Promise<void> {
+    if (!hash) return;
+    const text = action === 'start' ? '게이트웨이를 시작했습니다(1 replica).' : action === 'stop' ? '게이트웨이를 중지했습니다(0 replica).' : '게이트웨이를 재시작했습니다.';
+    await this.run(text, () => this.agent.adminRuntime(hash, action));
+    this.select('gateways');
   }
 
   async runtimeAction(hash: string | null, action: 'stop' | 'delete'): Promise<void> {

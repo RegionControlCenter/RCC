@@ -121,6 +121,11 @@ test('backend controller Role is confined to the agent namespace and cannot crea
   assert.deepEqual(binding.subjects, [{ kind: 'ServiceAccount', name: 'polyon-rcc-backend', namespace: 'polyon-rcc' }]);
   const resources = role.rules.flatMap((r) => r.resources);
   for (const forbidden of ['pods/exec', 'pods/attach', 'roles', 'rolebindings', 'serviceaccounts', 'namespaces', '*']) assert.ok(!resources.includes(forbidden), forbidden);
+  for (const forbidden of ['pods/portforward', 'pods/proxy', 'services/proxy']) assert.ok(!resources.includes(forbidden), forbidden);
+  const logRule = role.rules.find((r) => r.resources.includes('pods/log'));
+  assert.ok(logRule, 'gateway tab reads gateway logs in the agent namespace');
+  assert.deepEqual(logRule.resources, ['pods/log']);
+  assert.deepEqual(logRule.verbs, ['get'], 'pods/log is read only');
   const secretsRule = role.rules.find((r) => r.resources.includes('secrets'));
   assert.ok(!secretsRule.verbs.includes('list') && !secretsRule.verbs.includes('watch'), 'backend must not enumerate secrets');
   assert.ok(!agentDocs.some((d) => d.kind === 'ClusterRoleBinding' && d.subjects?.some((s) => s.name === 'polyon-rcc-backend')));
@@ -377,4 +382,20 @@ test('PHASE 1 chat UX: /agent page, sidebar entry, labelled header button, split
   assert.match(read('src/app/pages/admin-notifications.ts'), /에이전트에게 묻기/);
   assert.match(store, /export function buildAskPrompt/);
   assert.match(store, /slice\(0, ASK_MAX\)/, 'ask prompt is bounded');
+});
+
+test('PHASE 1 admin gateway tab: routes, masked logs, start/stop/restart, no conversation content', () => {
+  const page = read('src/app/pages/admin-agent.ts');
+  assert.match(page, /select\('gateways'\)">게이트웨이</);
+  assert.match(page, /gatewayAction\(r\.hash, 'start'\)/);
+  assert.match(page, /gatewayAction\(r\.hash, 'restart'\)/);
+  assert.match(page, /loadGatewayLogs/);
+  assert.doesNotMatch(page, /\[innerHTML\]|bypassSecurityTrust/);
+  const api = read('backend/opensphere-console-backend/agent-api.js');
+  assert.match(api, /admin\\\/runtimes\\\/\(\[0-9a-f\]\{20\}\)\\\/logs\$/);
+  assert.match(api, /async function runtimeLogs\(actor, hash, url\) \{\s*need\(actor, PERM_ADMIN\); requireStepUp\(actor\);/);
+  assert.match(api, /runtimes: base\.runtimes\.map\(\(\{ userId, \.\.\.r \}\) => r\)/, 'gateway list drops user ids');
+  const runtime = read('backend/opensphere-console-backend/agent-runtime.js');
+  assert.match(runtime, /log\?container=gateway&tailLines=/);
+  assert.match(runtime, /CONVERSATION_LINE/);
 });

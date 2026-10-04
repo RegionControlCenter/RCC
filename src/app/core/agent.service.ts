@@ -21,6 +21,45 @@ export interface AgentHealth {
   permissions?: { use: boolean; admin: boolean; approve: boolean };
 }
 
+export interface AgentGatewayRow {
+  name: string;
+  hash: string | null;
+  replicas: number;
+  ready: number;
+  llmRevision: string | null;
+  createdAt: string | null;
+  lastActiveAt: string | null;
+  busy: boolean;
+}
+
+export interface AgentGateways {
+  namespace: string;
+  state: string;
+  runtimes: AgentGatewayRow[];
+  runtimeError: string | null;
+  mcp: { state: string; name?: string; replicas?: number; ready?: number; image?: string | null };
+  tools: { tools: Array<{ id: string; enabled: boolean }> } | null;
+}
+
+export interface AgentGatewayDetail {
+  state: string;
+  name: string;
+  hash: string;
+  replicas: number;
+  ready: number;
+  busy: boolean;
+  image?: string | null;
+  resources?: { requests?: Record<string, string>; limits?: Record<string, string> } | null;
+  createdAt?: string | null;
+  configDigest?: string | null;
+  llmRevision?: string | null;
+  pods: Array<{ name: string; phase: string | null; ready: boolean; restarts: number; startedAt: string | null; node: string | null }>;
+  config: unknown;
+  allowedTools?: string[];
+  mcp?: Array<{ id: string; enabled: boolean; url: string; include: string[] }>;
+  record?: { state: string; last_active_at: string | null; last_started_at: string | null; last_stopped_at: string | null; config_digest: string | null } | null;
+}
+
 export interface AgentSessionSummary {
   id: string;
   title?: string;
@@ -268,7 +307,16 @@ export class AgentService {
   audit(limit = 100): Promise<AgentAuditRow[]> {
     return this.call(`/api/agent/audit?limit=${limit}`);
   }
-  adminRuntime(hash: string, action: 'stop' | 'delete'): Promise<unknown> {
+  gateways(): Promise<AgentGateways> {
+    return this.call('/api/agent/admin/gateways');
+  }
+  gatewayDetail(hash: string): Promise<AgentGatewayDetail> {
+    return this.call(`/api/agent/admin/runtimes/${encodeURIComponent(hash)}`);
+  }
+  gatewayLogs(hash: string, limit = 100): Promise<{ pod: string | null; lines: string[]; dropped: number }> {
+    return this.call(`/api/agent/admin/runtimes/${encodeURIComponent(hash)}/logs?limit=${limit}`);
+  }
+  adminRuntime(hash: string, action: 'start' | 'stop' | 'restart' | 'delete'): Promise<unknown> {
     return this.call(`/api/agent/admin/runtimes/${encodeURIComponent(hash)}/${action}`, { method: 'POST', body: '{}' });
   }
   purgeNow(): Promise<{ sessionsDeleted: number; usersAffected: number }> {
