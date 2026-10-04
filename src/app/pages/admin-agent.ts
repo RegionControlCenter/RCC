@@ -87,7 +87,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
               <div><span>보관</span><strong>{{ o.policy.defaultRetentionDays }}일</strong><small>최대 {{ o.policy.maxRetentionDays }}일</small></div>
             </section>
             <div class="manage-toolbar">
-              <div class="manage-toolbar-group"><span class="manage-toolbar-copy"><strong>바로가기</strong><small>OpenClaw 관리 하위 화면</small></span></div>
+              <div class="manage-toolbar-group"><span class="manage-toolbar-copy"><strong>현재 구성</strong><small>정책은 Supabase, 런타임은 Kubernetes에서 조회</small></span></div>
               <div class="manage-toolbar-group"><span class="manage-toolbar-copy"><small>{{ loadedAt() ? '마지막 확인 ' + fmt(loadedAt()) : '조회 중' }}</small></span><button class="btn btn-sm btn-outline" [disabled]="busy()" (click)="reload()">새로고침</button></div>
             </div>
             <div class="oc-grid">
@@ -95,7 +95,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
                 <div class="os-card-h">구성</div>
                 <div class="oc-props">
                   <div><span>LLM 공급자 · 모델</span><strong>{{ o.policy.llm.provider || '—' }} · {{ o.policy.llm.model || '—' }}</strong><a routerLink="/manage/openclaw/llm">변경</a></div>
-                  <div><span>API 키</span><strong>{{ o.keys.configured ? '설정됨' : 'LLM 키 미설정' }}</strong><code>{{ o.keys.fingerprint || '—' }}</code></div>
+                  <div><span>API 키</span><strong>{{ o.keys.configured ? '설정됨' : 'LLM 키 미설정' }}</strong><code class="oc-fp" [title]="o.keys.fingerprint || ''">{{ o.keys.fingerprint || '—' }}</code></div>
                   <div><span>허용 도구</span><strong>{{ o.policy.enabledTools.length }}개</strong><a routerLink="/manage/openclaw/skills">스킬 · 도구</a></div>
                   <div><span>에이전트 사용</span><strong>{{ o.policy.enabled ? '사용' : '비활성' }}</strong><a routerLink="/manage/openclaw/retention">보존 정책</a></div>
                   <div><span>쓰기 경로</span><strong>Gitea 변경 통제 PR (2인 승인)</strong><a routerLink="/manage/change-control">변경 통제</a></div>
@@ -205,9 +205,9 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
               <clr-dg-column>LLM rev</clr-dg-column>
               <clr-dg-column>최근 활동</clr-dg-column>
               <clr-dg-column>작업</clr-dg-column>
-              @for (r of g.runtimes; track r.name) {
+              @for (r of userGateways(); track r.name) {
                 <clr-dg-row [class.oc-selected]="gwDetail()?.hash === r.hash">
-                  <clr-dg-cell><button class="btn btn-sm btn-link oc-cell-link" (click)="openGateway(r.hash)" [disabled]="!r.hash"><code>{{ r.name }}</code></button>@if (r.name === 'rcc-system-agent') { <span class="label label-info">시스템</span> }</clr-dg-cell>
+                  <clr-dg-cell><button class="btn btn-sm btn-link oc-cell-link" (click)="openGateway(r.hash)" [disabled]="!r.hash"><code>{{ r.name }}</code></button></clr-dg-cell>
                   <clr-dg-cell>
                     <span class="label" [class.label-success]="r.ready > 0">{{ r.replicas === 0 ? '중지' : r.ready > 0 ? '실행 중' : '시작 중' }}</span>
                     @if (r.busy) { <span class="label label-info">대화 중</span> }
@@ -221,8 +221,9 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
                   </clr-dg-cell>
                 </clr-dg-row>
               }
-              <clr-dg-placeholder>아직 생성된 게이트웨이가 없습니다. 사용자가 첫 대화를 시작하면 생성됩니다.</clr-dg-placeholder>
+              <clr-dg-placeholder>실행 중이거나 보관된 사용자 게이트웨이가 없습니다. 사용자가 AI 에이전트와 첫 대화를 시작하면 생성되고, 유휴 시간이 지나면 0으로 축소됩니다.</clr-dg-placeholder>
             </clr-datagrid>
+            <p class="oc-muted oc-note">상시 실행되는 <code>rcc-system-agent</code>는 <a routerLink="/manage/openclaw/system">시스템 에이전트</a> 화면에서 관리합니다.</p>
           }
           @if (gwDetail(); as d) {
             <div class="manage-section-title"><h2>{{ d.name }}</h2><small>{{ d.state }} · Ready {{ d.ready }}/{{ d.replicas }}</small></div>
@@ -309,7 +310,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
               </section>
               <section class="os-card">
                 <div class="os-card-h">점검 범위</div>
-                <div class="oc-props">
+                <div class="oc-props oc-props-narrow">
                   <div><span>대상 네임스페이스</span><strong>polyon-rcc · polyon-rcc-data · polyon-rcc-change</strong></div>
                   <div><span>허용 도구</span><span class="oc-chips">@for (t of y.tools; track t) { <code>{{ t }}</code> }</span></div>
                   <div><span>스킬</span><span class="oc-chips">@for (s of y.skills; track s) { <code>{{ s }}</code> } @empty { <span class="oc-muted">없음</span> }</span></div>
@@ -366,7 +367,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
                 @for (tool of t.tools; track tool.id) {
                   <clr-dg-row>
                     <clr-dg-cell><input type="checkbox" clrCheckbox [name]="'tool-' + tool.id" [(ngModel)]="toolState[tool.id]" [attr.aria-label]="tool.title"></clr-dg-cell>
-                    <clr-dg-cell><strong>{{ tool.title }}</strong> <code>{{ tool.id }}</code></clr-dg-cell>
+                    <clr-dg-cell><strong>{{ tool.title }}</strong><code class="oc-block">{{ tool.id }}</code></clr-dg-cell>
                     <clr-dg-cell><span class="label" [class.label-purple]="tool.kind === 'proposal'">{{ tool.kind === 'proposal' ? 'PR 제안' : '읽기' }}</span></clr-dg-cell>
                     <clr-dg-cell>{{ tool.description }}</clr-dg-cell>
                   </clr-dg-row>
@@ -555,7 +556,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
               <clr-dg-column>구성 요소</clr-dg-column><clr-dg-column>상태</clr-dg-column><clr-dg-column>버전 · 이미지</clr-dg-column>
               <clr-dg-row>
                 <clr-dg-cell><strong>RCC 백엔드</strong></clr-dg-cell><clr-dg-cell><span class="label label-success">실행 중</span></clr-dg-cell>
-                <clr-dg-cell><code class="oc-wrap">{{ v.backend.image || '—' }}</code> <span class="oc-muted">{{ v.backend.version }}</span></clr-dg-cell>
+                <clr-dg-cell><code class="oc-wrap">{{ v.backend.image || '—' }}</code><span class="oc-muted oc-block">앱 버전 {{ v.backend.version }}</span></clr-dg-cell>
               </clr-dg-row>
               <clr-dg-row>
                 <clr-dg-cell><strong>OpenClaw 게이트웨이</strong></clr-dg-cell><clr-dg-cell><span class="label label-info">digest 고정</span></clr-dg-cell>
@@ -596,12 +597,21 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
       .os-card { margin: 0 0 0.85rem; border: 1px solid var(--os-hairline); background: var(--os-canvas); }
       .os-card-h { display: flex; align-items: center; gap: 0.5rem; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--os-hairline); background: var(--os-surface-1); font-weight: 600; font-size: 0.8rem; }
       .oc-ask { margin: 0 0 0 auto; }
-      .oc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 0 1rem; }
+      .oc-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 1rem; }
+      @media (max-width: 1100px) { .oc-grid { grid-template-columns: minmax(0, 1fr); } }
+      .openclaw-page .manage-status-rail { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-columns: none; }
+      @media (max-width: 900px) { .openclaw-page .manage-status-rail { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      .oc-block { display: block; margin-top: 0.1rem; }
+      .oc-note { margin: 0.5rem 0 0; }
+      .oc-props.oc-props-narrow > div { grid-template-columns: 7.5rem minmax(0, 1fr); }
+      .oc-props-narrow strong { white-space: normal; overflow-wrap: anywhere; }
+      .oc-props-narrow .oc-chips code { white-space: nowrap; }
+      .oc-fp { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.68rem; }
       .oc-grid > .os-card { margin: 0 0 0.85rem; }
       .os-card-h a { font-weight: 400; font-size: 0.72rem; }
       .os-card-h .oc-muted { margin-left: 0.5rem; margin-right: auto; }
       .oc-props { display: grid; }
-      .oc-props > div { display: grid; grid-template-columns: 11rem minmax(0, 1fr) auto; gap: 0.75rem; align-items: baseline; padding: 0.5rem 0.9rem; border-bottom: 1px solid var(--os-hairline); font-size: 0.75rem; }
+      .oc-props > div { display: grid; grid-template-columns: 10rem minmax(0, 1fr) auto; gap: 0.75rem; align-items: baseline; padding: 0.5rem 0.9rem; border-bottom: 1px solid var(--os-hairline); font-size: 0.75rem; }
       .oc-props > div:last-child { border-bottom: 0; }
       .oc-props > div > span:first-child { color: var(--os-ink-muted); }
       .oc-props strong { font-weight: 600; }

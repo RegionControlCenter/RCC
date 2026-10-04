@@ -120,7 +120,9 @@ import { OsPanel } from './os-panel';
       @media (max-width: 768px) { .os-agent-trigger-label { display: none; } }
       .os-agent-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin-bottom: 0.6rem; }
       .os-agent-compose form { display: flex; align-items: flex-end; gap: 0.5rem; width: 100%; }
-      .os-agent-compose clr-textarea-container { flex: 1; margin-top: 0; }
+      .os-agent-compose clr-textarea-container { flex: 1; margin-top: 0; min-width: 0; }
+      .os-agent-compose ::ng-deep .clr-form-control, .os-agent-compose ::ng-deep .clr-control-container, .os-agent-compose ::ng-deep .clr-textarea-wrapper, .os-agent-compose ::ng-deep textarea { width: 100%; max-width: none; }
+      .os-agent-compose { width: 100%; }
     `,
   ],
 })

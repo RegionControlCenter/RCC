@@ -109,7 +109,9 @@ import { OsPageHeader } from '../os/os-page-header';
     .agent-pad { padding: 0.6rem 0.9rem; }
     .agent-log { flex: 1; overflow-y: auto; padding: 0.9rem; min-height: 0; }
     .agent-compose { display: flex; align-items: flex-end; gap: 0.5rem; border-top: 1px solid var(--os-hairline); padding: 0.6rem 0.9rem; }
-    .agent-compose clr-textarea-container { flex: 1; margin-top: 0; }
+    .agent-compose clr-textarea-container { flex: 1; margin-top: 0; min-width: 0; }
+    .agent-compose ::ng-deep .clr-form-control, .agent-compose ::ng-deep .clr-control-container, .agent-compose ::ng-deep .clr-textarea-wrapper, .agent-compose ::ng-deep textarea { width: 100%; max-width: none; }
+    .agent-compose ::ng-deep textarea { min-height: 4.2rem; resize: vertical; }
     .agent-compose .btn { margin: 0; }
     @media (max-width: 900px) { .agent-grid { grid-template-columns: 1fr; height: auto; } .agent-sessions { max-height: 14rem; } }
   `],

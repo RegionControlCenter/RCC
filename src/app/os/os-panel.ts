@@ -129,6 +129,9 @@ import { ClarityModule } from '@clr/angular';
         flex-direction: column;
       }
       .os-panel-footer {
+        /* 바닥줄이 패널 폭 전체를 쓰게 한다(입력창 등). 버튼만 있는 바닥줄은 아래 flex-end로 오른쪽 정렬 유지. */
+        flex: 1 1 auto;
+        box-sizing: border-box;
         min-height: 3.25rem;
         align-items: center;
         padding: 0.65rem 1.2rem;
