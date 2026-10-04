@@ -1,0 +1,913 @@
+'use strict';
+
+// /api/agent/* — the RCC AI agent surface of the Console Backend.
+//
+// Trust boundaries (pinned by agent-api.test.js and rcc-agent-contract.test.js):
+//   * every user-path request is authenticated by the Console's Supabase/Okta
+//     verifier and filtered by the actor's own subject; there is no endpoint
+//     that returns another user's conversation content
+//   * each user talks only to their OWN OpenClaw gateway (oc-<hash>), reached
+//     with trusted-proxy identity headers; there is no shared gateway token
+//   * the LLM API key is accepted on PUT /api/agent/keys and written straight
+//     to a Kubernetes Secret; no response ever carries it (fingerprint only)
+//   * the agent's only write path is propose_change -> governedChange(): a
+//     Gitea PR in the existing two-person change-control flow
+const { randomUUID, createHash } = require('node:crypto');
+const {
+  AGENT_TOOL_CATALOG,
+  AGENT_TOOL_IDS,
+  LLM_PROVIDER_PRESETS,
+  PROXY_MARKER_HEADER,
+  USER_HEADER,
+  buildOpenClawConfig,
+  configDigest,
+  keyFingerprint,
+  mcpTokenFor,
+  parseAllowedHosts,
+  userHash,
+  validateApiKey,
+  validateLlmSettings,
+} = require('./agent-openclaw');
+const { createVerifier } = require('./agent-internal-signature');
+
+const ROUTE_PREFIX = '/api/agent';
+const INTERNAL_PREFIX = '/internal/agent';
+const PERM_USE = 'console.agent.use';
+const PERM_ADMIN = 'console.agent.admin';
+const PERM_APPROVE = 'console.agent.approve';
+const MAX_MESSAGE_CHARS = 8000;
+const HISTORY_MESSAGES = 20;
+const STATE_LLM_KEY_MISSING = 'llm-key-missing';
+const LLM_KEY_MISSING_LABEL = 'LLM 키 미설정';
+
+const PROPOSAL_KINDS = Object.freeze({
+  Deployment: 'apps/v1', StatefulSet: 'apps/v1', DaemonSet: 'apps/v1',
+  Service: 'v1', ConfigMap: 'v1', PersistentVolumeClaim: 'v1',
+  Ingress: 'networking.k8s.io/v1', HorizontalPodAutoscaler: 'autoscaling/v2',
+  PodDisruptionBudget: 'policy/v1', CronJob: 'batch/v1', Job: 'batch/v1',
+});
+const PROPOSAL_OPERATIONS = Object.freeze(['apply', 'delete', 'scale', 'restart', 'set-image']);
+const DEFAULT_DENIED_NAMESPACES = Object.freeze(['kube-system', 'kube-public', 'kube-node-lease', 'polyon-rcc-agent']);
+const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+const DNS_SUBDOMAIN = /^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/;
+const IMAGE_REF = /^[a-z0-9][a-z0-9._/:-]{0,250}(@sha256:[0-9a-f]{64})?$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function httpError(code, msg, extra = {}) {
+  return { code, msg, ...extra };
+}
+
+function clampInt(value, min, max, label) {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < min || n > max) throw httpError(400, `${label} must be an integer between ${min} and ${max}`);
+  return n;
+}
+
+function sha256(value) {
+  return createHash('sha256').update(String(value)).digest('hex');
+}
+
+/** Strip everything that could carry secret material out of a policy row. */
+function publicPolicy(row) {
+  const p = row || {};
+  return {
+    enabled: p.enabled !== false,
+    defaultRetentionDays: p.default_retention_days ?? 30,
+    maxRetentionDays: p.max_retention_days ?? 90,
+    idleMinutes: p.idle_minutes ?? 30,
+    enabledTools: Array.isArray(p.enabled_tools) ? p.enabled_tools.filter((id) => AGENT_TOOL_IDS.includes(id)) : [...AGENT_TOOL_IDS],
+    llm: {
+      configured: Boolean(p.llm_provider && p.llm_model && p.llm_key_fingerprint),
+      provider: p.llm_provider || null,
+      api: p.llm_api || null,
+      baseUrl: p.llm_base_url || null,
+      model: p.llm_model || null,
+      keyFingerprint: p.llm_key_fingerprint || null,
+      revision: p.llm_revision ?? 0,
+      updatedAt: p.llm_updated_at || null,
+      updatedBy: p.llm_updated_by || null,
+    },
+    updatedAt: p.updated_at || null,
+  };
+}
+
+function validateProposal(body, deniedNamespaces) {
+  const b = body && typeof body === 'object' ? body : {};
+  const title = String(b.title || '').trim();
+  const reason = String(b.reason || '').trim();
+  if (title.length < 3 || title.length > 180) throw httpError(400, 'title must be 3-180 characters');
+  if (reason.length < 8 || reason.length > 2000) throw httpError(400, 'reason must be 8-2000 characters');
+  const operation = String(b.operation || '').trim();
+  if (!PROPOSAL_OPERATIONS.includes(operation)) throw httpError(400, `operation must be one of ${PROPOSAL_OPERATIONS.join(', ')}`);
+  const kind = String(b.kind || '').trim();
+  if (!PROPOSAL_KINDS[kind]) throw httpError(400, `kind must be one of ${Object.keys(PROPOSAL_KINDS).join(', ')} (Secrets, RBAC, Namespaces and cluster-scoped objects are never proposed by the agent)`);
+  const namespace = String(b.namespace || '').trim();
+  if (!DNS_LABEL.test(namespace)) throw httpError(400, 'namespace is required');
+  if (deniedNamespaces.includes(namespace)) throw httpError(403, `namespace ${namespace} is protected from agent proposals`);
+  const name = String(b.name || '').trim();
+  if (!DNS_SUBDOMAIN.test(name)) throw httpError(400, 'name is invalid');
+  const out = { title, reason, operation, kind, namespace, name, apiVersion: PROPOSAL_KINDS[kind] };
+  if (operation === 'apply') {
+    const manifest = b.manifest;
+    if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw httpError(400, 'apply requires a manifest object');
+    if (manifest.kind !== kind || manifest.metadata?.name !== name || (manifest.metadata?.namespace && manifest.metadata.namespace !== namespace)) {
+      throw httpError(400, 'manifest kind/name/namespace must match the proposal target');
+    }
+    const encoded = JSON.stringify(manifest);
+    if (Buffer.byteLength(encoded) > 48 * 1024) throw httpError(413, 'manifest exceeds 48 KiB');
+    if (/"kind"\s*:\s*"(Secret|Role|ClusterRole|RoleBinding|ClusterRoleBinding|ServiceAccount|Namespace)"/.test(encoded)) {
+      throw httpError(400, 'manifest may not embed Secret, RBAC, ServiceAccount or Namespace objects');
+    }
+    out.manifest = { ...manifest, metadata: { ...manifest.metadata, namespace } };
+  }
+  if (operation === 'scale') {
+    if (!['Deployment', 'StatefulSet'].includes(kind)) throw httpError(400, 'scale applies to Deployment or StatefulSet');
+    out.replicas = clampInt(b.replicas, 0, 50, 'replicas');
+  }
+  if (operation === 'restart' && !['Deployment', 'StatefulSet', 'DaemonSet'].includes(kind)) throw httpError(400, 'restart applies to workloads');
+  if (operation === 'set-image') {
+    if (!['Deployment', 'StatefulSet', 'DaemonSet', 'CronJob'].includes(kind)) throw httpError(400, 'set-image applies to workloads');
+    const container = String(b.container || '').trim();
+    const image = String(b.image || '').trim();
+    if (!DNS_LABEL.test(container)) throw httpError(400, 'container is required');
+    if (!IMAGE_REF.test(image)) throw httpError(400, 'image reference is invalid');
+    Object.assign(out, { container, image });
+  }
+  return out;
+}
+
+/** Parse an SSE byte stream into {event, data} records. */
+async function* readSse(body) {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for await (const chunk of body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    let index;
+    while ((index = buffer.indexOf('\n\n')) >= 0) {
+      const raw = buffer.slice(0, index);
+      buffer = buffer.slice(index + 2);
+      let event = 'message';
+      const data = [];
+      for (const line of raw.split('\n')) {
+        if (line.startsWith('event:')) event = line.slice(6).trim();
+        else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+      }
+      if (data.length) yield { event, data: data.join('\n') };
+    }
+  }
+}
+
+function createAgentApi({
+  verifyAuthed,
+  actorHasPermission,
+  restRequest,
+  readRawBody,
+  logAudit = async () => undefined,
+  runtime,
+  governedChange,
+  approveGovernedChange,
+  authErrorStatus = (e) => (Number.isInteger(e?.code) ? e.code : 500),
+  fetchImpl = fetch,
+  env = process.env,
+  now = () => Date.now(),
+  log = (line) => console.log(JSON.stringify(line)),
+}) {
+  const settings = {
+    namespace: runtime?.namespace || env.AGENT_NAMESPACE || 'polyon-rcc-agent',
+    image: env.AGENT_OPENCLAW_IMAGE || undefined,
+    trustedProxyCidrs: env.AGENT_TRUSTED_PROXY_CIDRS || '10.42.0.0/16',
+    forwardedFor: env.POD_IP || env.AGENT_FORWARDED_FOR || '10.42.0.1',
+    mcpUrl: env.AGENT_MCP_URL || 'http://rcc-ops-mcp.polyon-rcc-agent.svc.cluster.local:8090/mcp',
+    mcpMasterKey: env.AGENT_MCP_MASTER_KEY || '',
+    internalKey: env.AGENT_INTERNAL_KEY || '',
+    allowedHosts: parseAllowedHosts(env.AGENT_LLM_ALLOWED_HOSTS),
+    deniedNamespaces: String(env.AGENT_PROPOSAL_DENIED_NAMESPACES || DEFAULT_DENIED_NAMESPACES.join(','))
+      .split(',').map((s) => s.trim()).filter(Boolean),
+    turnTimeoutMs: Number(env.AGENT_TURN_TIMEOUT_MS || 300000),
+    requireAal2: env.AGENT_REQUIRE_AAL2 !== 'false',
+  };
+  const configured = Boolean(runtime && settings.mcpMasterKey.length >= 32 && settings.internalKey.length >= 32);
+  const verifyInternal = settings.internalKey.length >= 32 ? createVerifier(settings.internalKey, { now }) : null;
+  /** hash -> active turn. One turn per user keeps evidence/proposals correlated. */
+  const turns = new Map();
+  const timers = [];
+
+  const can = (actor, perm) => Boolean(actorHasPermission(actor, perm));
+  function need(actor, perm) {
+    if (!can(actor, perm)) throw httpError(403, `requires ${perm}`);
+  }
+  function requireStepUp(actor) {
+    if (settings.requireAal2 && actor.assurance !== 'aal2') throw httpError(403, 'this agent administration action requires MFA assurance aal2');
+  }
+
+  async function audit(actor, action, target, result, detail = {}, actorKind = 'human') {
+    const row = {
+      actor_id: actor?.sub && UUID.test(actor.sub) ? actor.sub : null,
+      actor_kind: actorKind,
+      subject_id: detail.subjectId && UUID.test(detail.subjectId) ? detail.subjectId : null,
+      action, target: String(target || '').slice(0, 300), result, detail,
+    };
+    await restRequest('agent_audit_event', { method: 'POST', body: [row], prefer: 'return=minimal' })
+      .catch((error) => log({ level: 'warn', msg: 'agent audit write failed', action, error: error?.msg || String(error) }));
+  }
+
+  async function loadPolicy() {
+    const rows = await restRequest('agent_policy', { query: 'select=*&id=eq.1' });
+    return Array.isArray(rows) && rows[0] ? rows[0] : { id: 1 };
+  }
+
+  async function patchPolicy(actor, patch) {
+    const rows = await restRequest('agent_policy', {
+      method: 'PATCH', query: 'id=eq.1',
+      body: { ...patch, updated_by: actor.sub, updated_at: new Date(now()).toISOString() },
+    });
+    return Array.isArray(rows) && rows[0] ? rows[0] : loadPolicy();
+  }
+
+  function llmFromPolicy(policy) {
+    if (!policy.llm_provider || !policy.llm_model || !policy.llm_base_url || !policy.llm_api) return null;
+    return { provider: policy.llm_provider, api: policy.llm_api, baseUrl: policy.llm_base_url, model: policy.llm_model };
+  }
+
+  function llmState(policy) {
+    if (policy.enabled === false) return 'disabled';
+    if (!llmFromPolicy(policy) || !policy.llm_key_fingerprint) return STATE_LLM_KEY_MISSING;
+    return 'ready';
+  }
+
+  async function runtimeRow(sub) {
+    const rows = await restRequest('agent_runtime', { query: `select=*&user_id=eq.${encodeURIComponent(sub)}` });
+    return Array.isArray(rows) ? rows[0] || null : null;
+  }
+
+  async function upsertRuntimeRow(sub, hash, patch) {
+    await restRequest('agent_runtime', {
+      method: 'POST', query: 'on_conflict=user_id',
+      body: [{ user_id: sub, user_hash: hash, ...patch, updated_at: new Date(now()).toISOString() }],
+      prefer: 'resolution=merge-duplicates,return=minimal',
+    });
+  }
+
+  /** Make sure the caller's own gateway exists, carries current config, and is ready. */
+  async function ensureRuntime(actor, policy, onStatus = () => undefined) {
+    const hash = userHash(actor.sub);
+    const llm = llmFromPolicy(policy);
+    if (llmState(policy) !== 'ready') throw httpError(409, LLM_KEY_MISSING_LABEL, { state: llmState(policy) });
+    const config = buildOpenClawConfig({
+      subject: actor.sub,
+      trustedProxyCidrs: settings.trustedProxyCidrs,
+      llm,
+      mcpUrl: settings.mcpUrl,
+      enabledTools: publicPolicy(policy).enabledTools,
+    });
+    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}`;
+    const [row, current] = await Promise.all([runtimeRow(actor.sub), runtime.status(hash)]);
+    if (current.state === 'ready' && row?.config_digest === digest) {
+      return { ...current, url: runtime.serviceUrl(hash), hash };
+    }
+    onStatus({ state: 'starting' });
+    await upsertRuntimeRow(actor.sub, hash, { state: 'starting', last_started_at: new Date(now()).toISOString() });
+    try {
+      const result = await runtime.ensure({
+        subject: actor.sub, hash, image: settings.image, config,
+        llmRevision: String(policy.llm_revision ?? 0),
+        mcpToken: mcpTokenFor(settings.mcpMasterKey, hash),
+      });
+      await upsertRuntimeRow(actor.sub, hash, { state: 'ready', config_digest: digest, last_active_at: new Date(now()).toISOString() });
+      await audit(actor, 'agent.runtime.start', `oc-${hash}`, 'ok', { subjectId: actor.sub });
+      return { ...result, hash };
+    } catch (error) {
+      await upsertRuntimeRow(actor.sub, hash, { state: 'failed' }).catch(() => undefined);
+      await audit(actor, 'agent.runtime.start', `oc-${hash}`, 'failed', { subjectId: actor.sub, error: String(error?.msg || error).slice(0, 200) });
+      throw error;
+    }
+  }
+
+  async function stopRuntime(actor, hash, subjectId, reasonAction = 'agent.runtime.stop') {
+    if (turns.has(hash)) throw httpError(409, 'agent turn in progress');
+    const result = await runtime.scale(hash, 0);
+    if (subjectId) await upsertRuntimeRow(subjectId, hash, { state: 'stopped', last_stopped_at: new Date(now()).toISOString() }).catch(() => undefined);
+    await audit(actor, reasonAction, `oc-${hash}`, 'ok', { subjectId }, actor ? 'human' : 'system');
+    return result;
+  }
+
+  // ── chat ──────────────────────────────────────────────────────────────────
+  async function ownSession(sub, sessionId) {
+    if (!UUID.test(String(sessionId || ''))) throw httpError(400, 'invalid session id');
+    const rows = await restRequest('agent_session', { query: `select=*&id=eq.${sessionId}&user_id=eq.${encodeURIComponent(sub)}` });
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) throw httpError(404, 'session not found');
+    return row;
+  }
+
+  async function chat(req, res, actor) {
+    need(actor, PERM_USE);
+    const body = await readJson(req);
+    const message = String(body.message || '').trim();
+    if (!message || message.length > MAX_MESSAGE_CHARS) throw httpError(400, `message must be 1-${MAX_MESSAGE_CHARS} characters`);
+    const policy = await loadPolicy();
+    const state = llmState(policy);
+    if (state === 'disabled') throw httpError(503, 'agent is disabled by an administrator', { state });
+    if (state !== 'ready') throw httpError(409, LLM_KEY_MISSING_LABEL, { state });
+    const hash = userHash(actor.sub);
+    if (turns.has(hash)) throw httpError(409, 'another agent turn is already in progress for this user');
+
+    const turn = { hash, actor, sessionId: null, messageId: null, res: null, evidence: 0, proposals: 0 };
+    turns.set(hash, turn);
+    const started = now();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), settings.turnTimeoutMs);
+    let closed = false;
+    // Watch the response, not the request: since Node 16 an IncomingMessage
+    // emits 'close' as soon as its body has been consumed, which would abort
+    // every turn immediately. The response closes when the client goes away.
+    res.on('close', () => { if (!res.writableEnded) { closed = true; controller.abort(); } });
+    try {
+      const session = body.sessionId
+        ? await ownSession(actor.sub, body.sessionId)
+        : (await restRequest('agent_session', { method: 'POST', body: [{ user_id: actor.sub, title: message.slice(0, 80) }] }))[0];
+      turn.sessionId = session.id;
+      const historyRows = await restRequest('agent_message', {
+        query: `select=role,content&session_id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}&status=eq.complete&order=created_at.desc&limit=${HISTORY_MESSAGES}`,
+      });
+      await restRequest('agent_message', { method: 'POST', body: [{ session_id: session.id, user_id: actor.sub, role: 'user', content: message }], prefer: 'return=minimal' });
+      const assistant = (await restRequest('agent_message', {
+        method: 'POST', body: [{ session_id: session.id, user_id: actor.sub, role: 'assistant', content: '', status: 'pending', model: policy.llm_model }],
+      }))[0];
+      turn.messageId = assistant.id;
+
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        'x-accel-buffering': 'no',
+        connection: 'keep-alive',
+      });
+      turn.res = res;
+      const send = (event, data) => { if (!closed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+      turn.send = send;
+      send('session', { sessionId: session.id, messageId: assistant.id });
+
+      const gateway = await ensureRuntime(actor, policy, (s) => send('runtime', s));
+      send('runtime', { state: 'ready' });
+      const input = [...(Array.isArray(historyRows) ? historyRows : [])].reverse()
+        .map((m) => ({ type: 'message', role: m.role, content: String(m.content).slice(0, MAX_MESSAGE_CHARS) }));
+      input.push({ type: 'message', role: 'user', content: message });
+
+      const upstream = await fetchImpl(`${gateway.url}/v1/responses`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+          // Trusted-proxy identity: the gateway accepts only this one subject.
+          [USER_HEADER]: actor.sub,
+          [PROXY_MARKER_HEADER]: '1',
+          'x-forwarded-proto': 'https',
+          'x-forwarded-for': settings.forwardedFor,
+          // Narrow the operator scopes to chat only (no admin => no model or
+          // config override from the request path).
+          'x-openclaw-scopes': 'operator.write',
+        },
+        body: JSON.stringify({ model: 'openclaw/default', stream: true, input }),
+      });
+      if (!upstream.ok || !upstream.body) {
+        throw httpError(502, `agent gateway answered ${upstream.status}`);
+      }
+      let text = '';
+      let usage = null;
+      let failed = null;
+      for await (const record of readSse(upstream.body)) {
+        if (record.data === '[DONE]') break;
+        let data;
+        try { data = JSON.parse(record.data); } catch { continue; }
+        const type = data.type || record.event;
+        if (type === 'response.output_text.delta' && typeof data.delta === 'string') {
+          text += data.delta;
+          send('delta', { text: data.delta });
+        } else if (type === 'response.completed') {
+          usage = data.response?.usage || null;
+        } else if (type === 'response.failed' || type === 'error') {
+          failed = String(data.response?.error?.message || data.error?.message || data.message || 'agent run failed').slice(0, 300);
+        }
+      }
+      const status = failed ? 'error' : 'complete';
+      await restRequest('agent_message', {
+        method: 'PATCH', query: `id=eq.${assistant.id}&user_id=eq.${encodeURIComponent(actor.sub)}`,
+        body: { content: (text || failed || '').slice(0, 64000), status }, prefer: 'return=minimal',
+      });
+      await restRequest('agent_session', {
+        method: 'PATCH', query: `id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`,
+        body: { message_count: Number(session.message_count || 0) + 2, last_message_at: new Date(now()).toISOString() }, prefer: 'return=minimal',
+      });
+      const usageRow = {
+        user_id: actor.sub, session_id: session.id, model: policy.llm_model,
+        input_tokens: Number(usage?.input_tokens || 0), output_tokens: Number(usage?.output_tokens || 0),
+        total_tokens: Number(usage?.total_tokens || 0), duration_ms: now() - started,
+      };
+      await restRequest('agent_usage', { method: 'POST', body: [usageRow], prefer: 'return=minimal' }).catch(() => undefined);
+      await upsertRuntimeRow(actor.sub, hash, { state: 'ready', last_active_at: new Date(now()).toISOString() }).catch(() => undefined);
+      if (failed) send('error', { error: failed });
+      send('done', { sessionId: session.id, messageId: assistant.id, status, usage: usageRow, evidence: turn.evidence, proposals: turn.proposals });
+      res.end();
+    } catch (error) {
+      if (turn.messageId) {
+        await restRequest('agent_message', {
+          method: 'PATCH', query: `id=eq.${turn.messageId}&user_id=eq.${encodeURIComponent(actor.sub)}`,
+          body: { status: closed ? 'aborted' : 'error', content: String(error?.msg || 'agent turn failed').slice(0, 500) }, prefer: 'return=minimal',
+        }).catch(() => undefined);
+      }
+      if (turn.res) {
+        turn.send?.('error', { error: String(error?.msg || 'agent turn failed').slice(0, 300), state: error?.state || null });
+        res.end();
+      } else {
+        throw error;
+      }
+    } finally {
+      clearTimeout(timeout);
+      turns.delete(hash);
+    }
+    return undefined;
+  }
+
+  // ── internal endpoints (rcc-ops-mcp -> backend, HMAC signed) ───────────────
+  async function handleInternal(req, res) {
+    const url = new URL(req.url, 'http://backend.local');
+    if (!url.pathname.startsWith(`${INTERNAL_PREFIX}/`)) return false;
+    // Internal endpoints are a pod-to-pod hop. A request that went through the
+    // public nginx carries forwarding headers and is refused outright.
+    if (req.headers['x-forwarded-host'] || req.headers['x-real-ip']) return send(res, 404, { error: 'not found' }), true;
+    if (req.method !== 'POST' || !verifyInternal) return send(res, verifyInternal ? 405 : 503, { error: 'internal agent API unavailable' }), true;
+    const raw = (await readRawBody(req)).toString('utf8');
+    const verdict = verifyInternal({ method: req.method, path: url.pathname, headers: req.headers, body: raw });
+    if (!verdict.ok) {
+      await audit(null, 'agent.internal.reject', url.pathname, 'denied', { reason: verdict.reason }, 'agent');
+      return send(res, 401, { error: 'invalid internal signature' }), true;
+    }
+    let body;
+    try { body = raw ? JSON.parse(raw) : {}; } catch { return send(res, 400, { error: 'invalid json' }), true; }
+    const turn = turns.get(verdict.userHash);
+    if (!turn || !turn.sessionId) {
+      await audit(null, 'agent.internal.no-turn', url.pathname, 'denied', { userHash: verdict.userHash }, 'agent');
+      return send(res, 409, { error: 'no active user turn for this agent runtime' }), true;
+    }
+    try {
+      if (url.pathname === `${INTERNAL_PREFIX}/evidence`) return send(res, 201, await recordEvidence(turn, body)), true;
+      if (url.pathname === `${INTERNAL_PREFIX}/proposals`) return send(res, 201, await submitProposal(turn, body)), true;
+      return send(res, 404, { error: 'unknown internal route' }), true;
+    } catch (error) {
+      return send(res, authErrorStatus(error), { error: error?.msg || 'internal agent request failed' }), true;
+    }
+  }
+
+  async function recordEvidence(turn, body) {
+    const tool = String(body.tool || '');
+    if (!AGENT_TOOL_IDS.includes(tool) || tool === 'propose_change') throw httpError(400, 'unknown evidence tool');
+    const args = body.arguments && typeof body.arguments === 'object' && !Array.isArray(body.arguments) ? body.arguments : {};
+    const row = {
+      session_id: turn.sessionId, message_id: turn.messageId, user_id: turn.actor.sub, tool,
+      arguments: JSON.stringify(args).length <= 2000 ? args : { truncated: true, digest: `sha256:${sha256(JSON.stringify(args))}` },
+      ok: body.ok === true,
+      result_digest: /^sha256:[0-9a-f]{64}$/.test(String(body.resultDigest || '')) ? body.resultDigest : null,
+      summary: String(body.summary || '').slice(0, 4000),
+    };
+    const saved = (await restRequest('agent_tool_call', { method: 'POST', body: [row] }))[0] || row;
+    turn.evidence += 1;
+    turn.send?.('evidence', { id: saved.id, tool, arguments: row.arguments, ok: row.ok, summary: row.summary.slice(0, 600), resultDigest: row.result_digest });
+    return { recorded: true, id: saved.id || null };
+  }
+
+  async function submitProposal(turn, body) {
+    const actor = turn.actor;
+    const proposal = validateProposal(body, settings.deniedNamespaces);
+    const proposalId = randomUUID();
+    await restRequest('agent_proposal', {
+      method: 'POST', prefer: 'return=minimal',
+      body: [{
+        id: proposalId, user_id: actor.sub, session_id: turn.sessionId, message_id: turn.messageId,
+        title: proposal.title, reason: proposal.reason, operation: proposal.operation,
+        kind: proposal.kind, namespace: proposal.namespace, name: proposal.name, status: 'submitting',
+      }],
+    });
+    const desiredState = {
+      contract: 'polyon.rcc.agent-proposal/v1',
+      operation: proposal.operation,
+      resource: { apiVersion: proposal.apiVersion, kind: proposal.kind, namespace: proposal.namespace, name: proposal.name },
+      ...(proposal.manifest ? { manifest: proposal.manifest } : {}),
+      ...(proposal.replicas !== undefined ? { replicas: proposal.replicas } : {}),
+      ...(proposal.image ? { container: proposal.container, image: proposal.image } : {}),
+      origin: { agent: 'openclaw', proposalId, sessionId: turn.sessionId, requestedBy: actor.sub },
+    };
+    try {
+      const result = await governedChange(actor, {
+        consumerId: 'rcc-agent-k8s',
+        action: proposal.operation === 'delete' ? 'delete' : 'apply',
+        target: `${proposal.kind}/${proposal.namespace}/${proposal.name}`,
+        reason: `[RCC AI 에이전트 제안] ${proposal.title} - ${proposal.reason}`.slice(0, 1000),
+        desiredState,
+        idempotencyKey: `agent:${proposalId}`,
+      });
+      const patch = {
+        status: 'proposed', change_request_id: result.requestId || null,
+        pull_number: result.pullRequest?.number || null, pull_url: result.pullRequest?.url || null,
+        updated_at: new Date(now()).toISOString(),
+      };
+      await restRequest('agent_proposal', { method: 'PATCH', query: `id=eq.${proposalId}`, body: patch, prefer: 'return=minimal' });
+      await audit(actor, 'agent.proposal.create', `${proposal.kind}/${proposal.namespace}/${proposal.name}`, 'ok', { subjectId: actor.sub, proposalId, requestId: patch.change_request_id, pullUrl: patch.pull_url });
+      turn.proposals += 1;
+      const event = { id: proposalId, title: proposal.title, operation: proposal.operation, target: `${proposal.kind}/${proposal.namespace}/${proposal.name}`, status: 'proposed', requestId: patch.change_request_id, pullRequest: { number: patch.pull_number, url: patch.pull_url } };
+      turn.send?.('proposal', event);
+      return { ...event, note: 'Proposal only. Two people must approve the pull request before the reconciler applies it.' };
+    } catch (error) {
+      // PostgREST answers 404 when begin_change / consumer_contract are absent
+      // (e.g. a CC1 baseline without the governed change tables).
+      const missing = error?.code === 404 || /consumer contract not found/.test(String(error?.msg || ''));
+      const message = missing ? 'change control is not installed on this control center' : String(error?.msg || 'proposal failed');
+      await restRequest('agent_proposal', { method: 'PATCH', query: `id=eq.${proposalId}`, body: { status: 'failed', error: message.slice(0, 500), updated_at: new Date(now()).toISOString() }, prefer: 'return=minimal' }).catch(() => undefined);
+      await audit(actor, 'agent.proposal.create', `${proposal.kind}/${proposal.namespace}/${proposal.name}`, 'failed', { subjectId: actor.sub, proposalId, error: message.slice(0, 200) });
+      turn.send?.('proposal', { id: proposalId, title: proposal.title, status: 'failed', error: message });
+      throw httpError(missing ? 503 : (error?.code || 502), message);
+    }
+  }
+
+  // ── public routes ─────────────────────────────────────────────────────────
+  async function readJson(req) {
+    const raw = (await readRawBody(req)).toString('utf8');
+    if (!raw) return {};
+    try { return JSON.parse(raw); } catch { throw httpError(400, 'invalid json body'); }
+  }
+
+  function send(res, code, obj) {
+    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(obj === null ? '' : JSON.stringify(obj));
+  }
+
+  function limitParam(url, fallback = 50, max = 200) {
+    const n = Number(url.searchParams.get('limit') || fallback);
+    return Number.isInteger(n) && n > 0 ? Math.min(n, max) : fallback;
+  }
+
+  async function health(actor) {
+    need(actor, PERM_USE);
+    if (!configured) return { status: 'unavailable', reason: 'agent plane is not configured on this control center' };
+    const policy = await loadPolicy();
+    const state = llmState(policy);
+    const hash = userHash(actor.sub);
+    let runtimeState = 'unknown';
+    try { runtimeState = (await runtime.status(hash)).state; } catch { runtimeState = 'unknown'; }
+    return {
+      status: state === 'ready' ? 'ok' : state,
+      label: state === STATE_LLM_KEY_MISSING ? LLM_KEY_MISSING_LABEL : null,
+      llm: { configured: state === 'ready', provider: policy.llm_provider || null, model: policy.llm_model || null },
+      runtime: { state: runtimeState, busy: turns.has(hash) },
+      tools: publicPolicy(policy).enabledTools,
+      permissions: { use: true, admin: can(actor, PERM_ADMIN), approve: can(actor, PERM_APPROVE) },
+    };
+  }
+
+  async function retention(actor, method, body) {
+    need(actor, PERM_USE);
+    const policy = publicPolicy(await loadPolicy());
+    if (method === 'PUT') {
+      const value = body.retentionDays === null || body.retentionDays === undefined || body.retentionDays === ''
+        ? null : clampInt(body.retentionDays, 1, policy.maxRetentionDays, 'retentionDays');
+      await restRequest('agent_user_setting', {
+        method: 'POST', query: 'on_conflict=user_id',
+        body: [{ user_id: actor.sub, retention_days: value, updated_at: new Date(now()).toISOString() }],
+        prefer: 'resolution=merge-duplicates,return=minimal',
+      });
+      await audit(actor, 'agent.retention.user', actor.sub, 'ok', { subjectId: actor.sub, retentionDays: value });
+    }
+    const rows = await restRequest('agent_user_setting', { query: `select=retention_days&user_id=eq.${encodeURIComponent(actor.sub)}` });
+    const own = Array.isArray(rows) && rows[0] ? rows[0].retention_days : null;
+    return {
+      retentionDays: own,
+      effectiveDays: Math.min(own ?? policy.defaultRetentionDays, policy.maxRetentionDays),
+      defaultDays: policy.defaultRetentionDays,
+      maxDays: policy.maxRetentionDays,
+    };
+  }
+
+  async function putConfig(actor, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    const current = publicPolicy(await loadPolicy());
+    const patch = {};
+    if (body.enabled !== undefined) patch.enabled = body.enabled === true;
+    if (body.idleMinutes !== undefined) patch.idle_minutes = clampInt(body.idleMinutes, 5, 1440, 'idleMinutes');
+    const max = body.maxRetentionDays !== undefined ? clampInt(body.maxRetentionDays, 1, 3650, 'maxRetentionDays') : current.maxRetentionDays;
+    const def = body.defaultRetentionDays !== undefined ? clampInt(body.defaultRetentionDays, 1, 3650, 'defaultRetentionDays') : current.defaultRetentionDays;
+    if (def > max) throw httpError(400, 'defaultRetentionDays must not exceed maxRetentionDays');
+    patch.max_retention_days = max; patch.default_retention_days = def;
+    const saved = publicPolicy(await patchPolicy(actor, patch));
+    await audit(actor, 'agent.config.update', 'agent_policy', 'ok', { patch });
+    await logAudit(actor, 'agent-config-update', 'agent_policy', 'ok', 'RCC AI agent policy update', { targetType: 'agent-policy' }).catch(() => undefined);
+    return saved;
+  }
+
+  async function putTools(actor, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    const enabled = Array.isArray(body.enabled) ? [...new Set(body.enabled.map(String))] : null;
+    if (!enabled || enabled.some((id) => !AGENT_TOOL_IDS.includes(id))) throw httpError(400, `enabled must be a subset of ${AGENT_TOOL_IDS.join(', ')}`);
+    const saved = publicPolicy(await patchPolicy(actor, { enabled_tools: enabled }));
+    await audit(actor, 'agent.tools.update', 'agent_policy', 'ok', { enabled });
+    return toolsView(saved);
+  }
+
+  function toolsView(policy) {
+    return {
+      tools: AGENT_TOOL_CATALOG.map((tool) => ({ ...tool, enabled: policy.enabledTools.includes(tool.id) })),
+      deniedAlways: ['exec', 'shell', 'process', 'fs', 'browser', 'web', 'cron', 'message', 'node-agent', 'kubernetes write'],
+    };
+  }
+
+  async function putModels(actor, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    const llm = validateLlmSettings(body, settings.allowedHosts);
+    const policy = await loadPolicy();
+    const saved = publicPolicy(await patchPolicy(actor, {
+      llm_provider: llm.provider, llm_api: llm.api, llm_base_url: llm.baseUrl, llm_model: llm.model,
+      llm_revision: Number(policy.llm_revision || 0) + 1,
+      llm_updated_by: actor.sub, llm_updated_at: new Date(now()).toISOString(),
+    }));
+    await audit(actor, 'agent.models.update', llm.provider, 'ok', { ...llm });
+    await logAudit(actor, 'agent-llm-model-update', llm.provider, 'ok', 'RCC AI agent LLM provider/model update', { targetType: 'agent-llm' }).catch(() => undefined);
+    return saved.llm;
+  }
+
+  async function keysView() {
+    const policy = publicPolicy(await loadPolicy());
+    let secret = { present: false };
+    try { secret = await runtime.llmSecretPresent(); } catch { secret = { present: false, error: 'unreachable' }; }
+    return {
+      configured: Boolean(policy.llm.keyFingerprint && secret.present),
+      state: policy.llm.keyFingerprint && secret.present ? 'configured' : STATE_LLM_KEY_MISSING,
+      label: policy.llm.keyFingerprint && secret.present ? null : LLM_KEY_MISSING_LABEL,
+      fingerprint: policy.llm.keyFingerprint,
+      secretPresent: Boolean(secret.present),
+      provider: policy.llm.provider,
+      updatedAt: policy.llm.updatedAt,
+      updatedBy: policy.llm.updatedBy,
+    };
+  }
+
+  async function putKey(actor, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    const apiKey = validateApiKey(body.apiKey);
+    const policy = await loadPolicy();
+    if (!policy.llm_provider) throw httpError(409, 'configure the LLM provider and model before setting the key');
+    const fingerprint = keyFingerprint(apiKey);
+    await runtime.writeLlmSecret(apiKey, { fingerprint, provider: policy.llm_provider });
+    await patchPolicy(actor, {
+      llm_key_fingerprint: fingerprint,
+      llm_revision: Number(policy.llm_revision || 0) + 1,
+      llm_updated_by: actor.sub, llm_updated_at: new Date(now()).toISOString(),
+    });
+    await audit(actor, 'agent.key.rotate', policy.llm_provider, 'ok', { fingerprint });
+    await logAudit(actor, 'agent-llm-key-rotate', policy.llm_provider, 'ok', 'RCC AI agent LLM key set/rotate', {
+      targetType: 'agent-llm', payloadDigest: sha256(fingerprint),
+    }).catch(() => undefined);
+    return keysView();
+  }
+
+  async function deleteKey(actor) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    const policy = await loadPolicy();
+    await runtime.deleteLlmSecret();
+    await patchPolicy(actor, { llm_key_fingerprint: null, llm_revision: Number(policy.llm_revision || 0) + 1, llm_updated_by: actor.sub, llm_updated_at: new Date(now()).toISOString() });
+    await audit(actor, 'agent.key.delete', policy.llm_provider || 'llm', 'ok', {});
+    await logAudit(actor, 'agent-llm-key-delete', policy.llm_provider || 'llm', 'ok', 'RCC AI agent LLM key removal', { targetType: 'agent-llm' }).catch(() => undefined);
+    return keysView();
+  }
+
+  async function listSessions(actor, url) {
+    need(actor, PERM_USE);
+    const limit = limitParam(url);
+    if (url.searchParams.get('scope') === 'all') {
+      need(actor, PERM_ADMIN);
+      // Administrators see metadata only: never titles or content of another user.
+      return restRequest('agent_session', { query: `select=id,user_id,message_count,created_at,last_message_at&order=last_message_at.desc&limit=${limit}` });
+    }
+    return restRequest('agent_session', { query: `select=id,title,message_count,created_at,last_message_at&user_id=eq.${encodeURIComponent(actor.sub)}&order=last_message_at.desc&limit=${limit}` });
+  }
+
+  async function sessionDetail(actor, id) {
+    need(actor, PERM_USE);
+    const session = await ownSession(actor.sub, id);
+    const own = `session_id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`;
+    const [messages, toolCalls, proposals] = await Promise.all([
+      restRequest('agent_message', { query: `select=id,role,content,status,model,created_at&${own}&order=created_at.asc&limit=500` }),
+      restRequest('agent_tool_call', { query: `select=id,message_id,tool,arguments,ok,summary,result_digest,created_at&${own}&order=created_at.asc&limit=500` }),
+      restRequest('agent_proposal', { query: `select=id,message_id,title,operation,kind,namespace,name,status,change_request_id,pull_url,pull_number,error,created_at&${own}&order=created_at.asc` }),
+    ]);
+    return { session, messages, evidence: toolCalls, proposals };
+  }
+
+  async function deleteSession(actor, id) {
+    need(actor, PERM_USE);
+    const session = await ownSession(actor.sub, id);
+    await restRequest('agent_session', { method: 'DELETE', query: `id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`, prefer: 'return=minimal' });
+    await audit(actor, 'agent.session.delete', session.id, 'ok', { subjectId: actor.sub });
+    return null;
+  }
+
+  async function listProposals(actor, url) {
+    need(actor, PERM_USE);
+    const limit = limitParam(url);
+    const fields = 'select=id,user_id,session_id,title,reason,operation,kind,namespace,name,status,change_request_id,pull_url,pull_number,error,created_at';
+    if (url.searchParams.get('scope') === 'all') {
+      if (!can(actor, PERM_APPROVE) && !can(actor, PERM_ADMIN)) throw httpError(403, `requires ${PERM_APPROVE}`);
+      return restRequest('agent_proposal', { query: `${fields}&order=created_at.desc&limit=${limit}` });
+    }
+    return restRequest('agent_proposal', { query: `${fields}&user_id=eq.${encodeURIComponent(actor.sub)}&order=created_at.desc&limit=${limit}` });
+  }
+
+  async function approveProposal(actor, id, body) {
+    need(actor, PERM_APPROVE); requireStepUp(actor);
+    if (!UUID.test(String(id))) throw httpError(400, 'invalid proposal id');
+    const rows = await restRequest('agent_proposal', { query: `select=id,user_id,change_request_id,status&id=eq.${id}` });
+    const proposal = Array.isArray(rows) ? rows[0] : null;
+    if (!proposal?.change_request_id) throw httpError(409, 'proposal has no change request to approve');
+    // The existing change-control approval enforces the two-person rule
+    // (creator != approver), console.git.change and AAL2.
+    const result = await approveGovernedChange(actor, proposal.change_request_id, body);
+    await restRequest('agent_proposal', { method: 'PATCH', query: `id=eq.${id}`, body: { status: result.merged ? 'merged' : proposal.status, updated_at: new Date(now()).toISOString() }, prefer: 'return=minimal' });
+    await audit(actor, 'agent.proposal.approve', proposal.change_request_id, 'ok', { proposalId: id, merged: Boolean(result.merged) });
+    return result;
+  }
+
+  async function usage(actor, url) {
+    need(actor, PERM_USE);
+    const sinceDays = clampInt(url.searchParams.get('days') || 30, 1, 365, 'days');
+    const since = new Date(now() - sinceDays * 86400000).toISOString();
+    const all = url.searchParams.get('scope') !== 'me' && can(actor, PERM_ADMIN);
+    const query = `select=user_id,model,input_tokens,output_tokens,total_tokens,duration_ms,created_at&created_at=gte.${encodeURIComponent(since)}${all ? '' : `&user_id=eq.${encodeURIComponent(actor.sub)}`}&order=created_at.desc&limit=5000`;
+    const rows = await restRequest('agent_usage', { query });
+    const byUser = new Map();
+    let totals = { turns: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+    for (const r of Array.isArray(rows) ? rows : []) {
+      const u = byUser.get(r.user_id) || { userId: r.user_id, turns: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+      u.turns += 1; u.inputTokens += r.input_tokens; u.outputTokens += r.output_tokens; u.totalTokens += r.total_tokens;
+      byUser.set(r.user_id, u);
+      totals = { turns: totals.turns + 1, inputTokens: totals.inputTokens + r.input_tokens, outputTokens: totals.outputTokens + r.output_tokens, totalTokens: totals.totalTokens + r.total_tokens };
+    }
+    return { scope: all ? 'all' : 'me', days: sinceDays, totals, users: [...byUser.values()].sort((a, b) => b.totalTokens - a.totalTokens) };
+  }
+
+  async function overview(actor) {
+    need(actor, PERM_ADMIN);
+    const policy = publicPolicy(await loadPolicy());
+    let runtimes = [];
+    let runtimeError = null;
+    try { runtimes = await runtime.list(); } catch (error) { runtimeError = error?.msg || 'unreachable'; }
+    const rows = await restRequest('agent_runtime', { query: 'select=user_id,user_hash,state,last_active_at,last_started_at,last_stopped_at' });
+    const byHash = new Map((Array.isArray(rows) ? rows : []).map((r) => [r.user_hash, r]));
+    return {
+      configured,
+      namespace: settings.namespace,
+      state: llmState(await loadPolicy()),
+      policy,
+      keys: await keysView(),
+      allowedHosts: settings.allowedHosts,
+      runtimes: runtimes.map((r) => ({ ...r, userId: byHash.get(r.hash)?.user_id || null, lastActiveAt: byHash.get(r.hash)?.last_active_at || null, busy: turns.has(r.hash) })),
+      runtimeError,
+    };
+  }
+
+  async function adminRuntime(actor, hash, action) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    if (!/^[0-9a-f]{20}$/.test(hash)) throw httpError(400, 'invalid runtime id');
+    const rows = await restRequest('agent_runtime', { query: `select=user_id&user_hash=eq.${hash}` });
+    const subjectId = Array.isArray(rows) && rows[0] ? rows[0].user_id : null;
+    if (action === 'stop') return stopRuntime(actor, hash, subjectId, 'agent.runtime.admin-stop');
+    if (turns.has(hash)) throw httpError(409, 'agent turn in progress');
+    const result = await runtime.remove(hash);
+    if (subjectId) await upsertRuntimeRow(subjectId, hash, { state: 'absent', config_digest: null });
+    await audit(actor, 'agent.runtime.delete', `oc-${hash}`, 'ok', { subjectId });
+    return result;
+  }
+
+  async function auditList(actor, url) {
+    need(actor, PERM_ADMIN);
+    return restRequest('agent_audit_event', { query: `select=id,at,actor_id,actor_kind,subject_id,action,target,result,detail&order=at.desc&limit=${limitParam(url, 100, 500)}` });
+  }
+
+  async function purge(actor) {
+    const rows = await restRequest('rpc/agent_purge_expired', { method: 'POST', body: {} });
+    const result = Array.isArray(rows) ? rows[0] : rows;
+    if (actor) await audit(actor, 'agent.retention.purge-now', 'console.agent_session', 'ok', { result });
+    return { sessionsDeleted: result?.sessions_deleted ?? 0, usersAffected: result?.users_affected ?? 0 };
+  }
+
+  async function handle(req, res) {
+    const url = new URL(req.url, 'http://backend.local');
+    const p = url.pathname;
+    if (p !== ROUTE_PREFIX && !p.startsWith(`${ROUTE_PREFIX}/`)) return false;
+    const m = req.method;
+    try {
+      const actor = await verifyAuthed(req);
+      if (p === `${ROUTE_PREFIX}/health` && m === 'GET') {
+        const result = await health(actor);
+        return send(res, result.status === 'unavailable' ? 503 : 200, result), true;
+      }
+      if (!configured) throw httpError(503, 'agent plane is not configured on this control center');
+      if (p === `${ROUTE_PREFIX}/chat` && m === 'POST') return (await chat(req, res, actor)), true;
+      if (p === `${ROUTE_PREFIX}/runtime` && m === 'GET') {
+        need(actor, PERM_USE);
+        return send(res, 200, await runtime.status(userHash(actor.sub))), true;
+      }
+      if (p === `${ROUTE_PREFIX}/runtime` && m === 'POST') {
+        need(actor, PERM_USE);
+        const body = await readJson(req);
+        if (body.action === 'start') {
+          const result = await ensureRuntime(actor, await loadPolicy());
+          return send(res, 200, { state: result.state, name: result.name }), true;
+        }
+        if (body.action === 'stop') return send(res, 200, await stopRuntime(actor, userHash(actor.sub), actor.sub)), true;
+        throw httpError(400, 'action must be start or stop');
+      }
+      if (p === `${ROUTE_PREFIX}/config` && m === 'GET') { need(actor, PERM_ADMIN); return send(res, 200, publicPolicy(await loadPolicy())), true; }
+      if (p === `${ROUTE_PREFIX}/config` && m === 'PUT') return send(res, 200, await putConfig(actor, await readJson(req))), true;
+      if (p === `${ROUTE_PREFIX}/models` && m === 'GET') {
+        need(actor, PERM_ADMIN);
+        return send(res, 200, { presets: LLM_PROVIDER_PRESETS, current: publicPolicy(await loadPolicy()).llm, allowedHosts: settings.allowedHosts }), true;
+      }
+      if (p === `${ROUTE_PREFIX}/models` && m === 'PUT') return send(res, 200, await putModels(actor, await readJson(req))), true;
+      if (p === `${ROUTE_PREFIX}/keys` && m === 'GET') { need(actor, PERM_ADMIN); return send(res, 200, await keysView()), true; }
+      if (p === `${ROUTE_PREFIX}/keys` && m === 'PUT') return send(res, 200, await putKey(actor, await readJson(req))), true;
+      if (p === `${ROUTE_PREFIX}/keys` && m === 'DELETE') return send(res, 200, await deleteKey(actor)), true;
+      if (p === `${ROUTE_PREFIX}/tools` && m === 'GET') { need(actor, PERM_USE); return send(res, 200, toolsView(publicPolicy(await loadPolicy()))), true; }
+      if (p === `${ROUTE_PREFIX}/tools` && m === 'PUT') return send(res, 200, await putTools(actor, await readJson(req))), true;
+      if (p === `${ROUTE_PREFIX}/sessions` && m === 'GET') return send(res, 200, await listSessions(actor, url)), true;
+      const sessionPath = p.match(/^\/api\/agent\/sessions\/([0-9a-fA-F-]{36})$/);
+      if (sessionPath && m === 'GET') return send(res, 200, await sessionDetail(actor, sessionPath[1])), true;
+      if (sessionPath && m === 'DELETE') return send(res, 204, await deleteSession(actor, sessionPath[1])), true;
+      if (p === `${ROUTE_PREFIX}/proposals` && m === 'GET') return send(res, 200, await listProposals(actor, url)), true;
+      const approvePath = p.match(/^\/api\/agent\/proposals\/([0-9a-fA-F-]{36})\/approve$/);
+      if (approvePath && m === 'POST') return send(res, 200, await approveProposal(actor, approvePath[1], await readJson(req))), true;
+      if (p === `${ROUTE_PREFIX}/audit` && m === 'GET') return send(res, 200, await auditList(actor, url)), true;
+      if (p === `${ROUTE_PREFIX}/usage` && m === 'GET') return send(res, 200, await usage(actor, url)), true;
+      if (p === `${ROUTE_PREFIX}/retention` && (m === 'GET' || m === 'PUT')) {
+        return send(res, 200, await retention(actor, m, m === 'PUT' ? await readJson(req) : {})), true;
+      }
+      if (p === `${ROUTE_PREFIX}/admin/overview` && m === 'GET') return send(res, 200, await overview(actor)), true;
+      const runtimeAdmin = p.match(/^\/api\/agent\/admin\/runtimes\/([0-9a-f]{20})\/(stop|delete)$/);
+      if (runtimeAdmin && m === 'POST') return send(res, 200, await adminRuntime(actor, runtimeAdmin[1], runtimeAdmin[2])), true;
+      if (p === `${ROUTE_PREFIX}/admin/purge` && m === 'POST') {
+        need(actor, PERM_ADMIN); requireStepUp(actor);
+        return send(res, 200, await purge(actor)), true;
+      }
+      return send(res, 404, { error: 'unknown agent route' }), true;
+    } catch (error) {
+      if (res.headersSent) { res.end(); return true; }
+      const body = { error: error?.msg || 'agent request failed' };
+      if (error?.state) body.state = error.state;
+      return send(res, authErrorStatus(error), body), true;
+    }
+  }
+
+  async function reapIdle() {
+    if (!configured) return { stopped: [] };
+    const policy = publicPolicy(await loadPolicy());
+    const cutoff = now() - policy.idleMinutes * 60000;
+    const rows = await restRequest('agent_runtime', { query: 'select=user_id,user_hash,last_active_at,last_started_at' });
+    const byHash = new Map((Array.isArray(rows) ? rows : []).map((r) => [r.user_hash, r]));
+    const stopped = [];
+    for (const item of await runtime.list()) {
+      if (!item.hash || item.replicas === 0 || turns.has(item.hash)) continue;
+      const row = byHash.get(item.hash);
+      const last = Date.parse(row?.last_active_at || row?.last_started_at || item.createdAt || 0) || 0;
+      if (last > cutoff) continue;
+      await runtime.scale(item.hash, 0);
+      if (row) await upsertRuntimeRow(row.user_id, item.hash, { state: 'stopped', last_stopped_at: new Date(now()).toISOString() });
+      await audit(null, 'agent.runtime.idle-stop', item.name, 'ok', { subjectId: row?.user_id || null, idleMinutes: policy.idleMinutes }, 'system');
+      stopped.push(item.name);
+    }
+    return { stopped };
+  }
+
+  function start({ reapEveryMs = 60000, purgeEveryMs = 3600000 } = {}) {
+    if (!configured) return;
+    const guard = (name, fn) => () => fn().catch((error) => log({ level: 'warn', msg: `agent ${name} failed`, error: error?.msg || String(error) }));
+    timers.push(setInterval(guard('idle reaper', reapIdle), reapEveryMs));
+    timers.push(setInterval(guard('retention purge', () => purge(null)), purgeEveryMs));
+    for (const timer of timers) timer.unref?.();
+  }
+
+  function stop() { while (timers.length) clearInterval(timers.pop()); }
+
+  return { handle, handleInternal, start, stop, reapIdle, purge, configured, turns, settings };
+}
+
+module.exports = {
+  createAgentApi,
+  validateProposal,
+  publicPolicy,
+  readSse,
+  ROUTE_PREFIX,
+  INTERNAL_PREFIX,
+  PERM_USE,
+  PERM_ADMIN,
+  PERM_APPROVE,
+  STATE_LLM_KEY_MISSING,
+  LLM_KEY_MISSING_LABEL,
+  PROPOSAL_KINDS,
+};

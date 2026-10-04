@@ -21,14 +21,19 @@ COPY opensphere-console-backend/manual-api.js ./manual-api.js
 COPY opensphere-console-backend/operation-api.js ./operation-api.js
 COPY opensphere-console-backend/maintenance-coordinator.js ./maintenance-coordinator.js
 COPY opensphere-console-backend/maintenance-client.js ./maintenance-client.js
+# RCC AI agent: per-user OpenClaw runtime controller and /api/agent surface.
+COPY opensphere-console-backend/agent-api.js ./agent-api.js
+COPY opensphere-console-backend/agent-openclaw.js ./agent-openclaw.js
+COPY opensphere-console-backend/agent-runtime.js ./agent-runtime.js
+COPY opensphere-console-backend/agent-internal-signature.js ./agent-internal-signature.js
 # The maintenance service shares this image but runs as a different workload
 # with a different ServiceAccount and a different command.
 COPY rcc-maintenance/server.js /app/rcc-maintenance/server.js
 COPY notification-dispatcher/contract.js /app/notification-dispatcher/contract.js
 # Manual content is served read-only from this generated seed. It is a build
-# artifact of `npm run manual:seed`, not a runtime dependency on the gateway.
-COPY opensphere-console-oaa-gateway/manual-seeds/opensphere-core-manuals.json \
-     /app/opensphere-console-oaa-gateway/manual-seeds/opensphere-core-manuals.json
+# artifact of `npm run manual:seed` (backend/manual-seeds).
+COPY manual-seeds/opensphere-core-manuals.json \
+     /app/manual-seeds/opensphere-core-manuals.json
 RUN chown -R 1001:1001 /app \
     && chmod -R u=rwX,go=rX /app
 ENV PORT=8080
