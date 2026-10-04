@@ -39,7 +39,7 @@ import { AgentChatStore, ChatTurn } from '../core/agent-chat.store';
                     <tr>
                       <td><code>{{ e.tool }}</code></td>
                       <td><span class="label" [class.label-success]="e.ok" [class.label-danger]="!e.ok">{{ e.ok ? '성공' : '실패' }}</span></td>
-                      <td class="left">{{ e.summary || '—' }}</td>
+                      <td class="left"><span class="ta-sum" [title]="e.summary || ''">{{ e.summary || '—' }}</span></td>
                     </tr>
                   }
                 </tbody>
@@ -105,6 +105,7 @@ import { AgentChatStore, ChatTurn } from '../core/agent-chat.store';
     .ta-table { margin: 0 !important; font-size: 0.72rem; background: var(--os-canvas, #fff); }
     .ta-table td, .ta-table th { padding: 0.25rem 0.6rem !important; vertical-align: top; }
     .ta-table td.left { overflow-wrap: anywhere; }
+    .ta-sum { display: block; max-height: 4.4em; overflow: hidden; white-space: pre-wrap; font-family: var(--os-font-mono, monospace); font-size: 0.66rem; line-height: 1.45; color: var(--os-ink-muted); }
     .ta-proposal { margin-top: 0.6rem; padding: 0.6rem 0.75rem; border: 1px solid var(--os-hairline); border-left: 3px solid #8939a6; background: var(--os-canvas, #fff); font-size: 0.78rem; }
     .ta-proposal-h { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
     .ta-proposal-target { margin: 0.3rem 0; }
