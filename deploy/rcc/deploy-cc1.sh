@@ -14,6 +14,13 @@ app_namespace="polyon-rcc"
 tag="$(git -C "$repo" rev-parse --short=12 HEAD)-$(date -u +%Y%m%d%H%M%S)"
 web_image="docker.io/library/polyon-rcc-web:${tag}"
 backend_image="docker.io/library/polyon-rcc-backend:${tag}"
+mcp_image="docker.io/library/polyon-rcc-ops-mcp:${tag}"
+agent_namespace="polyon-rcc-agent"
+# Pinned OpenClaw gateway (2026.9.8-slim, linux/arm64 platform manifest). The
+# backend renders per-user gateways with exactly this reference.
+openclaw_image="ghcr.io/openclaw/openclaw@sha256:d9af04f6ff74936e0dab1a780251f89a85ae70189529c8139eaf5e1c6be534fb"
+# Namespaces whose container logs the agent may tail (RoleBinding per namespace).
+agent_log_namespaces="${RCC_AGENT_LOG_NAMESPACES:-polyon-rcc polyon-rcc-change}"
 remote_archive="/tmp/polyon-rcc-images-${tag}.tar"
 
 # ── subShell signing preflight ────────────────────────────────────────────────
@@ -113,7 +120,7 @@ process.stdout.write(`${unsigned}.${crypto.createHmac('sha256', secret).update(u
 NODE
 }
 
-echo "[1/8] Build immutable local arm64 RCC images"
+echo "[1/9] Build immutable local arm64 RCC images"
 # The signing key was validated by preflight_signing_key() before any mutation.
 # The private key is passed as a BuildKit secret and never stored in the image;
 # the expected public-key fingerprint is a build arg, because it is public data
@@ -133,12 +140,21 @@ docker build \
   --file "$repo/backend/opensphere-console-backend/Dockerfile" \
   --tag "$backend_image" \
   "$repo/backend"
+docker build \
+  --platform linux/arm64 \
+  --file "$repo/backend/rcc-ops-mcp/Dockerfile" \
+  --tag "$mcp_image" \
+  "$repo/backend"
 
-docker save "$web_image" "$backend_image" -o "$tmp/images.tar"
+docker save "$web_image" "$backend_image" "$mcp_image" -o "$tmp/images.tar"
 scp -q "$tmp/images.tar" "$target_host:$remote_archive"
 ssh -o BatchMode=yes "$target_host" "sudo k3s ctr images import '$remote_archive' >/dev/null && rm -f '$remote_archive'"
+# Pre-pull the digest-pinned gateway so the first user's runtime starts fast.
+# The kubelet would pull the same digest on demand; a failure here is not fatal.
+ssh -o BatchMode=yes "$target_host" "sudo k3s ctr images pull --platform linux/arm64 '$openclaw_image' >/dev/null" \
+  || echo "WARNING: OpenClaw image pre-pull failed; the kubelet will pull $openclaw_image on first start" >&2
 
-echo "[2/8] Create isolated PolyON namespaces"
+echo "[2/9] Create isolated PolyON namespaces"
 for ns in "$app_namespace" "$data_namespace" "$change_namespace"; do
   pod_security="baseline"
   if [[ "$ns" == "$app_namespace" ]]; then pod_security="restricted"; fi
@@ -155,7 +171,7 @@ for ns in "$app_namespace" "$data_namespace" "$change_namespace"; do
     k apply -f -
 done
 
-echo "[3/8] Install the RCC Supabase authority"
+echo "[3/9] Install the RCC Supabase authority"
 if ! k -n "$data_namespace" get secret polyon-supabase-secrets >/dev/null 2>&1; then
   postgres_password="$(random_hex 48)"
   backend_password="$(random_hex 48)"
@@ -298,7 +314,7 @@ jq -n \
     stringData:{"jwt-secret":$jwt, "service-role-key":$service}
   }' | k apply -f -
 
-echo "[4/8] Install private Gitea change authority"
+echo "[4/9] Install private Gitea change authority"
 if ! k -n "$change_namespace" get secret polyon-gitea-runtime >/dev/null 2>&1; then
   gitea_postgres_password="$(random_hex 48)"
   gitea_db_password="$(random_hex 48)"
@@ -405,7 +421,56 @@ PATH="$tmp/bin:$PATH" pwsh -NoProfile -File "$repo/backend/gitea/bootstrap/contr
   -GiteaAppLabel polyon-gitea \
   -HookTarget "http://polyon-rcc-backend.${app_namespace}.svc.cluster.local:8080/api/platform/gitea/webhook"
 
-echo "[5/8] Apply RCC web, backend, RBAC and HTTPS ingress"
+echo "[5/9] Install the RCC AI agent plane (OpenClaw per-user gateways + rcc-ops-mcp)"
+# Two random keys shared by the backend (polyon-rcc) and the MCP
+# (polyon-rcc-agent): the MCP master key derives per-user MCP bearer tokens,
+# the internal key signs MCP -> backend calls (RCC-AGENT-V1). Generated once,
+# never printed, copied between namespaces through a pipe.
+if ! k -n "$app_namespace" get secret polyon-rcc-ai-agent-keys >/dev/null 2>&1; then
+  jq -n --arg m "$(random_hex 96)" --arg i "$(random_hex 96)" --arg namespace "$app_namespace" '{
+    apiVersion:"v1", kind:"Secret",
+    metadata:{name:"polyon-rcc-ai-agent-keys",namespace:$namespace,labels:{"app.kubernetes.io/part-of":"polyon-rcc-agent"}},
+    type:"Opaque",stringData:{"mcp-master-key":$m,"internal-key":$i}
+  }' | k apply -f -
+fi
+apiserver_ip="$(k get endpoints kubernetes -o jsonpath='{.subsets[0].addresses[0].ip}')"
+if [[ ! "$apiserver_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "cannot resolve the API server endpoint for the MCP egress policy" >&2; exit 1; fi
+sed \
+  -e "s#__POLYON_RCC_MCP_IMAGE__#${mcp_image}#g" \
+  -e "s#__POLYON_RCC_APISERVER_CIDR__#${apiserver_ip}/32#g" \
+  "$repo/deploy/agent/agent.yaml" >"$tmp/agent.yaml"
+k apply -f - <"$tmp/agent.yaml"
+k -n "$app_namespace" get secret polyon-rcc-ai-agent-keys -o json |
+  jq --arg namespace "$agent_namespace" '{apiVersion:"v1",kind:"Secret",type:"Opaque",
+    metadata:{name:"polyon-rcc-ai-agent-keys",namespace:$namespace,labels:{"app.kubernetes.io/part-of":"polyon-rcc-agent"}},
+    data:{"mcp-master-key":.data["mcp-master-key"],"internal-key":.data["internal-key"]}}' |
+  k apply -f -
+for ns in $agent_log_namespaces; do
+  printf '%s\n' \
+    'apiVersion: rbac.authorization.k8s.io/v1' \
+    'kind: RoleBinding' \
+    'metadata:' \
+    '  name: polyon-agent-mcp-logs' \
+    "  namespace: $ns" \
+    'roleRef:' \
+    '  apiGroup: rbac.authorization.k8s.io' \
+    '  kind: ClusterRole' \
+    '  name: polyon-agent-mcp-logs' \
+    'subjects:' \
+    '  - kind: ServiceAccount' \
+    '    name: rcc-ops-mcp' \
+    "    namespace: $agent_namespace" |
+    k apply -f -
+done
+# Agent tables, RLS, permissions and the retention purge (Supabase 0035). The
+# CC1 baseline does not run the numbered migrations, so apply this one here.
+postgres_pod="$(k -n "$data_namespace" get pod -l app=polyon-supabase-postgres -o jsonpath='{.items[0].metadata.name}')"
+k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
+  'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -v agent_gitea_repository=polyon/cc1-config' \
+  <"$repo/backend/supabase/migrations/0035_rcc_ai_agent.sql"
+k -n "$agent_namespace" rollout status deployment/rcc-ops-mcp --timeout=5m
+
+echo "[6/9] Apply RCC web, backend, RBAC and HTTPS ingress"
 if [[ ! -r "$repo/okta.env" ]]; then echo "CC1 okta.env is missing" >&2; exit 1; fi
 node "$here/cc1-okta-secret.mjs" "$repo/okta.env" | k -n "$app_namespace" apply -f -
 if ! k -n "$app_namespace" get secret polyon-rcc-maintenance-key >/dev/null 2>&1; then
@@ -424,19 +489,23 @@ k -n "$app_namespace" rollout status deployment/polyon-rcc-backend --timeout=10m
 k -n "$app_namespace" rollout status deployment/polyon-rcc-web --timeout=10m
 python3 "$here/register-cc1-okta.py" "$repo/okta.env"
 
-echo "[6/8] Verify internal HTTP and authority readiness"
+echo "[7/9] Verify internal HTTP and authority readiness"
 k -n "$app_namespace" get deploy,pod,svc,ingress
 k -n "$data_namespace" get statefulset,deploy,pod,svc,pvc
 k -n "$change_namespace" get deploy,pod,svc,pvc
+k -n "$agent_namespace" get deploy,pod,svc,networkpolicy
 
-echo "[7/8] Verify the existing Headlamp was not modified"
+echo "[8/9] Verify the existing Headlamp was not modified"
 if k get namespace headlamp >/dev/null 2>&1; then
   k -n headlamp get deployment/headlamp service/headlamp
 else
   echo "CC1 has no Headlamp namespace; nothing to preserve there"
 fi
 
-echo "[8/8] CC1 application deployment complete"
+echo "[9/9] CC1 application deployment complete"
 echo "WEB_IMAGE=$web_image"
 echo "BACKEND_IMAGE=$backend_image"
+echo "MCP_IMAGE=$mcp_image"
+echo "OPENCLAW_IMAGE=$openclaw_image"
+echo "AI agent: set the LLM provider/key later at https://$domain/manage/agent (state until then: LLM 키 미설정)"
 echo "DOMAIN=$domain"

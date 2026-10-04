@@ -1,0 +1,346 @@
+# PolyON RCC AI agent plane (CC1, k3s arm64).
+#
+# What lives here:
+#   * namespace polyon-rcc-agent (Pod Security "restricted")
+#   * per-user OpenClaw gateways oc-<hash> — NOT in this file: the Console
+#     Backend creates them on demand (Deployment+Service+ConfigMap+Secret per
+#     user) and scales them to zero when idle. Their ServiceAccount
+#     polyon-agent-runtime never mounts a token.
+#   * rcc-ops-mcp — the only tool server gateways can reach: read-only k8s
+#     tools + propose_change (which becomes a Gitea PR via the backend)
+#   * least-privilege RBAC and default-deny NetworkPolicies
+#
+# Image placeholder substituted by deploy/rcc/deploy-cc1.sh:
+#   __POLYON_RCC_MCP_IMAGE__
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: polyon-rcc-agent
+  labels:
+    app.kubernetes.io/part-of: polyon-rcc
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Identity of every per-user gateway. It has no RoleBinding anywhere and the
+# token is never mounted (also forced per Pod by the backend's manifest).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: polyon-agent-runtime
+  namespace: polyon-rcc-agent
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rcc-ops-mcp
+  namespace: polyon-rcc-agent
+automountServiceAccountToken: true
+---
+# Read-only cluster view for the MCP. No secrets, no configmaps, no
+# serviceaccounts, no RBAC objects, no pods/exec|attach|portforward|proxy,
+# no write verbs of any kind.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: polyon-agent-mcp-reader
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces", "nodes", "pods", "services", "endpoints", "persistentvolumeclaims", "persistentvolumes", "events", "resourcequotas", "limitranges"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: polyon-agent-mcp-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: polyon-agent-mcp-reader
+subjects:
+  - kind: ServiceAccount
+    name: rcc-ops-mcp
+    namespace: polyon-rcc-agent
+---
+# Log access is granted per namespace (RoleBinding), never cluster-wide.
+# deploy-cc1.sh binds it in AGENT_LOG_NAMESPACES only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: polyon-agent-mcp-logs
+rules:
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+# The Console Backend controls per-user gateways in THIS namespace only.
+# It cannot touch any other namespace through this Role, cannot exec into
+# gateways, and cannot create RBAC objects or ServiceAccounts.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: polyon-agent-controller
+  namespace: polyon-rcc-agent
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["services", "configmaps"]
+    verbs: ["get", "list", "create", "patch", "update", "delete"]
+  # Per-user MCP credential Secrets (oc-<hash>-mcp) and the LLM key Secret
+  # (polyon-agent-llm). Kubernetes RBAC cannot scope `create` by name; the
+  # backend's controller additionally refuses any path outside this namespace.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch", "update", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: polyon-agent-controller
+  namespace: polyon-rcc-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: polyon-agent-controller
+subjects:
+  - kind: ServiceAccount
+    name: polyon-rcc-backend
+    namespace: polyon-rcc
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rcc-ops-mcp
+  namespace: polyon-rcc-agent
+  labels:
+    app.kubernetes.io/name: rcc-ops-mcp
+    app.kubernetes.io/part-of: polyon-rcc-agent
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rcc-ops-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rcc-ops-mcp
+        app.kubernetes.io/part-of: polyon-rcc-agent
+    spec:
+      serviceAccountName: rcc-ops-mcp
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: mcp
+          image: __POLYON_RCC_MCP_IMAGE__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: mcp, containerPort: 8090, protocol: TCP }
+          env:
+            - { name: PORT, value: "8090" }
+            - { name: NODE_EXTRA_CA_CERTS, value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt }
+            - { name: RCC_BACKEND_URL, value: "http://polyon-rcc-backend.polyon-rcc.svc.cluster.local:8080" }
+            - { name: RCC_MCP_MASTER_KEY_FILE, value: /var/run/rcc-agent/mcp-master-key }
+            - { name: RCC_AGENT_INTERNAL_KEY_FILE, value: /var/run/rcc-agent/internal-key }
+            - { name: AGENT_READ_NAMESPACES, value: "*" }
+            - { name: AGENT_LOG_NAMESPACES, value: "polyon-rcc,polyon-rcc-change" }
+            - { name: AGENT_DENIED_NAMESPACES, value: "kube-system,polyon-rcc-agent" }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+          readinessProbe:
+            httpGet: { path: /healthz, port: mcp }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: mcp }
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+          volumeMounts:
+            - { name: agent-keys, mountPath: /var/run/rcc-agent, readOnly: true }
+      volumes:
+        - name: agent-keys
+          secret:
+            secretName: polyon-rcc-ai-agent-keys
+            defaultMode: 288
+            items:
+              - { key: mcp-master-key, path: mcp-master-key }
+              - { key: internal-key, path: internal-key }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rcc-ops-mcp
+  namespace: polyon-rcc-agent
+  labels:
+    app.kubernetes.io/name: rcc-ops-mcp
+spec:
+  selector:
+    app.kubernetes.io/name: rcc-ops-mcp
+  ports:
+    - { name: mcp, port: 8090, targetPort: mcp, protocol: TCP }
+---
+# ── NetworkPolicies ─────────────────────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-default-deny
+  namespace: polyon-rcc-agent
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Gateways accept traffic ONLY from the Console Backend pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-gateway-ingress
+  namespace: polyon-rcc-agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openclaw-gateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: polyon-rcc
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: polyon-rcc-backend
+      ports:
+        - { protocol: TCP, port: 18789 }
+---
+# Gateways may reach: cluster DNS, the MCP, and HTTPS (443) outside the
+# cluster's pod/service ranges (the external LLM API). They cannot reach the
+# Kubernetes API, Supabase, Gitea, the backend, node agents or each other.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-gateway-egress
+  namespace: polyon-rcc-agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openclaw-gateway
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rcc-ops-mcp
+      ports:
+        - { protocol: TCP, port: 8090 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+              - 169.254.0.0/16
+              - 127.0.0.0/8
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-mcp-ingress
+  namespace: polyon-rcc-agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: rcc-ops-mcp
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openclaw-gateway
+      ports:
+        - { protocol: TCP, port: 8090 }
+---
+# MCP egress: DNS, the Kubernetes API server (k3s: 6443 on the node, 443 on
+# the kubernetes Service) and the Console Backend's internal agent endpoint.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-mcp-egress
+  namespace: polyon-rcc-agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: rcc-ops-mcp
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - ports:
+        - { protocol: TCP, port: 6443 }
+        - { protocol: TCP, port: 443 }
+      to:
+        - ipBlock: { cidr: 10.43.0.1/32 }
+        - ipBlock: { cidr: __POLYON_RCC_APISERVER_CIDR__ }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: polyon-rcc
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: polyon-rcc-backend
+      ports:
+        - { protocol: TCP, port: 8080 }

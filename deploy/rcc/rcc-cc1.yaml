@@ -232,6 +232,21 @@ spec:
             # backend holds this shared key, never a Kubernetes write token.
             - { name: RCC_MAINTENANCE_URL, value: "http://polyon-rcc-maintenance.polyon-rcc.svc.cluster.local:8080" }
             - { name: RCC_MAINTENANCE_KEY_FILE, value: /etc/rcc/maintenance/internal-key }
+            # RCC AI agent (deploy/agent). The backend is the only controller of
+            # per-user OpenClaw gateways in polyon-rcc-agent and the only
+            # holder of the LLM key write path. Keys are files, never env.
+            - { name: AGENT_NAMESPACE, value: polyon-rcc-agent }
+            - { name: AGENT_MCP_URL, value: "http://rcc-ops-mcp.polyon-rcc-agent.svc.cluster.local:8090/mcp" }
+            - { name: AGENT_MCP_MASTER_KEY_FILE, value: /etc/rcc/ai-agent/mcp-master-key }
+            - { name: AGENT_INTERNAL_KEY_FILE, value: /etc/rcc/ai-agent/internal-key }
+            # Gateways trust identity headers only from the k3s pod range; the
+            # gateway NetworkPolicy further limits ingress to this backend pod.
+            - { name: AGENT_TRUSTED_PROXY_CIDRS, value: "10.42.0.0/16" }
+            - { name: AGENT_LLM_ALLOWED_HOSTS, value: "api.openai.com,api.anthropic.com,generativelanguage.googleapis.com,openrouter.ai,api.mistral.ai" }
+            - { name: AGENT_PROPOSAL_DENIED_NAMESPACES, value: "kube-system,kube-public,kube-node-lease,polyon-rcc-agent" }
+            - name: POD_IP
+              valueFrom:
+                fieldRef: { fieldPath: status.podIP }
             - name: SUPABASE_JWT_SECRET
               valueFrom:
                 secretKeyRef: { name: polyon-supabase-runtime, key: jwt-secret }
@@ -275,7 +290,15 @@ spec:
             - { name: rcc-agent-keys, mountPath: /etc/rcc/agent-keys, readOnly: true }
             - { name: rcc-beszel-reader, mountPath: /etc/rcc/beszel, readOnly: true }
             - { name: rcc-maintenance-key, mountPath: /etc/rcc/maintenance, readOnly: true }
+            - { name: rcc-ai-agent-keys, mountPath: /etc/rcc/ai-agent, readOnly: true }
       volumes:
+        # Optional: without it /api/agent/health answers 503 and the header
+        # chat stays hidden; the rest of the console is unaffected.
+        - name: rcc-ai-agent-keys
+          secret:
+            secretName: polyon-rcc-ai-agent-keys
+            optional: true
+            defaultMode: 288
         # Optional so the control center starts before any host is enrolled.
         # Without it the host read APIs still work and heartbeat stays closed.
         - name: rcc-maintenance-key
@@ -572,5 +595,15 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: polyon-rcc-web
+      ports:
+        - { protocol: TCP, port: 8080 }
+    # rcc-ops-mcp -> /internal/agent/* (HMAC RCC-AGENT-V1 signed).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: polyon-rcc-agent
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rcc-ops-mcp
       ports:
         - { protocol: TCP, port: 8080 }
