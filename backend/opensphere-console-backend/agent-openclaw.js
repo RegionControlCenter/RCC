@@ -190,7 +190,10 @@ const AGENTS_MD = `# PolyON RCC 운영 에이전트
 `;
 
 function stripFrontmatter(text) {
-  return String(text || '').replace(/^---\n[\s\S]*?\n---\n/, '').trim();
+  // Drop frontmatter and the skill's own "# title"; nest its headings under "### 스킬: …".
+  return String(text || '').replace(/^---\n[\s\S]*?\n---\n/, '').trim()
+    .replace(/^# [^\n]*\n+/, '')
+    .replace(/^(#{1,4}) /gm, (_m, h) => `${'#'.repeat(Math.min(h.length + 2, 6))} `);
 }
 
 /**

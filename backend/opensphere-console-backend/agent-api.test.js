@@ -505,6 +505,7 @@ test('skills pack: repo skills listed, admin-only toggle within the pack, gatewa
   assert.match(md, /### 스킬: rcc-architecture/);
   assert.doesNotMatch(md, /rcc-rollback-proposal \(v/, 'disabled skills are not inlined');
   assert.doesNotMatch(md, /^---\nname:/m, 'frontmatter stripped');
+  assert.doesNotMatch(md.split('## RCC 운영 스킬')[1], /^#{1,2} /m, 'skill headings are nested under the skills section');
   const objs = buildRuntimeManifests({ namespace: 'polyon-rcc-agent', subject: ALICE.sub, hash: 'a'.repeat(20), image: `x@sha256:${'0'.repeat(64)}`, config: ensured.config, mcpToken: 't', skillsMount: { configMap: 'polyon-agent-skills', items: ensured.skills, digest: pack.digest }, skillDocs: docs });
   const cm = (Array.isArray(objs) ? objs : Object.values(objs)).find((o) => o && o.kind === 'ConfigMap');
   assert.equal(cm.data['AGENTS.md'], md);
@@ -582,6 +583,8 @@ test('system report parsing keeps only the final report after tool-call narratio
   const noRule = parseSystemReport('Let me check pods.\n전체적으로 정상입니다.\n- [polyon-rcc] 정상\nSTATUS: OK');
   assert.equal(noRule.summary, '전체적으로 정상입니다.');
   assert.deepEqual(noRule.findings, ['[polyon-rcc] 정상']);
+  const blankLead = parseSystemReport('Let me check PVCs.\n\n**요약:** 모두 정상이다.\n\n- [polyon-rcc] 정상\n\nSTATUS: OK');
+  assert.equal(blankLead.summary, '모두 정상이다.');
 });
 
 test('system report parsing defaults to WARN when the status line is missing', () => {

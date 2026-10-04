@@ -68,6 +68,7 @@ function parseSystemReport(text) {
   let start = ruleAt >= 0 ? ruleAt + 1 : 0;
   if (ruleAt < 0 && firstTagged > 0) {
     start = firstTagged;
+    while (start > 0 && !lines[start - 1]) start -= 1; // blank lines between lead and list
     while (start > 0 && lines[start - 1] && !/^[-*•]\s+/.test(lines[start - 1])) start -= 1; // include the lead paragraph
   }
   const final = lines.slice(start);
@@ -77,7 +78,7 @@ function parseSystemReport(text) {
   const isProse = (l) => l && !/^[-*•]\s+/.test(l) && !/^STATUS:/i.test(l) && !/^#+\s*$/.test(l);
   const firstBullet = final.findIndex((l) => /^[-*•]\s+/.test(l));
   const lead = firstBullet > 0 ? final.slice(0, firstBullet).filter(isProse).at(-1) : null;
-  const summary = (lead || final.find(isProse) || '').replace(/^#+\s*/, '').replace(/[*_`]/g, '').slice(0, 500);
+  const summary = (lead || final.find(isProse) || '').replace(/^#+\s*/, '').replace(/[*_`]/g, '').replace(/^(요약|summary)\s*[:：]\s*/i, '').slice(0, 500);
   return { status, findings, summary, parsed: Boolean(raw) };
 }
 
