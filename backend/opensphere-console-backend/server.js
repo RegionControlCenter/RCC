@@ -2985,4 +2985,11 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// WebSocket upgrades: only the native OpenClaw Control UI console proxy
+// (/api/agent/console/<system|me>/) accepts them; every other path is refused.
+server.on('upgrade', (req, socket, head) => {
+  socket.on('error', () => socket.destroy());
+  if (agentApi.handleUpgrade(req, socket, head)) return;
+  socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+});
 server.listen(PORT, () => console.log(`opensphere-console-backend v${VERSION} listening :${PORT} (Supabase identity/data + catalog + Kubernetes passthrough)`));

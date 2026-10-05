@@ -287,6 +287,7 @@ export class AdminLayout {
       icon: ChatBot16,
       items: [
         { label: '개요', route: '/manage/openclaw', feature: 'agent' },
+        { label: 'OpenClaw 콘솔', quietBadge: true, route: '/manage/openclaw/console', feature: 'agent' },
         { label: 'LLM · API 키', quietBadge: true, route: '/manage/openclaw/llm', feature: 'agent' },
         { label: '게이트웨이(사용자별)', quietBadge: true, route: '/manage/openclaw/gateways', feature: 'agent' },
         { label: '시스템 에이전트', quietBadge: true, route: '/manage/openclaw/system', feature: 'agent' },

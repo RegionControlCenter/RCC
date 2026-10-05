@@ -194,6 +194,11 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/admin-agent').then((module) => module.AdminAgent),
         data: { section },
       })),
+      // 네이티브 OpenClaw Control UI(인증 프록시 + same-origin iframe).
+      {
+        path: 'openclaw/console',
+        loadComponent: () => import('./pages/admin-openclaw-console').then((module) => module.AdminOpenClawConsole),
+      },
       // 이전 주소 호환(/manage/agent → OpenClaw 관리 개요).
       { path: 'agent', redirectTo: 'openclaw', pathMatch: 'full' },
       {

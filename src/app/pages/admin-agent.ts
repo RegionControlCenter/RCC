@@ -47,7 +47,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
  * - 다른 관리 화면과 같은 페이지 템플릿: os-page-header → manage-status-rail → manage-toolbar → 섹션/데이터그리드.
  * - LLM API 키는 쓰기 전용(지문만 표시). 설정 변경은 console.agent.admin + AAL2.
  * - 다른 사용자의 대화 내용은 표시하지 않는다(세션 메타데이터만).
- * - OpenClaw Control UI·터미널·플러그인 기능은 노출하지 않는다.
+ * - 네이티브 OpenClaw Control UI는 별도 화면(OpenClaw 콘솔, admin-openclaw-console.ts)에서 인증 프록시로 연다. 이 화면들은 보조 관리 화면이다.
  */
 @Component({
   selector: 'os-admin-agent',

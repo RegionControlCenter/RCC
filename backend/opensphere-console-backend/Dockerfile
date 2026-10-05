@@ -23,6 +23,7 @@ COPY opensphere-console-backend/maintenance-coordinator.js ./maintenance-coordin
 COPY opensphere-console-backend/maintenance-client.js ./maintenance-client.js
 # RCC AI agent: per-user OpenClaw runtime controller and /api/agent surface.
 COPY opensphere-console-backend/agent-api.js ./agent-api.js
+COPY opensphere-console-backend/agent-console.js ./agent-console.js
 COPY opensphere-console-backend/agent-openclaw.js ./agent-openclaw.js
 COPY opensphere-console-backend/agent-runtime.js ./agent-runtime.js
 COPY opensphere-console-backend/agent-internal-signature.js ./agent-internal-signature.js

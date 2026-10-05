@@ -218,6 +218,23 @@ export interface AgentUsage {
   users: { userId: string; turns: number; inputTokens: number; outputTokens: number; totalTokens: number }[];
 }
 
+export type AgentConsoleGatewayId = 'system' | 'me';
+export interface AgentConsoleInfo {
+  enabled: boolean;
+  version: string;
+  aal2Required: boolean;
+  assurance: string | null;
+  gateways: { id: AgentConsoleGatewayId; label: string; name: string; state: string; scopes: string[]; path: string }[];
+}
+export interface AgentConsoleSession {
+  gateway: AgentConsoleGatewayId;
+  path: string;
+  expiresAt: string;
+  runtime: string;
+  scopes: string[];
+  version: string;
+}
+
 export interface AgentVersionView {
   checkedAt: string;
   configured: boolean;
@@ -387,6 +404,14 @@ export class AgentService {
   }
   systemReport(id: string): Promise<AgentSystemReport> {
     return this.call(`/api/agent/admin/system/reports/${encodeURIComponent(id)}`);
+  }
+  /** 관리 → OpenClaw 콘솔: 선택 가능한 게이트웨이(시스템 · 내 게이트웨이)만 돌려준다. */
+  consoleInfo(): Promise<AgentConsoleInfo> {
+    return this.call('/api/agent/console');
+  }
+  /** Control UI iframe용 HttpOnly 쿠키 티켓 발급(관리자 + AAL2). refresh=true는 감사 기록을 남기지 않는 연장. */
+  consoleSession(gateway: AgentConsoleGatewayId, refresh = false): Promise<AgentConsoleSession> {
+    return this.call('/api/agent/console/session', { method: 'POST', body: JSON.stringify({ gateway, refresh }) });
   }
   version(): Promise<AgentVersionView> {
     return this.call('/api/agent/admin/version');

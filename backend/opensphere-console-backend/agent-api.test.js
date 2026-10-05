@@ -108,7 +108,7 @@ function sseBody(events) {
   return Readable.from([Buffer.from(text)]);
 }
 
-function setup({ gatewayEvents, onGateway, governed, logAudit } = {}) {
+function setup({ gatewayEvents, onGateway, governed, logAudit, env: extraEnv = {} } = {}) {
   const rest = fakeRest();
   const runtime = fakeRuntime();
   const gatewayCalls = [];
@@ -142,6 +142,7 @@ function setup({ gatewayEvents, onGateway, governed, logAudit } = {}) {
       AGENT_INTERNAL_KEY: INTERNAL,
       AGENT_TRUSTED_PROXY_CIDRS: '10.42.0.0/16',
       POD_IP: '10.42.0.9',
+      ...extraEnv,
     },
     log: () => {},
   });
@@ -594,4 +595,52 @@ test('system report parsing defaults to WARN when the status line is missing', (
   const missing = parseSystemReport('no status line');
   assert.equal(missing.status, 'warn');
   assert.equal(missing.parsed, false);
+});
+
+test('OpenClaw 콘솔: session ticket needs admin + AAL2, only system or own gateway, audited, HttpOnly cookie; gateways get controlUi', async () => {
+  const { api, rest, runtime } = setup({ env: { CONSOLE_PUBLIC_URL: 'https://rcc.cc1.opl.io.kr' } });
+  await configureLlm(api);
+  assert.equal((await call(api, ALICE, 'POST', '/api/agent/console/session', { gateway: 'me' })).status, 403, 'non-admin');
+  assert.equal((await call(api, ADMIN_AAL1, 'POST', '/api/agent/console/session', { gateway: 'me' })).status, 403, 'AAL1');
+  assert.equal((await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: userHash(ALICE.sub) })).status, 400, 'another user gateway is not selectable');
+  assert.equal((await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'alice' })).status, 400);
+  const me = await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'me' });
+  assert.equal(me.status, 200, me.text);
+  assert.match(me.headers['set-cookie'], /^rcc_oc_console_me=[^;]+; Path=\/api\/agent\/console\/me\/; Max-Age=900; HttpOnly; Secure; SameSite=Strict$/);
+  assert.ok(!me.text.includes(me.headers['set-cookie'].split(';')[0].split('=')[1]), 'ticket only in the HttpOnly cookie');
+  assert.deepEqual(me.json.scopes, ['operator.read', 'operator.write']);
+  const ensuredMe = runtime.state.ensured.at(-1);
+  assert.equal(ensuredMe.hash, userHash(ADMIN.sub));
+  assert.equal(ensuredMe.config.gateway.controlUi.basePath, '/api/agent/console/me');
+  assert.deepEqual(ensuredMe.config.gateway.controlUi.allowedOrigins, ['https://rcc.cc1.opl.io.kr']);
+  assert.deepEqual(ensuredMe.config.gateway.auth.trustedProxy.deviceAutoApprove.scopes, ['operator.read', 'operator.write']);
+  rest.tables.agent_policy[0].system_enabled = false;
+  assert.equal((await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'system' })).status, 409, 'system agent off');
+  rest.tables.agent_policy[0].system_enabled = true;
+  const sys = await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'system' });
+  assert.equal(sys.status, 200, sys.text);
+  assert.deepEqual(sys.json.scopes, ['operator.read']);
+  const ensuredSys = runtime.state.ensured.at(-1);
+  assert.equal(ensuredSys.config.gateway.controlUi.basePath, '/api/agent/console/system');
+  assert.deepEqual(ensuredSys.config.gateway.auth.trustedProxy.deviceAutoApprove.scopes, ['operator.read']);
+  const opens = rest.tables.agent_audit_event.filter((e) => e.action === 'agent.console.open');
+  assert.equal(opens.length, 2);
+  assert.equal(opens[0].actor_id, ADMIN.sub);
+  await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'me', refresh: true });
+  assert.equal(rest.tables.agent_audit_event.filter((e) => e.action === 'agent.console.open').length, 2, 'refresh is not re-audited');
+  const info = await call(api, ADMIN, 'GET', '/api/agent/console');
+  assert.equal(info.status, 200);
+  assert.deepEqual(info.json.gateways.map((g) => g.id), ['system', 'me']);
+  assert.equal((await call(api, ALICE, 'GET', '/api/agent/console')).status, 403);
+  // proxied console paths never fall back to Bearer auth
+  const proxied = await call(api, ADMIN, 'GET', '/api/agent/console/me/');
+  assert.equal(proxied.status, 401);
+});
+
+test('OpenClaw 콘솔 stays disabled (controlUi off) without an https public origin', async () => {
+  const { api, runtime } = setup();
+  await configureLlm(api);
+  assert.equal((await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'me' })).status, 503);
+  await call(api, ALICE, 'POST', '/api/agent/chat', { message: 'hi' });
+  assert.equal(runtime.state.ensured.at(-1).config.gateway.controlUi.enabled, false);
 });

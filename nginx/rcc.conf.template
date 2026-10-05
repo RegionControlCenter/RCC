@@ -3,6 +3,12 @@ map $http_x_os_correlation_id $rcc_correlation_id {
     default $request_id;
 }
 
+# WebSocket upgrade only where a client asks for it (OpenClaw console proxy).
+map $http_upgrade $rcc_connection_upgrade {
+    default upgrade;
+    ''      '';
+}
+
 log_format rcc_json escape=json
     '{"time":"$time_iso8601","service":"polyon-rcc","requestId":"$request_id",'
     '"correlationId":"$rcc_correlation_id","method":"$request_method","uri":"$request_uri",'
@@ -184,6 +190,33 @@ server {
     # gateways and the MCP are never reachable from here; /internal/agent/* is
     # not proxied at all (it falls to the SPA) and the backend additionally
     # refuses it whenever forwarding headers are present.
+    # Native OpenClaw Control UI, embedded by RCC in a same-origin iframe.
+    # The backend authenticates every request and WebSocket upgrade (console
+    # cookie ticket = RCC session + console.agent.admin + AAL2), injects the
+    # trusted-proxy identity, and sets the response CSP with
+    # frame-ancestors 'self'. This location therefore defines its own headers
+    # WITHOUT the server-level CSP (frame-ancestors 'none' would block the
+    # iframe); X-Frame-Options is never added here.
+    location ^~ /api/agent/console/ {
+        set $backend polyon-rcc-backend.polyon-rcc.svc.cluster.local;
+        proxy_pass http://$backend:8080$request_uri;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $rcc_connection_upgrade;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-OS-Correlation-ID $rcc_correlation_id;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+        add_header X-OS-Correlation-ID $rcc_correlation_id always;
+    }
+
     location ^~ /api/agent/ {
         set $backend polyon-rcc-backend.polyon-rcc.svc.cluster.local;
         proxy_pass http://$backend:8080$request_uri;

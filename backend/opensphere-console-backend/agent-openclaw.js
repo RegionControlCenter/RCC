@@ -216,6 +216,27 @@ function buildAgentsMd(skillDocs = []) {
  * a deployable environment), but the backend refuses to start runtimes or chat
  * until an administrator configures the provider key ('LLM 키 미설정').
  */
+const CONSOLE_PATH_PREFIX = '/api/agent/console';
+const CONSOLE_GATEWAYS = Object.freeze(['system', 'me']);
+// Scopes a Control UI browser may ever hold. operator.admin, operator.pairing,
+// operator.approvals and operator.talk.secrets are never in this list.
+const CONSOLE_SCOPE_CEILING = Object.freeze(['operator.read', 'operator.write']);
+
+function consoleBasePath(gateway) {
+  if (!CONSOLE_GATEWAYS.includes(gateway)) throw { code: 400, msg: 'unknown console gateway' };
+  return `${CONSOLE_PATH_PREFIX}/${gateway}`;
+}
+
+function normalizeControlUi({ basePath, allowedOrigin, scopes }) {
+  if (!CONSOLE_GATEWAYS.some((g) => basePath === consoleBasePath(g))) throw { code: 400, msg: 'controlUi.basePath must be an RCC console proxy path' };
+  let origin;
+  try { origin = new URL(String(allowedOrigin)); } catch { throw { code: 400, msg: 'controlUi.allowedOrigin must be an https origin' }; }
+  if (origin.protocol !== 'https:' || origin.pathname !== '/' || origin.search || origin.username) throw { code: 400, msg: 'controlUi.allowedOrigin must be an https origin' };
+  const list = (Array.isArray(scopes) ? scopes : []).filter((s) => CONSOLE_SCOPE_CEILING.includes(s));
+  if (!list.length) throw { code: 400, msg: 'controlUi.scopes must include operator.read' };
+  return { basePath, allowedOrigin: origin.origin, scopes: Object.freeze([...new Set(list)]) };
+}
+
 function buildOpenClawConfig({
   subject,
   trustedProxyCidrs,
@@ -226,8 +247,17 @@ function buildOpenClawConfig({
   // RCC ops skills visible to this gateway (OpenClaw agent allowlist). null =
   // no skills pack mounted (legacy); [] = mounted but none enabled.
   skills = null,
+  // Native OpenClaw Control UI served through the RCC backend console proxy
+  // (/api/agent/console/<system|me>/). null keeps the Control UI disabled.
+  //   { basePath, allowedOrigin, scopes }
+  // scopes is the maximum operator scope set a browser device can ever be
+  // auto-approved for; the backend also caps every connection with
+  // x-openclaw-scopes. operator.admin (config/plugins/channels/update) is never
+  // granted, and terminal stays disabled.
+  controlUi = null,
 }) {
   if (!subject) throw { code: 400, msg: 'subject is required' };
+  const consoleUi = controlUi ? normalizeControlUi(controlUi) : null;
   const proxies = (Array.isArray(trustedProxyCidrs) ? trustedProxyCidrs : String(trustedProxyCidrs || '').split(','))
     .map((entry) => String(entry).trim()).filter(Boolean);
   if (!proxies.length) throw { code: 503, msg: 'AGENT_TRUSTED_PROXY_CIDRS is not configured' };
@@ -250,11 +280,27 @@ function buildOpenClawConfig({
           // A second, per-gateway check: only this one RCC user is accepted.
           allowUsers: [String(subject)],
           allowLoopback: false,
-          deviceAutoApprove: { enabled: false },
+          // Browser devices of the Control UI are enrolled automatically, but
+          // only behind the RCC proxy (cookie ticket = RCC session + admin +
+          // AAL2) and never beyond the capped non-admin scope list.
+          deviceAutoApprove: consoleUi
+            ? { enabled: true, scopes: [...consoleUi.scopes] }
+            : { enabled: false },
         },
         rateLimit: { maxAttempts: 10, windowMs: 60000, lockoutMs: 300000, exemptLoopback: false },
       },
-      controlUi: { enabled: false },
+      controlUi: consoleUi
+        ? {
+          enabled: true,
+          basePath: consoleUi.basePath,
+          allowedOrigins: [consoleUi.allowedOrigin],
+          embedSandbox: 'strict',
+          allowExternalEmbedUrls: false,
+          automaticallyFetchFavicons: false,
+          communityInvite: false,
+          experimental: { customPlugins: false },
+        }
+        : { enabled: false },
       uploads: { enabled: false },
       cliAgents: { enabled: false },
       terminal: { enabled: false },
@@ -538,6 +584,10 @@ function buildRuntimeManifests({
 module.exports = {
   OPENCLAW_VERSION,
   OPENCLAW_IMAGE_DEFAULT,
+  CONSOLE_PATH_PREFIX,
+  CONSOLE_GATEWAYS,
+  CONSOLE_SCOPE_CEILING,
+  consoleBasePath,
   GATEWAY_RESOURCES_DEFAULT,
   GATEWAY_PORT,
   MCP_SERVER_NAME,

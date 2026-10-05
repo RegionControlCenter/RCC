@@ -239,6 +239,7 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     '/manage/data-identity',
     '/manage/change-control',
     '/manage/openclaw',
+    '/manage/openclaw/console',
     '/manage/openclaw/llm',
     '/manage/openclaw/gateways',
     '/manage/openclaw/system',

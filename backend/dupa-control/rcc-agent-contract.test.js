@@ -489,3 +489,76 @@ test('OpenClaw 관리: admin menu group, eight real-data sections, version endpo
   assert.doesNotMatch(body, /apiKey:|token:|secret\b/i, 'version view carries no secret material');
   assert.match(read('deploy/rcc/rcc-cc1.yaml'), /RCC_BACKEND_IMAGE, value: "__POLYON_RCC_BACKEND_IMAGE__"|name: RCC_BACKEND_IMAGE/);
 });
+
+test('OpenClaw 콘솔: native Control UI only behind the RCC proxy path, capped scopes, still no terminal/plugins/reload', () => {
+  const ui = (gateway, scopes) => buildOpenClawConfig({
+    subject: SUB, trustedProxyCidrs: '10.42.0.0/16', mcpUrl: 'http://rcc-ops-mcp.polyon-rcc-agent.svc.cluster.local:8090/mcp',
+    controlUi: { basePath: `/api/agent/console/${gateway}`, allowedOrigin: 'https://rcc.cc1.opl.io.kr', scopes },
+  });
+  const me = ui('me', ['operator.read', 'operator.write', 'operator.admin', 'operator.pairing']);
+  assert.equal(me.gateway.controlUi.enabled, true);
+  assert.equal(me.gateway.controlUi.basePath, '/api/agent/console/me');
+  assert.deepEqual(me.gateway.controlUi.allowedOrigins, ['https://rcc.cc1.opl.io.kr']);
+  assert.equal(me.gateway.controlUi.embedSandbox, 'strict');
+  assert.equal(me.gateway.controlUi.allowExternalEmbedUrls, false);
+  assert.equal(me.gateway.controlUi.experimental.customPlugins, false);
+  assert.equal(me.gateway.controlUi.dangerouslyAllowHostHeaderOriginFallback, undefined);
+  assert.deepEqual(me.gateway.auth.trustedProxy.deviceAutoApprove, { enabled: true, scopes: ['operator.read', 'operator.write'] }, 'operator.admin / pairing are never auto-approved');
+  assert.deepEqual(me.gateway.auth.trustedProxy.allowUsers, [SUB]);
+  assert.equal(me.gateway.auth.trustedProxy.allowLoopback, false);
+  assert.equal(me.gateway.terminal?.enabled ?? false, false);
+  assert.equal(me.gateway.reload.mode, 'off');
+  assert.deepEqual(me.gateway.tools.deny, ['*']);
+  assert.equal(me.update.auto.enabled, false);
+  assert.equal(me.channels, undefined);
+  for (const d of ['exec', 'process', 'browser', 'cron', 'gateway']) assert.ok(me.tools.deny.includes(d), `tool ${d} stays denied`);
+  assert.deepEqual(ui('system', ['operator.read']).gateway.auth.trustedProxy.deviceAutoApprove.scopes, ['operator.read']);
+  assert.throws(() => ui('oc-0123456789ab', ['operator.read']), 'no console path for another user gateway');
+  assert.throws(() => buildOpenClawConfig({ subject: SUB, trustedProxyCidrs: '10.42.0.0/16', mcpUrl: 'x', controlUi: { basePath: '/api/agent/console/me', allowedOrigin: 'http://rcc.cc1.opl.io.kr', scopes: ['operator.read'] } }));
+});
+
+test('OpenClaw 콘솔: nginx WS upgrade + no frame-ancestors none on the console path only; backend upgrade handler; netpol', () => {
+  const nginx = read('nginx/rcc.conf.template');
+  assert.match(nginx, /map \$http_upgrade \$rcc_connection_upgrade \{\s*default upgrade;\s*''\s*'';\s*\}/);
+  const loc = nginx.match(/location \^~ \/api\/agent\/console\/ \{([\s\S]*?)\n    \}/);
+  assert.ok(loc, 'dedicated console location');
+  assert.match(loc[1], /proxy_http_version 1\.1;/);
+  assert.match(loc[1], /proxy_set_header Upgrade \$http_upgrade;/);
+  assert.match(loc[1], /proxy_set_header Connection \$rcc_connection_upgrade;/);
+  assert.match(loc[1], /proxy_read_timeout 3600s;/);
+  assert.match(loc[1], /add_header X-Content-Type-Options nosniff always;/, 'own add_header set => server CSP not inherited');
+  assert.doesNotMatch(loc[1], /Content-Security-Policy|X-Frame-Options|frame-ancestors/);
+  assert.ok(nginx.indexOf('location ^~ /api/agent/console/') < nginx.indexOf('location ^~ /api/agent/ {'));
+  // every other location keeps frame-ancestors 'none'
+  assert.match(nginx, /^    add_header Content-Security-Policy "[^"]*frame-ancestors 'none'/m);
+  const server = read('backend/opensphere-console-backend/server.js');
+  assert.match(server, /server\.on\('upgrade', \(req, socket, head\) => \{[\s\S]*?agentApi\.handleUpgrade\(req, socket, head\)[\s\S]*?404 Not Found/);
+  assert.match(read('backend/opensphere-console-backend/Dockerfile'), /agent-console\.js/);
+  const console = read('backend/opensphere-console-backend/agent-console.js');
+  assert.match(console, /rewriteCsp/);
+  assert.match(console, /req\.headers\.origin !== origin/);
+  // only the RCC backend reaches gateway :18789
+  const ingress = byKind('NetworkPolicy', 'agent-gateway-ingress');
+  assert.equal(ingress.spec.podSelector.matchLabels['app.kubernetes.io/name'], 'openclaw-gateway');
+  assert.equal(ingress.spec.ingress.length, 1);
+  assert.deepEqual(ingress.spec.ingress[0].from.length, 1);
+  assert.equal(ingress.spec.ingress[0].from[0].namespaceSelector.matchLabels['kubernetes.io/metadata.name'], 'polyon-rcc');
+  assert.deepEqual(ingress.spec.ingress[0].from[0].podSelector.matchLabels, { 'app.kubernetes.io/name': 'polyon-rcc-backend' });
+  assert.deepEqual(ingress.spec.ingress[0].ports, [{ protocol: 'TCP', port: 18789 }]);
+  assert.ok(!agentDocs.some((d) => d.kind === 'Ingress' || (d.kind === 'Service' && ['NodePort', 'LoadBalancer'].includes(d.spec?.type))), 'no external exposure of gateways');
+});
+
+test('OpenClaw 콘솔 화면: menu entry, fixed iframe paths for system/me only, ticket refresh, no other gateway selectable', () => {
+  const admin = read('src/app/pages/admin-layout.ts');
+  assert.match(admin, /\{ label: '개요', route: '\/manage\/openclaw', feature: 'agent' \},\s*\{ label: 'OpenClaw 콘솔', quietBadge: true, route: '\/manage\/openclaw\/console', feature: 'agent' \}/);
+  assert.match(read('src/app/app.routes.ts'), /path: 'openclaw\/console',\s*loadComponent: \(\) => import\('\.\/pages\/admin-openclaw-console'\)/);
+  const page = read('src/app/pages/admin-openclaw-console.ts');
+  assert.match(page, /system: '\/api\/agent\/console\/system\/',\s*me: '\/api\/agent\/console\/me\/',/);
+  assert.match(page, /bypassSecurityTrustResourceUrl\(CONSOLE_PATHS\[gw\]\)/, 'iframe URL is only ever one of the fixed paths');
+  assert.doesNotMatch(page, /bypassSecurityTrustResourceUrl\((?!CONSOLE_PATHS)/);
+  assert.match(page, /consoleSession\(gw, true\)/);
+  assert.match(page, /<iframe [^>]*referrerpolicy="no-referrer"/);
+  assert.doesNotMatch(page, /allow-top-navigation/);
+  const svc = read('src/app/core/agent.service.ts');
+  assert.match(svc, /export type AgentConsoleGatewayId = 'system' \| 'me';/);
+});

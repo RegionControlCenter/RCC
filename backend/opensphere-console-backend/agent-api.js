@@ -34,6 +34,7 @@ const {
   runtimeName,
 } = require('./agent-openclaw');
 const { createVerifier } = require('./agent-internal-signature');
+const { createConsoleProxy, parseConsolePath } = require('./agent-console');
 
 const ROUTE_PREFIX = '/api/agent';
 const INTERNAL_PREFIX = '/internal/agent';
@@ -206,6 +207,13 @@ async function* readSse(body) {
   }
 }
 
+function httpsOrigin(value) {
+  try {
+    const u = new URL(String(value || ''));
+    return u.protocol === 'https:' && !u.username && !u.password ? u.origin : null;
+  } catch { return null; }
+}
+
 function createAgentApi({
   verifyAuthed,
   actorHasPermission,
@@ -240,6 +248,9 @@ function createAgentApi({
       .split(',').map((s) => s.trim()).filter(Boolean),
     turnTimeoutMs: Number(env.AGENT_TURN_TIMEOUT_MS || 300000),
     requireAal2: env.AGENT_REQUIRE_AAL2 !== 'false',
+    // Public RCC origin the native OpenClaw Control UI is embedded under. The
+    // console (and gateway controlUi) stays disabled without a valid https origin.
+    consoleOrigin: httpsOrigin(env.AGENT_CONSOLE_ORIGIN || env.CONSOLE_PUBLIC_URL),
   };
   const configured = Boolean(runtime && settings.mcpMasterKey.length >= 32 && settings.internalKey.length >= 32);
   const verifyInternal = settings.internalKey.length >= 32 ? createVerifier(settings.internalKey, { now }) : null;
@@ -253,6 +264,26 @@ function createAgentApi({
   const SYSTEM_HASH = agentOpenClaw.SYSTEM_HASH;
   let systemRunning = false;
   let systemTickRunning = false;
+  // System console: read-only observation of the system agent. Own console:
+  // the admin's own gateway with chat. operator.admin is never granted.
+  const CONSOLE_SCOPES = Object.freeze({ system: Object.freeze(['operator.read']), me: Object.freeze(['operator.read', 'operator.write']) });
+  const consoleProxy = createConsoleProxy({
+    key: settings.internalKey,
+    publicOrigin: settings.consoleOrigin,
+    requireAal2: settings.requireAal2,
+    forwardedFor: settings.forwardedFor,
+    now,
+    log,
+    can: (ticket, perm) => perm === PERM_ADMIN && ticket.adm === true,
+    resolveTarget: (gateway, ticket) => (gateway === 'system'
+      ? { url: runtime.serviceUrl(SYSTEM_HASH), subject: SYSTEM_SUBJECT, scopes: CONSOLE_SCOPES.system }
+      : { url: runtime.serviceUrl(userHash(ticket.sub)), subject: ticket.sub, scopes: CONSOLE_SCOPES.me }),
+  });
+  function controlUiFor(isSystem) {
+    if (!settings.consoleOrigin || !consoleProxy.enabled) return null;
+    const gateway = isSystem ? 'system' : 'me';
+    return { basePath: agentOpenClaw.consoleBasePath(gateway), allowedOrigin: settings.consoleOrigin, scopes: CONSOLE_SCOPES[gateway] };
+  }
 
   const can = (actor, perm) => (actor === SYSTEM_ACTOR ? perm === PERM_USE : Boolean(actorHasPermission(actor, perm)));
   function need(actor, perm) {
@@ -327,6 +358,7 @@ function createAgentApi({
       // The system agent never proposes changes.
       enabledTools: isSystem ? pub.enabledTools.filter((id) => SYSTEM_TOOL_IDS.includes(id)) : pub.enabledTools,
       skills,
+      controlUi: controlUiFor(isSystem),
     });
     const agentsMdDigest = createHash('sha256').update(agentOpenClaw.buildAgentsMd(skills ? skillPack.skills.filter((sk) => skills.includes(sk.name)) : [])).digest('hex').slice(0, 12);
     const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? `${skillPack.digest}/${skills.join(',')}` : 'noskills'}:${agentsMdDigest}`;
@@ -1105,11 +1137,65 @@ function createAgentApi({
     return { sessionsDeleted: result?.sessions_deleted ?? 0, usersAffected: result?.users_affected ?? 0 };
   }
 
+  // ── native OpenClaw Control UI (console) ─────────────────────────────────
+  async function consoleInfo(actor) {
+    need(actor, PERM_ADMIN);
+    const [system, mine] = await Promise.all([
+      runtime.status(SYSTEM_HASH).catch(() => ({ state: 'unknown' })),
+      runtime.status(userHash(actor.sub)).catch(() => ({ state: 'unknown' })),
+    ]);
+    return {
+      enabled: Boolean(consoleProxy.enabled && settings.consoleOrigin),
+      version: agentOpenClaw.OPENCLAW_VERSION,
+      aal2Required: settings.requireAal2,
+      assurance: actor.assurance || null,
+      gateways: [
+        { id: 'system', label: 'RCC 시스템 에이전트', name: runtimeName(SYSTEM_HASH), state: system.state, scopes: CONSOLE_SCOPES.system, path: consoleProxy.cookiePath('system') },
+        { id: 'me', label: '내 게이트웨이', name: runtimeName(userHash(actor.sub)), state: mine.state, scopes: CONSOLE_SCOPES.me, path: consoleProxy.cookiePath('me') },
+      ],
+    };
+  }
+
+  async function consoleSession(req, res, actor) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    if (!consoleProxy.enabled || !settings.consoleOrigin) throw httpError(503, 'OpenClaw console is not configured on this control center');
+    const body = await readJson(req);
+    const gateway = ['system', 'me'].includes(body.gateway) ? body.gateway : null;
+    if (!gateway) throw httpError(400, 'gateway must be system or me');
+    const policy = await loadPolicy();
+    let rt;
+    if (gateway === 'system') {
+      if (!publicPolicy(policy).system.enabled) throw httpError(409, 'RCC 시스템 에이전트가 꺼져 있습니다');
+      rt = await ensureRuntime(SYSTEM_ACTOR, policy);
+    } else {
+      need(actor, PERM_USE);
+      rt = await ensureRuntime(actor, policy);
+      // Console use counts as activity for the idle reaper.
+      await upsertRuntimeRow(actor.sub, rt.hash, { last_active_at: new Date(now()).toISOString() }).catch(() => undefined);
+    }
+    const ticket = consoleProxy.issue({ sub: actor.sub, gateway, aal: actor.assurance, perms: [PERM_ADMIN], tokenExp: Number.isFinite(actor.exp) ? actor.exp : null });
+    if (body.refresh !== true) {
+      await audit(actor, 'agent.console.open', runtimeName(rt.hash), 'ok', { gateway, subjectId: gateway === 'me' ? actor.sub : null, scopes: CONSOLE_SCOPES[gateway] });
+    }
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': ticket.cookie });
+    res.end(JSON.stringify({ gateway, path: ticket.path, expiresAt: ticket.expiresAt, runtime: runtimeName(rt.hash), scopes: CONSOLE_SCOPES[gateway], version: agentOpenClaw.OPENCLAW_VERSION }));
+  }
+
+  /** WebSocket upgrades from server.on('upgrade'). false = not an agent console path. */
+  function handleUpgrade(req, socket, head) {
+    if (!parseConsolePath(req.url)) return false;
+    consoleProxy.handleUpgrade(req, socket, head).catch(() => socket.destroy());
+    return true;
+  }
+
   async function handle(req, res) {
     const url = new URL(req.url, 'http://backend.local');
     const p = url.pathname;
     if (p !== ROUTE_PREFIX && !p.startsWith(`${ROUTE_PREFIX}/`)) return false;
     const m = req.method;
+    // Proxied Control UI requests authenticate with the console cookie ticket
+    // (the iframe cannot send the RCC Bearer token).
+    if (parseConsolePath(req.url)) return consoleProxy.handleHttp(req, res);
     try {
       const actor = await verifyAuthed(req);
       if (p === `${ROUTE_PREFIX}/health` && m === 'GET') {
@@ -1117,6 +1203,8 @@ function createAgentApi({
         return send(res, result.status === 'unavailable' ? 503 : 200, result), true;
       }
       if (!configured) throw httpError(503, 'agent plane is not configured on this control center');
+      if (p === `${ROUTE_PREFIX}/console` && m === 'GET') return send(res, 200, await consoleInfo(actor)), true;
+      if (p === `${ROUTE_PREFIX}/console/session` && m === 'POST') return (await consoleSession(req, res, actor)), true;
       if (p === `${ROUTE_PREFIX}/chat` && m === 'POST') return (await chat(req, res, actor)), true;
       if (p === `${ROUTE_PREFIX}/runtime` && m === 'GET') {
         need(actor, PERM_USE);
@@ -1222,7 +1310,7 @@ function createAgentApi({
 
   function stop() { while (timers.length) clearInterval(timers.pop()); }
 
-  return { handle, handleInternal, start, stop, reapIdle, purge, systemTick, runSystemCheck, configured, turns, settings, skillPack: () => skillPack, SYSTEM_ACTOR };
+  return { handle, handleUpgrade, consoleProxy, handleInternal, start, stop, reapIdle, purge, systemTick, runSystemCheck, configured, turns, settings, skillPack: () => skillPack, SYSTEM_ACTOR };
 }
 
 module.exports = {
