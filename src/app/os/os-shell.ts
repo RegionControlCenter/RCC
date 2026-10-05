@@ -26,6 +26,8 @@ import { OsNavNode } from './os-nav-node';
 import { OsSearch } from './os-search';
 import { OsNotifications } from './os-notifications';
 import { OsAgentChat } from './os-agent-chat';
+import { OsAgentDock } from './os-agent-dock';
+import { AgentChatStore } from '../core/agent-chat.store';
 import { AgentService } from '../core/agent.service';
 
 interface NavItem {
@@ -55,6 +57,7 @@ interface NavBand {
     OsSearch,
     OsNotifications,
     OsAgentChat,
+    OsAgentDock,
     CarbonIcon,
     OsRawIcon,
   ],
@@ -161,6 +164,10 @@ interface NavBand {
         <main id="main-content" class="content-area" tabindex="-1">
           <router-outlet />
         </main>
+        <!-- RCC AI 에이전트 오른쪽 도킹 패널(본문을 밀어내는 열, ClickUp Brain 방식). -->
+        @if (agent.health() && agentChat.panelOpen() && !agentChat.onAgentPage()) {
+          <os-agent-dock />
+        }
       </div>
     </div>
   `,
@@ -360,6 +367,8 @@ export class OsShell {
   readonly psp = inject(PerspectiveService);
   /** AI 에이전트 health(OsAgentChat이 probe) — 200일 때만 사이드바 "AI 에이전트" 노출. */
   readonly agent = inject(AgentService);
+  /** 오른쪽 AI 패널 열림 상태(헤더 버튼·Ctrl/⌘+J·AI에게 물어보기가 공유). */
+  readonly agentChat = inject(AgentChatStore);
   private ext = inject(ExtensionHostService);
   private controlCenter = inject(ControlCenterContextService);
   private iconLib = inject(IconLibraryService);

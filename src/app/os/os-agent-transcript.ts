@@ -1,5 +1,7 @@
-import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { AuthService } from '../core/auth.service';
+import { OsAgentMarkdown } from './os-agent-markdown';
 import { ClarityModule } from '@clr/angular';
 import { AgentEvidence, AgentProposal, safePullUrl } from '../core/agent.service';
 import { AgentChatStore, ChatTurn } from '../core/agent-chat.store';
@@ -11,75 +13,89 @@ import { AgentChatStore, ChatTurn } from '../core/agent-chat.store';
  */
 @Component({
   selector: 'os-agent-transcript',
-  imports: [ClarityModule, RouterLink],
+  imports: [ClarityModule, RouterLink, OsAgentMarkdown],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="ta-log" aria-live="polite">
       @for (turn of store.turns(); track $index) {
-        <article class="ta-turn" [class.ta-user]="turn.role === 'user'">
-          <div class="ta-role">
-            <strong>{{ turn.role === 'user' ? '나' : 'AI 에이전트' }}</strong>
-            @if (turn.role === 'assistant') {
-              @if (turn.status === 'streaming') { <span class="spinner spinner-inline" aria-hidden="true"></span><span class="ta-muted">{{ turn.evidence.length ? '도구 결과를 정리하는 중…' : '응답 생성 중…' }}</span> }
+        @if (turn.role === 'user') {
+          <article class="ta-turn ta-user">
+            @if (contextOf(turn.text); as c) { <div class="ta-user-ctx" [title]="c">{{ c }}</div> }
+            <div class="ta-bubble">{{ bodyOf(turn.text) }}</div>
+          </article>
+        } @else {
+          <article class="ta-turn ta-ai">
+            <div class="ta-role">
+              <span class="ta-avatar" aria-hidden="true">AI</span>
+              <strong>AI 에이전트</strong>
+              @if (turn.status === 'streaming') { <span class="spinner spinner-inline" aria-hidden="true"></span><span class="ta-muted">{{ turn.evidence.length ? '도구 결과를 정리하는 중…' : (turn.text ? '작성 중…' : '생각 중…') }}</span> }
               @if (turn.status === 'error') { <span class="label label-danger">오류</span> }
-            }
-          </div>
-
-          @if (turn.evidence.length) {
-            <details class="ta-evidence" [open]="turn.status === 'streaming' || compact() === false">
-              <summary>
-                근거 · 도구 호출 {{ turn.evidence.length }}건
-                @if (failed(turn.evidence); as f) { <span class="label label-danger">실패 {{ f }}</span> }
-                @else { <span class="label label-success">모두 성공</span> }
-              </summary>
-              <table class="table table-compact table-noborder ta-table">
-                <thead><tr><th>도구</th><th>결과</th><th class="left">요약</th></tr></thead>
-                <tbody>
-                  @for (e of turn.evidence; track $index) {
-                    <tr>
-                      <td><code>{{ e.tool }}</code></td>
-                      <td><span class="label" [class.label-success]="e.ok" [class.label-danger]="!e.ok">{{ e.ok ? '성공' : '실패' }}</span></td>
-                      <td class="left"><span class="ta-sum" [title]="e.summary || ''">{{ e.summary || '—' }}</span></td>
-                    </tr>
-                  }
-                </tbody>
-              </table>
-            </details>
-          }
-
-          @if (turn.text || turn.status !== 'streaming') {
-            <div class="ta-text">{{ turn.text || (turn.status === 'error' ? '응답을 완료하지 못했습니다.' : '') }}</div>
-          }
-
-          @for (p of turn.proposals; track p.id) {
-            <div class="ta-proposal">
-              <div class="ta-proposal-h">
-                <span class="label label-purple">변경 제안</span>
-                <strong>{{ p.title }}</strong>
-                <span class="label" [class.label-danger]="p.status === 'failed'" [class.label-info]="p.status !== 'failed'">{{ proposalStatus(p) }}</span>
-              </div>
-              @if (p.target) { <div class="ta-proposal-target"><code>{{ p.operation }}</code> {{ p.target }}</div> }
-              @if (p.status === 'failed') {
-                <div class="ta-error">제안 실패: {{ p.error }}</div>
-              } @else {
-                <div class="ta-proposal-actions">
-                  @if (pullUrl(p); as url) {
-                    <a class="btn btn-sm btn-outline" [href]="url" target="_blank" rel="noopener noreferrer">Gitea PR #{{ p.pullRequest?.number }} 열기</a>
-                  }
-                  <a class="btn btn-sm btn-link" routerLink="/manage/change-control">변경 통제에서 검토</a>
-                </div>
-                <div class="ta-muted">아직 적용되지 않았습니다. 2인 승인 후 reconciler가 반영합니다.</div>
-              }
             </div>
-          }
-        </article>
+
+            @if (turn.evidence.length) {
+              <details class="ta-evidence" [open]="turn.status === 'streaming' || compact() === false">
+                <summary>
+                  <span class="ta-ev-icon" aria-hidden="true">⚙</span>
+                  근거 · 도구 호출 {{ turn.evidence.length }}건
+                  @if (failed(turn.evidence); as f) { <span class="label label-danger">실패 {{ f }}</span> }
+                  @else { <span class="label label-success">모두 성공</span> }
+                </summary>
+                <ul class="ta-ev-list">
+                  @for (e of turn.evidence; track $index) {
+                    <li>
+                      <details class="ta-ev-item">
+                        <summary><span class="ta-dot" [class.ok]="e.ok" [class.bad]="!e.ok"></span><code>{{ e.tool }}</code><span class="ta-ev-short">{{ e.ok ? '성공' : '실패' }}</span></summary>
+                        <pre class="ta-sum">{{ e.summary || '—' }}</pre>
+                      </details>
+                    </li>
+                  }
+                </ul>
+              </details>
+            }
+
+            @if (turn.text) {
+              <os-agent-markdown [text]="turn.text" [streaming]="turn.status === 'streaming'" />
+            } @else if (turn.status === 'error') {
+              <div class="ta-text">응답을 완료하지 못했습니다.</div>
+            }
+
+            @for (p of turn.proposals; track p.id) {
+              <div class="ta-proposal">
+                <div class="ta-proposal-h">
+                  <span class="label label-purple">변경 제안</span>
+                  <strong>{{ p.title }}</strong>
+                  <span class="label" [class.label-danger]="p.status === 'failed'" [class.label-info]="p.status !== 'failed'">{{ proposalStatus(p) }}</span>
+                </div>
+                @if (p.target) { <div class="ta-proposal-target"><code>{{ p.operation }}</code> {{ p.target }}</div> }
+                @if (p.status === 'failed') {
+                  <div class="ta-error">제안 실패: {{ p.error }}</div>
+                } @else {
+                  <div class="ta-proposal-actions">
+                    @if (pullUrl(p); as url) {
+                      <a class="btn btn-sm btn-outline" [href]="url" target="_blank" rel="noopener noreferrer">Gitea PR #{{ p.pullRequest?.number }} 열기</a>
+                    }
+                    <a class="btn btn-sm btn-link" routerLink="/manage/change-control">변경 통제에서 검토</a>
+                  </div>
+                  <div class="ta-muted">아직 적용되지 않았습니다. 2인 승인 후 reconciler가 반영합니다.</div>
+                }
+              </div>
+            }
+          </article>
+        }
       } @empty {
         <div class="ta-empty">
-          <p>{{ emptyText() }}</p>
-          @if (suggestions().length) {
+          <div class="ta-hello">
+            <span class="ta-hello-mark" aria-hidden="true">✦</span>
+            <div>
+              <div class="ta-hello-title">{{ greeting() }}</div>
+              <p>{{ emptyText() }}</p>
+            </div>
+          </div>
+          @if (chips().length) {
+            <div class="ta-suggest-label">추천 질문</div>
             <div class="ta-suggest">
-              @for (s of suggestions(); track s) {
-                <button type="button" class="btn btn-sm btn-outline" (click)="store.draft = s" [disabled]="!store.canChat()">{{ s }}</button>
+              @for (s of chips(); track s) {
+                <button type="button" class="ta-chip" (click)="pick(s)" [disabled]="!store.canChat()">{{ s }}</button>
               }
             </div>
           }
@@ -93,31 +109,45 @@ import { AgentChatStore, ChatTurn } from '../core/agent-chat.store';
     </div>
   `,
   styles: [`
-    .ta-log { display: flex; flex-direction: column; gap: 0.9rem; }
-    .ta-turn { padding: 0.65rem 0.8rem; border: 1px solid var(--os-hairline); background: var(--os-canvas, #fff); }
-    .ta-user { background: var(--os-surface-1); border-left: 3px solid var(--os-accent); }
+    .ta-log { display: flex; flex-direction: column; gap: 1rem; }
+    .ta-turn { min-width: 0; }
+    .ta-user { display: flex; flex-direction: column; align-items: flex-end; gap: 0.2rem; }
+    .ta-bubble { max-width: 88%; padding: 0.5rem 0.75rem; border-radius: 12px 12px 3px 12px; background: rgba(76, 111, 255, 0.10); color: var(--os-ink); font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .ta-user-ctx { max-width: 88%; font-size: 0.64rem; color: var(--os-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ta-ai { padding: 0 0.1rem; }
     .ta-role { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.35rem; font-size: 0.72rem; color: var(--os-ink-muted); }
     .ta-role strong { color: var(--os-ink); font-weight: 600; }
+    .ta-avatar { display: inline-flex; align-items: center; justify-content: center; width: 1.35rem; height: 1.35rem; border-radius: 50%; background: linear-gradient(135deg, #6e3ff4, #4c6fff); color: #fff; font-size: 0.55rem; font-weight: 700; }
     .ta-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.82rem; line-height: 1.55; color: var(--os-ink); }
-    .ta-evidence { margin: 0.2rem 0 0.5rem; border: 1px solid var(--os-hairline); background: var(--os-surface-1); font-size: 0.72rem; }
-    .ta-evidence summary { cursor: pointer; padding: 0.35rem 0.6rem; font-weight: 600; color: var(--os-ink); }
+    .ta-evidence { margin: 0.1rem 0 0.5rem; border: 1px solid var(--os-hairline); border-radius: 8px; background: var(--os-surface-1); font-size: 0.72rem; }
+    .ta-evidence > summary { cursor: pointer; padding: 0.35rem 0.6rem; font-weight: 600; color: var(--os-ink); list-style-position: inside; }
     .ta-evidence summary .label { margin-left: 0.4rem; }
-    .ta-table { margin: 0 !important; font-size: 0.72rem; background: var(--os-canvas, #fff); }
-    .ta-table td, .ta-table th { padding: 0.25rem 0.6rem !important; vertical-align: top; }
-    .ta-table td.left { overflow-wrap: anywhere; }
-    .ta-sum { display: block; max-height: 4.4em; overflow: hidden; white-space: pre-wrap; font-family: var(--os-font-mono, monospace); font-size: 0.66rem; line-height: 1.45; color: var(--os-ink-muted); }
-    .ta-proposal { margin-top: 0.6rem; padding: 0.6rem 0.75rem; border: 1px solid var(--os-hairline); border-left: 3px solid #8939a6; background: var(--os-canvas, #fff); font-size: 0.78rem; }
+    .ta-ev-icon { margin-right: 0.2rem; color: var(--os-ink-muted); }
+    .ta-ev-list { list-style: none; margin: 0; padding: 0 0.4rem 0.4rem; }
+    .ta-ev-item { border-top: 1px solid var(--os-hairline); }
+    .ta-ev-item summary { display: flex; align-items: center; gap: 0.4rem; cursor: pointer; padding: 0.28rem 0.2rem; }
+    .ta-ev-short { margin-left: auto; color: var(--os-ink-muted); font-size: 0.66rem; }
+    .ta-dot { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--os-ink-muted); flex: 0 0 auto; }
+    .ta-dot.ok { background: #24a148; } .ta-dot.bad { background: #da1e28; }
+    .ta-sum { margin: 0 0 0.3rem; padding: 0.4rem 0.5rem; max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--os-font-mono, monospace); font-size: 0.66rem; line-height: 1.45; color: var(--os-ink-muted); background: var(--os-canvas, #fff); border: 1px solid var(--os-hairline); border-radius: 4px; }
+    .ta-proposal { margin-top: 0.6rem; padding: 0.6rem 0.75rem; border: 1px solid var(--os-hairline); border-left: 3px solid #8939a6; border-radius: 8px; background: var(--os-canvas, #fff); font-size: 0.78rem; }
     .ta-proposal-h { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; }
     .ta-proposal-target { margin: 0.3rem 0; }
-    .ta-proposal-actions { display: flex; gap: 0.3rem; margin: 0.35rem 0 0.2rem; }
+    .ta-proposal-actions { display: flex; gap: 0.3rem; margin: 0.35rem 0 0.2rem; flex-wrap: wrap; }
     .ta-proposal-actions .btn { margin: 0; }
     .ta-muted { font-size: 0.7rem; color: var(--os-ink-muted); }
-    .ta-empty { padding: 1.5rem 0.5rem; color: var(--os-ink-muted); font-size: 0.8rem; }
-    .ta-empty p { margin: 0 0 0.6rem; max-width: 46rem; }
-    .ta-suggest { display: flex; flex-wrap: wrap; gap: 0.3rem; }
-    .ta-suggest .btn { margin: 0; text-transform: none; }
+    .ta-empty { padding: 0.6rem 0.1rem; color: var(--os-ink-muted); font-size: 0.8rem; }
+    .ta-hello { display: flex; gap: 0.6rem; align-items: flex-start; margin-bottom: 0.9rem; }
+    .ta-hello-mark { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 2rem; height: 2rem; border-radius: 50%; background: linear-gradient(135deg, #6e3ff4, #4c6fff); color: #fff; font-size: 0.95rem; }
+    .ta-hello-title { font-size: 1rem; font-weight: 600; color: var(--os-ink); margin-bottom: 0.2rem; }
+    .ta-hello p { margin: 0; font-size: 0.76rem; line-height: 1.5; max-width: 46rem; }
+    .ta-suggest-label { font-size: 0.66rem; font-weight: 600; color: var(--os-ink-muted); margin: 0 0 0.3rem; text-transform: uppercase; letter-spacing: 0.03em; }
+    .ta-suggest { display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; }
+    .ta-chip { max-width: 100%; text-align: left; border: 1px solid var(--os-hairline); border-radius: 999px; background: var(--os-canvas, #fff); color: var(--os-ink); font-size: 0.74rem; padding: 0.3rem 0.75rem; cursor: pointer; }
+    .ta-chip:hover:not(:disabled) { border-color: var(--os-accent); color: var(--os-accent); background: rgba(76, 111, 255, 0.06); }
+    .ta-chip:disabled { opacity: 0.55; cursor: default; }
     .ta-error { color: var(--os-danger, #da1e28); }
-  `],
+`],
 })
 export class OsAgentTranscript {
   readonly store = inject(AgentChatStore);
@@ -125,6 +155,28 @@ export class OsAgentTranscript {
   /** true면 완료된 근거를 접어서 보여 준다(헤더 패널). */
   readonly compact = input(true);
   readonly suggestions = input<string[]>([]);
+  private readonly auth = inject(AuthService);
+  /** 추천 질문: 호출자가 주지 않으면 현재 화면에 맞는 칩(store.suggestions). */
+  readonly chips = computed(() => (this.suggestions().length ? this.suggestions() : this.store.suggestions()));
+  readonly greeting = computed(() => {
+    const name = (this.auth.user() || '').split('@')[0];
+    return name ? `안녕하세요, ${name}님. 무엇을 도와드릴까요?` : '무엇을 도와드릴까요?';
+  });
+
+  /** 추천 질문 칩: 바로 보낸다(사용자가 누른 그 문장 그대로). */
+  pick(text: string): void {
+    if (!this.store.canChat()) return;
+    this.store.draft = text;
+    void this.store.send();
+  }
+  /** 사용자 메시지의 "[현재 화면] …" 첫 줄은 작은 문맥 표시로 분리한다. */
+  contextOf(text: string): string {
+    const first = text.split('\n', 1)[0];
+    return first.startsWith('[현재 화면] ') ? first.slice(8) : '';
+  }
+  bodyOf(text: string): string {
+    return this.contextOf(text) ? text.slice(text.indexOf('\n') + 1) : text;
+  }
 
   failed(list: AgentEvidence[]): number {
     return list.filter((e) => !e.ok).length;

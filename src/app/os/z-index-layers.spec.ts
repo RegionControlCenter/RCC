@@ -32,6 +32,7 @@ const osSearchTs = read('src/app/os/os-search.ts');
 const osPanelTs = read('src/app/os/os-panel.ts');
 const osNotificationsTs = read('src/app/os/os-notifications.ts');
 const osAgentChatTs = read('src/app/os/os-agent-chat.ts');
+const osAgentDockTs = read('src/app/os/os-agent-dock.ts');
 
 function tokenValue(css: string, name: string): number {
   const m = css.match(new RegExp(`--${name}:\\s*(\\d+);`));
@@ -87,8 +88,10 @@ test('전역 오버레이 컴포넌트(패널그립·알림·AI 에이전트)가
     /\.os-toast-stack\s*\{[^}]*z-index:\s*var\(--os-z-notifications/s,
     'os-notifications 토스트는 var(--os-z-notifications)를 참조해야 한다',
   );
-  assert.match(osAgentChatTs, /<os-panel\b/, 'AI 에이전트 대화는 공유 os-panel 레이어를 재사용해야 한다');
-  assert.doesNotMatch(osAgentChatTs, /z-index:\s*\d/, 'AI 에이전트 대화는 매직넘버 z-index를 쓰지 않는다');
+  // AI 에이전트 오른쪽 패널은 본문 옆 열(문서 흐름)이라 레이어가 필요 없고, 좁은 화면 겹침만 공유 토큰을 쓴다.
+  assert.doesNotMatch(osAgentChatTs, /z-index:\s*\d/, 'AI 에이전트 버튼은 매직넘버 z-index를 쓰지 않는다');
+  assert.doesNotMatch(osAgentDockTs, /z-index:\s*\d/, 'AI 에이전트 패널은 매직넘버 z-index를 쓰지 않는다');
+  assert.match(osAgentDockTs, /z-index:\s*var\(--os-z-panel-grip\)/, '좁은 화면 겹침은 공유 패널 레이어 토큰을 쓴다');
   assert.doesNotMatch(stylesScss, /--os-z-oaa/, '폐기된 OAA 도킹 레이어 토큰은 제거되어야 한다');
 });
 

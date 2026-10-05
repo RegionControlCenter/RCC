@@ -224,11 +224,11 @@ test('Manual API still served: seed relocated, packaged in the image and routed 
 test('header chat only renders after a successful /api/agent/health and separates evidence from proposals', () => {
   const chat = read('src/app/os/os-agent-chat.ts');
   assert.match(chat, /@if \(agent\.health\(\); as health\)/);
-  assert.match(chat, /LLM 키 미설정/);
+  assert.match(read('src/app/os/os-agent-dock.ts'), /LLM 키 미설정/);
   const transcript = read('src/app/os/os-agent-transcript.ts');
   assert.match(transcript, /근거/);
   assert.match(transcript, /변경 제안/);
-  for (const file of [chat, transcript, read('src/app/pages/agent-chat-page.ts')]) {
+  for (const file of [chat, transcript, read('src/app/pages/agent-chat-page.ts'), read('src/app/os/os-agent-dock.ts'), read('src/app/os/os-agent-composer.ts'), read('src/app/os/os-agent-markdown.ts'), read('src/app/core/agent-markdown.ts')]) {
     assert.doesNotMatch(file, /\[innerHTML\]|bypassSecurityTrust/);
   }
   const service = read('src/app/core/agent.service.ts');
@@ -365,7 +365,8 @@ test('PHASE 1 chat UX: /agent page, sidebar entry, labelled header button, split
   const chat = read('src/app/os/os-agent-chat.ts');
   assert.match(chat, /inject\(AgentChatStore\)/);
   assert.match(chat, /os-agent-trigger-label">AI 에이전트</, 'header icon carries a text label');
-  assert.match(chat, /routerLink="\/agent"/, 'panel links to the full page');
+  const dock = read('src/app/os/os-agent-dock.ts');
+  assert.match(dock, /routerLink="\/agent"/, 'panel links to the full page');
   const page = read('src/app/pages/agent-chat-page.ts');
   assert.match(page, /inject\(AgentChatStore\)/);
   assert.match(page, /queryParamMap\.get\('ask'\)/);
@@ -380,7 +381,7 @@ test('PHASE 1 chat UX: /agent page, sidebar entry, labelled header button, split
   assert.match(detail, /class="os-ask-ai" \*ngIf="agent\.health\(\)"[^>]*aria-label="AI에게 물어보기"/);
   assert.match(detail, /this\.chat\.ask\(prompt\)/, 'ask opens the header panel in place');
   assert.match(store, /ask\(text: string\): void \{\s*this\.prefill\(text\);/);
-  assert.match(chat, /\[open\]="store\.panelOpen\(\)"/, 'panel state lives in the shared store');
+  assert.match(shell, /@if \(agent\.health\(\) && agentChat\.panelOpen\(\) && !agentChat\.onAgentPage\(\)\) \{\s*<os-agent-dock \/>/, 'panel state lives in the shared store');
   assert.match(page, /<os-page-header title="AI 에이전트"/, '/agent uses the RCC page template');
   assert.match(page, /class="manage-status-rail"/);
   assert.doesNotMatch(detail.slice(detail.indexOf('askAgent(detail'), detail.indexOf('/** C3 — 진단 카드')), /dump\(|draft\(\)/, 'ask context never carries YAML bodies');
@@ -561,4 +562,33 @@ test('OpenClaw 콘솔 화면: menu entry, fixed iframe paths for system/me only,
   assert.doesNotMatch(page, /allow-top-navigation/);
   const svc = read('src/app/core/agent.service.ts');
   assert.match(svc, /export type AgentConsoleGatewayId = 'system' \| 'me';/);
+});
+
+test('AI 패널(ClickUp Brain 방식): 오른쪽 도킹·리사이즈·단축키·사용자별 상태, 헤더 액션, 문맥 칩, Enter 전송·중지, Markdown(innerHTML 없음)', () => {
+  const shell = read('src/app/os/os-shell.ts');
+  const main = shell.indexOf('<main id="main-content"');
+  const dockAt = shell.indexOf('<os-agent-dock />');
+  assert.ok(main > 0 && dockAt > main, 'dock is a sibling column after main (pushes content, page stays)');
+  const dock = read('src/app/os/os-agent-dock.ts');
+  for (const label of ['새 대화', '대화 기록', '전체 화면으로 열기', 'AI 에이전트 패널 닫기']) assert.match(dock, new RegExp(`aria-label="${label}"`), label);
+  assert.match(dock, /role="separator"[\s\S]*?\(pointerdown\)="startResize\(\$event\)"/, 'drag to resize');
+  assert.match(dock, /<os-agent-composer \[showContext\]="true"/);
+  const chat = read('src/app/os/os-agent-chat.ts');
+  assert.match(chat, /'\(document:keydown\)': 'onShortcut\(\$event\)'/);
+  assert.match(chat, /event\.key\.toLowerCase\(\) !== 'j'/, 'Ctrl/⌘+J');
+  assert.doesNotMatch(chat, /<os-panel\b/, 'no modal side panel any more');
+  const store = read('src/app/core/agent-chat.store.ts');
+  assert.match(store, /rcc\.agentDock\.v1\.\$\{user\.toLowerCase\(\)\}/, 'open/width persisted per user');
+  assert.match(store, /export function suggestionsFor\(path: string\)/);
+  assert.match(store, /withPageContext\(typed, ctx\)/);
+  const composer = read('src/app/os/os-agent-composer.ts');
+  assert.match(composer, /event\.key !== 'Enter' \|\| event\.shiftKey \|\| event\.isComposing/, 'Enter sends, Shift+Enter newline, IME-safe');
+  assert.match(composer, /store\.stop\(\)/);
+  const transcript = read('src/app/os/os-agent-transcript.ts');
+  assert.match(transcript, /<os-agent-markdown \[text\]="turn\.text" \[streaming\]="turn\.status === 'streaming'"/);
+  assert.match(transcript, /<details class="ta-evidence"/, 'collapsible tool-call evidence');
+  assert.match(transcript, /class="ta-proposal"/, 'change-proposal cards');
+  const md = read('src/app/core/agent-markdown.ts');
+  assert.match(md, /u\.protocol === 'https:'/, 'only https links');
+  assert.doesNotMatch(md + read('src/app/os/os-agent-markdown.ts'), /innerHTML|bypassSecurityTrust|DomSanitizer/);
 });

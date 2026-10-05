@@ -1,5 +1,7 @@
-import { computed, inject, Injectable, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import { computed, effect, inject, Injectable, signal } from '@angular/core';
+import { NavigationEnd, Router } from '@angular/router';
+import { filter } from 'rxjs';
+import { AuthService } from './auth.service';
 import {
   AgentEvidence,
   AgentProposal,
@@ -27,6 +29,35 @@ export interface AgentAskContext {
 
 const ASK_MAX = 1500;
 
+/** 현재 화면 문맥(오른쪽 패널의 문맥 칩). 메타데이터(경로·제목)만 담는다. */
+export interface AgentPageContext {
+  path: string;
+  title: string;
+}
+
+export const DOCK_MIN_WIDTH = 340;
+export const DOCK_MAX_WIDTH = 920;
+export const DOCK_DEFAULT_WIDTH = 420;
+
+/** 화면 경로에 맞는 추천 질문(빈 대화 상태의 칩). */
+export function suggestionsFor(path: string): string[] {
+  const p = path || '/';
+  if (p.startsWith('/manage/openclaw')) return ['시스템 에이전트의 최근 점검 결과를 요약해줘', 'OpenClaw 게이트웨이 상태에 이상이 있는지 확인해줘', 'rcc-ops MCP 도구로 지금 할 수 있는 일을 알려줘'];
+  if (p.startsWith('/manage/change-control')) return ['승인 대기 중인 변경 요청을 요약해줘', '최근 반영된 변경 PR을 정리해줘', '변경 제안은 어떤 절차로 반영되는지 알려줘'];
+  if (p.startsWith('/manage/audit') || p.startsWith('/manage/notifications')) return ['최근 경고 알림을 요약해줘', '최근 1시간 Warning 이벤트를 요약해줘', '반복되는 경고가 있는지 찾아줘'];
+  if (p.startsWith('/manage')) return ['이 관리 화면에서 확인할 항목을 알려줘', 'RCC 구성요소 상태를 점검해줘', '최근 1시간 Warning 이벤트를 요약해줘'];
+  if (p.startsWith('/cc') || p.includes('/namespaces/') || p.includes('kubernetes')) return ['이 화면의 리소스 상태를 점검해줘', '재시작이 잦은 Pod를 찾아줘', '최근 1시간 Warning 이벤트를 요약해줘'];
+  if (p.startsWith('/bbss')) return ['BBSS 구성요소(Supabase·Gitea) 상태를 확인해줘', 'polyon-rcc-data 네임스페이스 Pod 상태 알려줘', '최근 1시간 Warning 이벤트를 요약해줘'];
+  return ['polyon-rcc 파드 상태 알려줘', '최근 1시간 Warning 이벤트를 요약해줘', '재시작이 잦은 Pod를 찾아줘'];
+}
+
+/** 문맥 칩이 붙은 메시지: 백엔드에는 평문 한 줄 접두로만 전달한다. */
+export function withPageContext(message: string, ctx: AgentPageContext | null): string {
+  if (!ctx) return message;
+  const label = `${ctx.title || ctx.path}`.replace(/\s+/g, ' ').slice(0, 120);
+  return `[현재 화면] ${label} (${ctx.path.slice(0, 200)})\n${message}`;
+}
+
 /** 문맥을 사람이 읽을 수 있는 한 문단 프롬프트로 만든다(비밀값을 넣지 않는다 — 호출자는 메타데이터만 넘긴다). */
 export function buildAskPrompt(ctx: AgentAskContext): string {
   const target = [ctx.kind, ctx.namespace ? `${ctx.namespace}/` + (ctx.name ?? '') : ctx.name].filter(Boolean).join(' ');
@@ -47,6 +78,7 @@ export function buildAskPrompt(ctx: AgentAskContext): string {
 export class AgentChatStore {
   readonly agent = inject(AgentService);
   private readonly router = inject(Router);
+  private readonly auth = inject(AuthService);
 
   readonly busy = signal(false);
   readonly turns = signal<ChatTurn[]>([]);
@@ -56,9 +88,74 @@ export class AgentChatStore {
   readonly error = signal('');
   /** 헤더 빠른 대화 패널 열림 상태(어느 화면에서든 "AI에게 물어보기"로 연다). */
   readonly panelOpen = signal(false);
+  /** 오른쪽 도킹 패널 폭(px). 사용자별로 localStorage에 저장한다. */
+  readonly panelWidth = signal(DOCK_DEFAULT_WIDTH);
+  /** 현재 화면 문맥과, 다음 메시지에 첨부할지 여부(문맥 칩). */
+  readonly pageContext = signal<AgentPageContext | null>(null);
+  readonly attachContext = signal(true);
+  readonly suggestions = computed(() => suggestionsFor(this.pageContext()?.path || this.router.url));
+  readonly sessionTitle = computed(() => {
+    const id = this.sessionId();
+    if (!id) return '새 대화';
+    return this.sessions().find((s) => s.id === id)?.title || '대화';
+  });
+  private restored = '';
   /** 텍스트 입력(ngModel 바인딩용 일반 필드). */
   draft = '';
   private controller: AbortController | null = null;
+
+  constructor() {
+    // 사용자별 패널 상태 복원(로그인 사용자가 바뀌면 그 사용자의 값으로).
+    effect(() => {
+      const user = this.auth.user();
+      if (!user || this.restored === user) return;
+      this.restored = user;
+      try {
+        const saved = JSON.parse(localStorage.getItem(this.storageKey(user)) || 'null');
+        if (saved && typeof saved === 'object') {
+          if (Number.isFinite(saved.width)) this.panelWidth.set(clampWidth(saved.width));
+          if (typeof saved.open === 'boolean') this.panelOpen.set(saved.open);
+          if (typeof saved.attach === 'boolean') this.attachContext.set(saved.attach);
+        }
+      } catch { /* ignore malformed state */ }
+    });
+    effect(() => {
+      const user = this.auth.user();
+      const state = { open: this.panelOpen(), width: this.panelWidth(), attach: this.attachContext() };
+      if (!user || this.restored !== user) return;
+      try { localStorage.setItem(this.storageKey(user), JSON.stringify(state)); } catch { /* storage full/disabled */ }
+    });
+    this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe(() => this.capturePageContext());
+  }
+
+  private storageKey(user: string): string {
+    return `rcc.agentDock.v1.${user.toLowerCase()}`;
+  }
+
+  setWidth(px: number): void {
+    this.panelWidth.set(clampWidth(px));
+  }
+
+  /** 현재 화면 제목을 페이지 헤더에서 읽어 문맥 칩으로 쓴다(렌더 후 한 번 더 확인). */
+  capturePageContext(): void {
+    const read = () => {
+      const path = this.router.url.split('#')[0] || '/';
+      if (path === '/agent' || path.startsWith('/agent?')) return;
+      const el = document.querySelector('#main-content h1.oph-title') || document.querySelector('#main-content h1');
+      // os-page-header 제목 뒤의 태그(span.oph-tag)는 빼고 제목 텍스트만 쓴다.
+      const own = el ? Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('') : '';
+      const title = (own || el?.textContent || document.title || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      this.pageContext.set({ path: path.split('?')[0], title });
+    };
+    read();
+    setTimeout(read, 400);
+  }
+
+  togglePanel(): void {
+    if (this.onAgentPage()) { this.panelOpen.set(false); return; }
+    this.panelOpen.set(!this.panelOpen());
+    if (this.panelOpen()) { this.capturePageContext(); void this.agent.probe(); void this.loadSessions(); }
+  }
 
   readonly canChat = computed(() => this.agent.health()?.status === 'ok' && !this.busy());
   readonly runtimeLabel = computed(() => {
@@ -141,8 +238,11 @@ export class AgentChatStore {
   }
 
   async send(): Promise<void> {
-    const message = this.draft.trim();
-    if (!message || !this.canChat()) return;
+    const typed = this.draft.trim();
+    if (!typed || !this.canChat()) return;
+    // 오른쪽 패널에서 문맥 칩이 켜져 있으면 현재 화면(경로·제목)을 한 줄 접두로 붙인다.
+    const ctx = this.panelOpen() && this.attachContext() && !this.onAgentPage() ? this.pageContext() : null;
+    const message = withPageContext(typed, ctx).slice(0, 8000);
     this.draft = '';
     this.error.set('');
     this.busy.set(true);
@@ -173,4 +273,9 @@ export class AgentChatStore {
       if (isNew) void this.loadSessions();
     }
   }
+}
+
+function clampWidth(px: number): number {
+  const max = Math.max(DOCK_MIN_WIDTH, Math.min(DOCK_MAX_WIDTH, Math.floor((typeof window === 'undefined' ? 1600 : window.innerWidth) * 0.7)));
+  return Math.round(Math.min(max, Math.max(DOCK_MIN_WIDTH, Number(px) || DOCK_DEFAULT_WIDTH)));
 }

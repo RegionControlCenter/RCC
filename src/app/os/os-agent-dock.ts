@@ -1,0 +1,178 @@
+import { DatePipe } from '@angular/common';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, effect, inject, viewChild } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { ClarityModule } from '@clr/angular';
+import { AgentService } from '../core/agent.service';
+import { AgentChatStore, DOCK_MIN_WIDTH } from '../core/agent-chat.store';
+import { OsAgentComposer } from './os-agent-composer';
+import { OsAgentTranscript } from './os-agent-transcript';
+
+/**
+ * RCC AI 에이전트 오른쪽 도킹 패널(ClickUp Brain 사이드바 방식).
+ *
+ * - 셸 content-container의 오른쪽 열로 렌더되어 본문을 밀어낸다(좁은 화면에서는 위에 겹침).
+ *   페이지를 떠나지 않고 어느 화면에서나 연다: 헤더 'AI 에이전트' 버튼, Ctrl/⌘+J, 'AI에게 물어보기'.
+ * - 왼쪽 가장자리를 끌어 폭을 바꾼다(키보드: 핸들에 포커스 후 ←/→). 열림·폭은 사용자별 localStorage.
+ * - 헤더: 제목 · 새 대화 · 대화 기록 · 전체 화면(/agent) · 닫기.
+ * - 대화 원본·기록은 백엔드(Supabase)에 있고, 응답은 SSE로 스트리밍된다(AgentChatStore).
+ */
+@Component({
+  selector: 'os-agent-dock',
+  imports: [ClarityModule, DatePipe, RouterLink, OsAgentTranscript, OsAgentComposer],
+  changeDetection: ChangeDetectionStrategy.Eager,
+  host: {
+    class: 'os-agent-dock',
+    role: 'complementary',
+    'aria-label': 'AI 에이전트',
+    '[style.width.px]': 'store.panelWidth()',
+    '[class.resizing]': 'resizing',
+  },
+  template: `
+    <div class="dk-grip" role="separator" aria-orientation="vertical" aria-label="패널 폭 조절" tabindex="0"
+      [attr.aria-valuenow]="store.panelWidth()" [attr.aria-valuemin]="minWidth"
+      (pointerdown)="startResize($event)" (keydown)="resizeKey($event)" (dblclick)="store.setWidth(420)"></div>
+    <header class="dk-head">
+      <span class="dk-mark" aria-hidden="true">✦</span>
+      <div class="dk-title">
+        <strong>AI 에이전트</strong>
+        <span class="dk-sub" [title]="store.sessionTitle()">{{ store.sessionTitle() }}</span>
+      </div>
+      <button type="button" class="dk-icon" (click)="newChat()" [disabled]="store.busy()" title="새 대화" aria-label="새 대화">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+      </button>
+      <clr-dropdown class="dk-history">
+        <button type="button" class="dk-icon" clrDropdownTrigger (click)="store.loadSessions()" title="대화 기록" aria-label="대화 기록">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v4l2.5 1.5" /><circle cx="8" cy="8" r="5.5" /></svg>
+        </button>
+        <clr-dropdown-menu *clrIfOpen clrPosition="bottom-right" class="dk-history-menu">
+          <span class="dropdown-header">최근 대화</span>
+          @for (s of store.sessions(); track s.id) {
+            <button type="button" clrDropdownItem [class.dk-active]="s.id === store.sessionId()" (click)="store.openSession(s)" [disabled]="store.busy()">
+              <span class="dk-h-title">{{ s.title || '제목 없음' }}</span>
+              <span class="dk-h-meta">{{ (s.last_message_at || s.created_at) | date: 'MM-dd HH:mm' }} · {{ s.message_count }}개</span>
+            </button>
+          } @empty {
+            <span class="dropdown-header dk-h-empty">저장된 대화가 없습니다</span>
+          }
+          @if (store.sessionId()) {
+            <div class="dropdown-divider"></div>
+            <button type="button" clrDropdownItem class="dk-danger" (click)="store.deleteCurrent()" [disabled]="store.busy()">현재 대화 삭제</button>
+          }
+        </clr-dropdown-menu>
+      </clr-dropdown>
+      <a class="dk-icon" routerLink="/agent" (click)="expand()" title="전체 화면으로 열기" aria-label="전체 화면으로 열기">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3H13v3.5M13 3 8.5 7.5M6.5 13H3V9.5M3 13l4.5-4.5" /></svg>
+      </a>
+      <button type="button" class="dk-icon" (click)="store.panelOpen.set(false)" title="닫기 (Ctrl/⌘+J)" aria-label="AI 에이전트 패널 닫기">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+      </button>
+    </header>
+
+    @if (agent.health(); as health) {
+      @if (health.status === 'llm-key-missing') {
+        <div class="dk-banner">
+          <strong>LLM 키 미설정</strong> — 관리자가 LLM 공급자와 API 키를 설정하면 대화를 시작할 수 있습니다.
+          @if (health.permissions?.admin) { <a routerLink="/manage/openclaw/llm">OpenClaw 관리 → LLM · API 키</a> }
+        </div>
+      } @else if (health.status === 'disabled') {
+        <div class="dk-banner">관리자가 AI 에이전트를 비활성화했습니다.</div>
+      }
+    }
+    @if (store.runtimeState() === 'starting') { <div class="dk-runtime"><span class="spinner spinner-inline"></span> 개인 런타임 시작 중…</div> }
+
+    <div class="dk-body" #body>
+      <os-agent-transcript />
+    </div>
+    <footer class="dk-foot">
+      <os-agent-composer [showContext]="true" placeholder="무엇이든 물어보세요… (Enter 보내기)" />
+      <div class="dk-legal">읽기 전용 도구로 근거를 수집합니다 · 변경은 Gitea PR 제안(2인 승인)만</div>
+    </footer>
+  `,
+  styles: [`
+    :host {
+      position: relative; display: flex; flex-direction: column; flex: 0 0 auto;
+      min-width: 340px; max-width: 70vw; height: 100%; min-height: 0;
+      border-left: 1px solid var(--os-hairline); background: var(--os-canvas, #fff);
+      box-shadow: -6px 0 18px rgba(22, 22, 22, 0.06);
+    }
+    :host(.resizing) { user-select: none; }
+    .dk-grip { position: absolute; inset: 0 auto 0 -4px; width: 8px; cursor: col-resize; background: transparent; }
+    .dk-grip:hover, .dk-grip:focus-visible, :host(.resizing) .dk-grip { background: linear-gradient(90deg, transparent 3px, var(--os-accent) 3px, var(--os-accent) 5px, transparent 5px); outline: 0; }
+    .dk-head { display: flex; align-items: center; gap: 0.15rem; padding: 0.5rem 0.5rem 0.5rem 0.8rem; border-bottom: 1px solid var(--os-hairline); min-height: 3rem; }
+    .dk-mark { display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: linear-gradient(135deg, #6e3ff4, #4c6fff); color: #fff; font-size: 0.8rem; flex: 0 0 auto; margin-right: 0.4rem; }
+    .dk-title { display: flex; flex-direction: column; min-width: 0; margin-right: auto; line-height: 1.2; }
+    .dk-title strong { font-size: 0.86rem; color: var(--os-ink); }
+    .dk-sub { font-size: 0.66rem; color: var(--os-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dk-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.9rem; height: 1.9rem; border: 0; border-radius: 6px; background: transparent; color: var(--os-ink-muted); cursor: pointer; padding: 0; }
+    .dk-icon:hover:not(:disabled) { background: var(--os-surface-1); color: var(--os-ink); text-decoration: none; }
+    .dk-icon:disabled { opacity: 0.4; cursor: default; }
+    .dk-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .dk-history { display: inline-flex; }
+    .dk-history ::ng-deep .dropdown-menu { min-width: 18rem; max-width: 24rem; max-height: 60vh; overflow-y: auto; }
+    .dk-history ::ng-deep .dropdown-item { display: flex; flex-direction: column; align-items: flex-start; gap: 0.05rem; line-height: 1.3; padding-top: 0.35rem; padding-bottom: 0.35rem; height: auto; }
+    .dk-h-title { max-width: 21rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.76rem; }
+    .dk-h-meta { font-size: 0.64rem; color: var(--os-ink-muted); }
+    .dk-history ::ng-deep .dk-active { background: rgba(76, 111, 255, 0.10); }
+    .dk-history ::ng-deep .dk-danger { color: var(--os-danger, #da1e28); }
+    .dk-banner { margin: 0.6rem 0.8rem 0; padding: 0.45rem 0.6rem; border-radius: 6px; background: #fff8e1; border: 1px solid #f1c21b; font-size: 0.72rem; color: var(--os-ink); }
+    .dk-runtime { padding: 0.35rem 0.8rem; font-size: 0.68rem; color: var(--os-ink-muted); border-bottom: 1px solid var(--os-hairline); }
+    .dk-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0.9rem 0.9rem 0.6rem; scroll-behavior: smooth; }
+    .dk-foot { padding: 0.5rem 0.7rem 0.55rem; border-top: 1px solid var(--os-hairline); background: var(--os-canvas, #fff); }
+    .dk-legal { margin-top: 0.3rem; text-align: center; font-size: 0.6rem; color: var(--os-ink-muted); }
+    @media (max-width: 900px) {
+      :host { position: absolute; inset: 0 0 0 auto; z-index: var(--os-z-panel-grip); max-width: 100vw; box-shadow: -10px 0 24px rgba(22, 22, 22, 0.18); }
+    }
+  `],
+})
+export class OsAgentDock {
+  readonly agent = inject(AgentService);
+  readonly store = inject(AgentChatStore);
+  private readonly router = inject(Router);
+  private readonly body = viewChild<ElementRef<HTMLElement>>('body');
+  readonly minWidth = DOCK_MIN_WIDTH;
+  resizing = false;
+  private startX = 0;
+  private startWidth = 0;
+  private readonly move = (e: PointerEvent) => this.store.setWidth(this.startWidth + (this.startX - e.clientX));
+  private readonly up = () => {
+    this.resizing = false;
+    window.removeEventListener('pointermove', this.move);
+    window.removeEventListener('pointerup', this.up);
+  };
+
+  constructor() {
+    // 새 토큰·턴이 오면 맨 아래로 스크롤(사용자가 위로 올려 읽는 중이면 유지).
+    effect(() => {
+      this.store.turns();
+      const el = this.body()?.nativeElement;
+      if (!el) return;
+      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+      if (nearBottom) queueMicrotask(() => { el.scrollTop = el.scrollHeight; });
+    });
+    inject(DestroyRef).onDestroy(() => this.up());
+    this.store.capturePageContext();
+    void this.store.loadSessions();
+  }
+
+  startResize(e: PointerEvent): void {
+    e.preventDefault();
+    this.resizing = true;
+    this.startX = e.clientX;
+    this.startWidth = this.store.panelWidth();
+    window.addEventListener('pointermove', this.move);
+    window.addEventListener('pointerup', this.up);
+  }
+
+  resizeKey(e: KeyboardEvent): void {
+    if (e.key === 'ArrowLeft') { this.store.setWidth(this.store.panelWidth() + 24); e.preventDefault(); }
+    if (e.key === 'ArrowRight') { this.store.setWidth(this.store.panelWidth() - 24); e.preventDefault(); }
+  }
+
+  newChat(): void {
+    this.store.newChat();
+  }
+
+  expand(): void {
+    this.store.panelOpen.set(false);
+  }
+}

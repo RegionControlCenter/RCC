@@ -1,11 +1,11 @@
 import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { AgentService } from '../core/agent.service';
 import { AgentChatStore } from '../core/agent-chat.store';
 import { OsAgentTranscript } from '../os/os-agent-transcript';
+import { OsAgentComposer } from '../os/os-agent-composer';
 import { OsPageHeader } from '../os/os-page-header';
 
 /**
@@ -17,7 +17,7 @@ import { OsPageHeader } from '../os/os-page-header';
  */
 @Component({
   selector: 'os-agent-chat-page',
-  imports: [ClarityModule, DatePipe, FormsModule, RouterLink, OsAgentTranscript, OsPageHeader],
+  imports: [ClarityModule, DatePipe, RouterLink, OsAgentTranscript, OsAgentComposer, OsPageHeader],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="os-page agent-page">
@@ -77,19 +77,7 @@ import { OsPageHeader } from '../os/os-page-header';
             @if (admin()) { <a class="btn btn-sm btn-link" routerLink="/manage/openclaw">OpenClaw 관리</a> }
           </div>
           <div class="agent-log"><os-agent-transcript [compact]="false" [suggestions]="suggestions" /></div>
-          <form class="agent-compose" clrForm clrLayout="vertical" (ngSubmit)="store.send()">
-            <clr-textarea-container>
-              <label class="clr-sr-only">메시지</label>
-              <textarea clrTextarea name="agent-page-message" [(ngModel)]="store.draft" rows="3" maxlength="8000"
-                [disabled]="!store.canChat()" placeholder="예: polyon-rcc 파드 상태 알려줘 (Ctrl+Enter 전송)"
-                (keydown.control.enter)="store.send()" (keydown.meta.enter)="store.send()"></textarea>
-            </clr-textarea-container>
-            @if (store.busy()) {
-              <button type="button" class="btn btn-outline" (click)="store.stop()">중지</button>
-            } @else {
-              <button type="submit" class="btn btn-primary" [disabled]="!store.canChat() || !store.draft.trim()">보내기</button>
-            }
-          </form>
+          <div class="agent-compose"><os-agent-composer placeholder="무엇이든 물어보세요 — 예: polyon-rcc 파드 상태 알려줘 (Enter 보내기 · Shift+Enter 줄바꿈)" /></div>
         </section>
       </div>
     </div>
@@ -108,11 +96,7 @@ import { OsPageHeader } from '../os/os-page-header';
     .agent-session-meta, .agent-muted { font-size: 0.68rem; color: var(--os-ink-muted); font-weight: 400; }
     .agent-pad { padding: 0.6rem 0.9rem; }
     .agent-log { flex: 1; overflow-y: auto; padding: 0.9rem; min-height: 0; }
-    .agent-compose { display: flex; align-items: flex-end; gap: 0.5rem; border-top: 1px solid var(--os-hairline); padding: 0.6rem 0.9rem; }
-    .agent-compose clr-textarea-container { flex: 1; margin-top: 0; min-width: 0; }
-    .agent-compose ::ng-deep .clr-form-control, .agent-compose ::ng-deep .clr-control-container, .agent-compose ::ng-deep .clr-textarea-wrapper, .agent-compose ::ng-deep textarea { width: 100%; max-width: none; }
-    .agent-compose ::ng-deep textarea { min-height: 4.2rem; resize: vertical; }
-    .agent-compose .btn { margin: 0; }
+    .agent-compose { border-top: 1px solid var(--os-hairline); padding: 0.6rem 0.9rem; }
     @media (max-width: 900px) { .agent-grid { grid-template-columns: 1fr; height: auto; } .agent-sessions { max-height: 14rem; } }
   `],
 })
