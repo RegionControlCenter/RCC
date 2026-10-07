@@ -632,6 +632,7 @@ test('OpenClaw 콘솔: session ticket needs admin + AAL2, only system or own gat
   assert.equal(ensuredSys.config.gateway.controlUi.basePath, '/api/agent/console/system');
   assert.deepEqual(ensuredSys.config.gateway.auth.trustedProxy.deviceAutoApprove.scopes, ['operator.read', 'operator.write', 'operator.admin']);
   assert.equal(ensuredSys.config.gateway.reload.mode, 'hybrid', 'console saves are applied');
+  assert.equal(ensuredSys.config.ui?.prefs?.locale, 'ko', 'Control UI language defaults to Korean via the gateway-config preference');
   assert.deepEqual(ensuredSys.persistentHome, { claimName: 'rcc-system-agent-home', size: '2Gi' });
   assert.equal(ensuredMe.persistentHome, null, 'per-user gateways stay on an emptyDir');
   assert.equal(ensuredMe.config.gateway.reload.mode, 'off');

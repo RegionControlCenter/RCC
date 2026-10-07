@@ -35,6 +35,9 @@ const ADMIN_ALLOWED = Object.freeze([
   // read-like admin methods the settings pages load
   'update.status', 'exec.approvals.get', 'plugins.controlUi.status', 'conversations.list',
   'sessions.reset', 'sessions.compact',
+  // read-only approval queues (승인 page); resolve/request/grants stay denied
+  'approval.get', 'approval.history', 'exec.approval.get', 'exec.approval.list', 'exec.approval.grants.list',
+  'openclaw.approval.list', 'plugin.approval.list',
 ]);
 const DYNAMIC_ALLOWED = Object.freeze([
   'agent', 'sessions.create', 'sessions.patch', 'sessions.delete', 'sessions.dispatch',

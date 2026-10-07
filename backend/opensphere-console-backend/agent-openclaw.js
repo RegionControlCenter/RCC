@@ -346,6 +346,9 @@ function buildOpenClawConfig({
     update: { checkOnStart: false, auto: { enabled: false } },
     cron: { enabled: false },
     browser: { enabled: false },
+    // Control UI language is a gateway-config preference (ui.prefs.locale): Korean by
+    // default for the RCC console; editable (ui.*) and kept across restarts on the PVC.
+    ...(consoleUi ? { ui: { prefs: { locale: 'ko' } } } : {}),
     secrets: {
       providers: { default: { source: 'env', allowlist: ['RCC_LLM_API_KEY', 'RCC_MCP_TOKEN'] } },
     },

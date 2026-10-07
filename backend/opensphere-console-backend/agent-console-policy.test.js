@@ -18,11 +18,12 @@ const BASE = () => buildOpenClawConfig({
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
 test('method policy: settings reads/writes pass; plugin install, update, channels, exec approvals, terminal, secrets, pairing, unknown are rejected', () => {
-  for (const m of ['connect', 'config.get', 'config.schema', 'agents.list', 'agents.files.get', 'skills.status', 'models.list', 'chat.send', 'config.set', 'config.patch', 'agents.update', 'update.status']) {
+  for (const m of ['connect', 'config.get', 'config.schema', 'agents.list', 'agents.files.get', 'skills.status', 'models.list', 'chat.send', 'config.set', 'config.patch', 'agents.update', 'update.status',
+    'exec.approval.list', 'plugin.approval.list', 'openclaw.approval.list', 'approval.history']) {
     assert.equal(policy.isMethodAllowed(m), true, m);
   }
   for (const m of ['plugins.install', 'plugins.uninstall', 'plugins.setEnabled', 'update.run', 'channels.start', 'channels.logout', 'web.login.start',
-    'exec.approvals.set', 'exec.approval.resolve', 'terminal.open', 'secrets.store.set', 'secrets.resolve', 'wizard.start', 'openclaw.chat',
+    'exec.approvals.set', 'exec.approval.resolve', 'exec.approval.request', 'exec.approval.grants.revoke', 'plugin.approval.resolve', 'approval.resolve', 'terminal.open', 'secrets.store.set', 'secrets.resolve', 'wizard.start', 'openclaw.chat',
     'device.pair.approve', 'node.pair.approve', 'cron.add', 'cron.run', 'gateway.restart.request', 'tools.invoke', 'mcp.app.callTool',
     'mcp.authLogin', 'models.authSetApiKey', 'users.github.authorize.start', 'device.scopes.requestUpgrade', 'some.plugin.method']) {
     assert.equal(policy.isMethodAllowed(m), false, m);
