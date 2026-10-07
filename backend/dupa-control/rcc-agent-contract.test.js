@@ -594,3 +594,22 @@ test('AI 패널(ClickUp Brain 방식): 오른쪽 도킹·리사이즈·단축키
   assert.match(md, /u\.protocol === 'https:'/, 'only https links');
   assert.doesNotMatch(md + read('src/app/os/os-agent-markdown.ts'), /innerHTML|bypassSecurityTrust|DomSanitizer/);
 });
+
+test('OpenClaw admin pages adapt to the content width (right dock panel open), not the viewport', () => {
+  const page = read('src/app/pages/admin-agent.ts');
+  assert.match(page, /:host \{ display: block; container: ocpage \/ inline-size; \}/);
+  assert.match(page, /container: occard \/ inline-size/);
+  assert.match(page, /@container ocpage \(max-width: 760px\) \{\s*\.oc-grid \{ grid-template-columns: minmax\(0, 1fr\); \}/, 'two-column cards collapse when the body narrows');
+  assert.match(page, /@container occard \(max-width: 520px\) \{\s*\.oc-props > div, \.oc-props\.oc-props-narrow > div \{ grid-template-columns: minmax\(0, 1fr\);/, 'property rows stack instead of wrapping one character per line');
+  assert.match(page, /<div class="oc-table-scroll"><table class="table oc-table">/, 'wide tables scroll horizontally');
+  assert.match(page, /\.oc-table-scroll \{ overflow-x: auto;/);
+  assert.doesNotMatch(page, /<strong>비노출<\/strong>/, 'Control UI is exposed through the RCC console now');
+});
+
+test('agent answers default to Korean (AGENTS.md first rule + per-turn instructions)', () => {
+  const oc = require('../opensphere-console-backend/agent-openclaw');
+  const md = oc.buildAgentsMd([]);
+  assert.match(md, /^# PolyON RCC 운영 에이전트\n\n[^\n]+\n\n## 응답 언어 \(최우선 규칙\)/);
+  assert.match(oc.RESPONSE_LANGUAGE_INSTRUCTIONS, /기본값과 판단이 어려운 경우는 한국어/);
+  assert.match(read('backend/opensphere-console-backend/agent-api.js'), /instructions: RESPONSE_LANGUAGE_INSTRUCTIONS, input/);
+});

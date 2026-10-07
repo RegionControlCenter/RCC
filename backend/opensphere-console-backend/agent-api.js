@@ -32,6 +32,7 @@ const {
   validateLlmSettings,
   SYSTEM_SUBJECT,
   runtimeName,
+  RESPONSE_LANGUAGE_INSTRUCTIONS,
 } = require('./agent-openclaw');
 const { createVerifier } = require('./agent-internal-signature');
 const { createConsoleProxy, parseConsolePath } = require('./agent-console');
@@ -471,7 +472,7 @@ function createAgentApi({
           // config override from the request path).
           'x-openclaw-scopes': 'operator.write',
         },
-        body: JSON.stringify({ model: 'openclaw/default', stream: true, input }),
+        body: JSON.stringify({ model: 'openclaw/default', stream: true, instructions: RESPONSE_LANGUAGE_INSTRUCTIONS, input }),
       });
       if (!upstream.ok || !upstream.body) {
         throw httpError(502, `agent gateway answered ${upstream.status}`);

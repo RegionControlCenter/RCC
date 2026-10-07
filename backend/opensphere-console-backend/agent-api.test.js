@@ -261,6 +261,9 @@ test('chat goes to the caller own gateway with trusted-proxy identity and is sto
   assert.equal(init.headers['x-rcc-user'], ALICE.sub);
   assert.equal(init.headers['x-openclaw-scopes'], 'operator.write');
   assert.equal(init.headers.authorization, undefined, 'no shared gateway token on the user path');
+  const sent = JSON.parse(init.body);
+  assert.match(sent.instructions, /사용자가 쓴 언어로 답하고, 기본값과 판단이 어려운 경우는 한국어/, 'language rule rides on every turn');
+  assert.equal(sent.model, 'openclaw/default');
   const messages = rest.tables.agent_message;
   assert.equal(messages.length, 2);
   assert.ok(messages.every((m) => m.user_id === ALICE.sub));
@@ -504,6 +507,9 @@ test('skills pack: repo skills listed, admin-only toggle within the pack, gatewa
   const md = buildAgentsMd(docs);
   assert.match(md, /### 스킬: rcc-health-check \(v\d+\.\d+\.\d+\)/);
   assert.match(md, /### 스킬: rcc-architecture/);
+  assert.match(md, /## 응답 언어 \(최우선 규칙\)\n- 사용자가 쓴 언어로 답합니다\. 기본값은 \*\*한국어\*\*/);
+  assert.match(md, /도구를 호출하기 전의 진행 안내/);
+  assert.ok(md.indexOf('## 응답 언어') < md.indexOf('## 할 수 있는 일'), 'language rule comes first');
   assert.doesNotMatch(md, /rcc-rollback-proposal \(v/, 'disabled skills are not inlined');
   assert.doesNotMatch(md, /^---\nname:/m, 'frontmatter stripped');
   assert.doesNotMatch(md.split('## RCC 운영 스킬')[1], /^#{1,2} /m, 'skill headings are nested under the skills section');

@@ -99,7 +99,8 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
                   <div><span>허용 도구</span><strong>{{ o.policy.enabledTools.length }}개</strong><a routerLink="/manage/openclaw/skills">스킬 · 도구</a></div>
                   <div><span>에이전트 사용</span><strong>{{ o.policy.enabled ? '사용' : '비활성' }}</strong><a routerLink="/manage/openclaw/retention">보존 정책</a></div>
                   <div><span>쓰기 경로</span><strong>Gitea 변경 통제 PR (2인 승인)</strong><a routerLink="/manage/change-control">변경 통제</a></div>
-                  <div><span>Control UI · 터미널 · 플러그인</span><strong>비노출</strong><span class="oc-muted">게이트웨이 설정에서 비활성</span></div>
+                  <div><span>Control UI</span><strong>RCC 콘솔(인증 프록시, 저장 불가)</strong><a routerLink="/manage/openclaw/console">OpenClaw 콘솔</a></div>
+                  <div><span>터미널 · 플러그인 · exec</span><strong>비활성</strong><span class="oc-muted">게이트웨이 설정에서 차단</span></div>
                 </div>
               </section>
               <section class="os-card">
@@ -248,14 +249,14 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
             </div>
             <section class="os-card">
               <div class="os-card-h">Pod</div>
-              <table class="table oc-table">
+              <div class="oc-table-scroll"><table class="table oc-table">
                 <thead><tr><th>이름</th><th>단계</th><th>Ready</th><th>재시작</th><th>시작</th><th>노드</th></tr></thead>
                 <tbody>
                   @for (p of d.pods; track p.name) {
                     <tr><td><code>{{ p.name }}</code></td><td>{{ p.phase }}</td><td>{{ p.ready ? 'Ready' : 'NotReady' }}</td><td>{{ p.restarts }}</td><td>{{ fmt(p.startedAt) }}</td><td>{{ p.node || '—' }}</td></tr>
                   } @empty { <tr><td colspan="6" class="oc-muted">실행 중인 Pod가 없습니다.</td></tr> }
                 </tbody>
-              </table>
+              </table></div>
             </section>
             <section class="os-card">
               <div class="os-card-h">정리된 설정 <span class="oc-muted">비밀값 제거</span></div>
@@ -594,8 +595,10 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
   `,
   styles: [
     `
-      .os-card { margin: 0 0 0.85rem; border: 1px solid var(--os-hairline); background: var(--os-canvas); }
-      .os-card-h { display: flex; align-items: center; gap: 0.5rem; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--os-hairline); background: var(--os-surface-1); font-weight: 600; font-size: 0.8rem; }
+      /* 반응형: 뷰포트가 아니라 실제 본문 폭(오른쪽 AI 패널이 열리면 줄어듦)에 맞춘다. */
+      :host { display: block; container: ocpage / inline-size; }
+      .os-card { margin: 0 0 0.85rem; border: 1px solid var(--os-hairline); background: var(--os-canvas); container: occard / inline-size; min-width: 0; }
+      .os-card-h { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.5rem; padding: 0.55rem 0.9rem; border-bottom: 1px solid var(--os-hairline); background: var(--os-surface-1); font-weight: 600; font-size: 0.8rem; }
       .oc-ask { margin: 0 0 0 auto; }
       .oc-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 1rem; }
       @media (max-width: 1100px) { .oc-grid { grid-template-columns: minmax(0, 1fr); } }
@@ -637,6 +640,24 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
       :host ::ng-deep clr-dg-row.oc-selected .datagrid-row-scrollable { background: var(--os-accent-subtle); }
       .label { margin: 0 0.2rem 0 0; }
       .oc-table { margin: 0 !important; border: 0 !important; }
+      .oc-table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      .oc-table-scroll .oc-table { min-width: 640px; }
+      .oc-table-scroll .oc-table td code { white-space: nowrap; }
+      /* 본문이 좁아지면 2단 카드를 1단으로, 상태 레일은 3열로. */
+      @container ocpage (max-width: 760px) {
+        .oc-grid { grid-template-columns: minmax(0, 1fr); }
+        .openclaw-page .manage-status-rail { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      }
+      @container ocpage (max-width: 440px) {
+        .openclaw-page .manage-status-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+      /* 카드가 좁으면 속성 표를 "라벨 위, 값 아래"로 쌓는다(세로 한 글자 줄바꿈 방지). */
+      @container occard (max-width: 520px) {
+        .oc-props > div, .oc-props.oc-props-narrow > div { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; }
+        .oc-props > div > * { justify-self: start; max-width: 100%; }
+        .oc-props strong { overflow-wrap: anywhere; }
+        .oc-fp { max-width: 100%; }
+      }
     `,
   ],
 })

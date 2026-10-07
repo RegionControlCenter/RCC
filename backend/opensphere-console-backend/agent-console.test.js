@@ -189,3 +189,23 @@ test('disabled without a 32+ byte key or origin; tickets never outlive the RCC t
   assert.match(t.cookie, /Max-Age=1[12]\d;/);
   assert.throws(() => p.issue({ sub: ADMIN, gateway: 'oc-1', aal: 'aal2' }), (e) => e.code === 400 && /unknown console gateway/.test(e.msg));
 });
+
+test('HTTP: user avatar is served locally after the ticket check (gateway cannot resolve it)', async () => {
+  const h = await harness();
+  try {
+    const path = '/api/agent/console/me/api/users/7f080b0f-a6fc-4db8-961c-826b5adba77f/avatar';
+    assert.equal((await get(h.port, path)).status, 401);
+    assert.equal((await get(h.port, path, { cookie: cookieFor(h.proxy, { aal: 'aal1' }) })).status, 403);
+    const r = await get(h.port, `${path}?v=3`, { cookie: cookieFor(h.proxy) });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers['content-type'], 'image/svg+xml');
+    assert.match(r.headers['content-security-policy'], /default-src 'none'/);
+    assert.equal(r.headers['x-content-type-options'], 'nosniff');
+    assert.match(r.body, /^<svg [^>]*xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+    assert.doesNotMatch(r.body, /<script|href=|on[a-z]+=/i);
+    assert.equal(h.up.seen.length, 0, 'avatar requests never reach the gateway');
+    // Anything else under /api/users is still proxied (and stays the gateway's business).
+    assert.equal((await get(h.port, '/api/agent/console/me/api/users/x/avatar/extra', { cookie: cookieFor(h.proxy) })).status, 200);
+    assert.equal(h.up.seen.length, 1);
+  } finally { h.close(); }
+});

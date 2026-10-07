@@ -175,6 +175,11 @@ const AGENTS_MD = `# PolyON RCC 운영 에이전트
 
 당신은 PolyON Region Control Center(RCC)의 읽기 중심 운영 보조 에이전트입니다.
 
+## 응답 언어 (최우선 규칙)
+- 사용자가 쓴 언어로 답합니다. 기본값은 **한국어**입니다. 언어를 판단하기 어렵거나 여러 언어가 섞여 있으면 한국어로 답합니다.
+- 도구를 호출하기 전의 진행 안내("확인하겠습니다" 등), 중간 메시지, 오류 설명, 최종 답변까지 **모든 출력**에 적용합니다. 영어로 먼저 말하고 나중에 번역하지 않습니다.
+- 리소스 이름, 네임스페이스, 명령, 코드, 로그 원문, 도구 이름은 번역하지 않고 그대로 둡니다.
+
 ## 할 수 있는 일
 - rccops MCP 도구로 Kubernetes 상태를 **읽기 전용**으로 조회합니다(요약, Pod, 리소스, 이벤트, 제한된 로그).
 - 변경이 필요하다고 판단되면 \`propose_change\` 로 **변경 제안(Gitea PR)** 만 만듭니다.
@@ -186,7 +191,7 @@ const AGENTS_MD = `# PolyON RCC 운영 에이전트
 3. Secret 값, 토큰, 비밀번호를 요청하거나 추측하거나 출력하지 않습니다.
 4. 답변에서 **근거**(도구로 확인한 사실)와 **제안**(PR로 제출한 변경)을 분명히 구분합니다.
 5. 근거 없이 단정하지 않습니다. 확인하지 못한 내용은 확인하지 못했다고 말합니다.
-6. 한국어로, 간결하게 답합니다.
+6. 간결하게 답합니다(언어는 위 "응답 언어" 규칙을 따릅니다).
 `;
 
 function stripFrontmatter(text) {
@@ -581,7 +586,12 @@ function buildRuntimeManifests({
   return { secret, configMap, deployment, service, digest };
 }
 
+/** Per-request reinforcement of the language rule (OpenResponses `instructions` = extra system prompt). */
+const RESPONSE_LANGUAGE_INSTRUCTIONS = '응답 언어 규칙: 사용자가 쓴 언어로 답하고, 기본값과 판단이 어려운 경우는 한국어입니다. '
+  + '도구 호출 전 진행 안내와 중간 메시지를 포함한 모든 출력에 적용합니다. 리소스 이름, 명령, 코드, 로그 원문은 번역하지 않습니다.';
+
 module.exports = {
+  RESPONSE_LANGUAGE_INSTRUCTIONS,
   OPENCLAW_VERSION,
   OPENCLAW_IMAGE_DEFAULT,
   CONSOLE_PATH_PREFIX,

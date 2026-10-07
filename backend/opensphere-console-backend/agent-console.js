@@ -64,6 +64,20 @@ function parseConsolePath(rawUrl) {
   return { gateway: seg, path: p + url.search };
 }
 
+// Control UI user avatars ("<base>/api/users/<profileId>/avatar"). The gateway can only
+// answer them from an uploaded avatar (needs operator.admin, never granted here) or a
+// Gravatar lookup (egress is denied by NetworkPolicy), so upstream would always 404 or
+// stall. The proxy answers with a neutral local SVG instead, after the same ticket check.
+const USER_AVATAR_RE = /^\/api\/users\/[^/]{1,200}\/avatar$/;
+const PLACEHOLDER_AVATAR_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">'
+  + '<rect width="64" height="64" rx="32" fill="#e3e9f6"/>'
+  + '<circle cx="32" cy="25" r="11" fill="#7a8bb0"/>'
+  + '<path d="M12 54c2.5-10.5 10.5-16 20-16s17.5 5.5 20 16" fill="#7a8bb0"/></svg>';
+function isUserAvatarPath(parsed) {
+  const rest = String(parsed.path || '').split('?')[0].slice(`${PREFIX}/${parsed.gateway}`.length);
+  return USER_AVATAR_RE.test(rest);
+}
+
 /** Rewrite (or add) the CSP frame-ancestors directive so only RCC can frame it. */
 function rewriteCsp(value) {
   const parts = String(value || '').split(';').map((s) => s.trim()).filter(Boolean)
@@ -177,6 +191,17 @@ function createConsoleProxy({
     try {
       if (parsed.invalid) throw { code: 400, msg: 'invalid console path' };
       const ticket = verify(req, parsed.gateway);
+      if ((req.method === 'GET' || req.method === 'HEAD') && isUserAvatarPath(parsed)) {
+        res.writeHead(200, {
+          'content-type': 'image/svg+xml',
+          'content-length': Buffer.byteLength(PLACEHOLDER_AVATAR_SVG),
+          'cache-control': 'private, max-age=3600',
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'",
+          'x-content-type-options': 'nosniff',
+        });
+        res.end(req.method === 'HEAD' ? undefined : PLACEHOLDER_AVATAR_SVG);
+        return true;
+      }
       const t = await target(parsed.gateway, ticket);
       const u = new URL(t.url);
       await new Promise((resolve) => {
