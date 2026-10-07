@@ -64,7 +64,15 @@ rcc-ops-mcp (polyon-rcc-agent) ── K8s 읽기 SA + propose_change → Gitea P
 
 ## 6. UI 요약
 - `/agent`: 좌측 세션 목록(새 대화·삭제), 우측 대화(스트리밍, 근거/변경 제안 구분), 상단 상태(런타임·모델), `?ask=` 프리필.
-- 헤더: 아이콘 + "AI" 라벨 버튼 → 패널(빠른 대화) + "전체 화면" 링크.
+- 헤더: 'AI 에이전트' 버튼 / Ctrl·⌘+J → 오른쪽 도킹 패널(`os-agent-dock`, 셸 `.content-container`의 마지막 열, 340–920px, 기본 400px, 900px 이하 겹침). 상태는 `rcc.agentDock.v1.<user>`(localStorage).
+- 관리 → OpenClaw 관리 → **OpenClaw 콘솔**(`/manage/openclaw/console`): Control UI iframe(`/api/agent/console/<system|me>/<view>`), 백엔드 `agent-console.js` 프록시(HTTP+WS, 서명 쿠키, 매 요청 권한·AAL2·Origin 확인), nginx `^~ /api/agent/console/` WS upgrade.
+
+| Control UI 화면 | 시스템 게이트웨이(read) | 내 게이트웨이(read+write) |
+|---|---|---|
+| Settings → Agents / Models / MCP / About | 읽기 | 읽기 |
+| Sessions · Usage · Activity · Logs · Skills | 읽기 | 읽기 |
+| Chat | 기록 읽기, 전송 불가 | 전송 가능(본인 대화만) |
+| 저장(agents.update, config.*) · 설치 · exec · 채널 연결 | 거부 | 거부 |
 - 관리: 위 탭 구성. 대화 본문은 어떤 관리 탭에도 나타나지 않는다.
 
 ## 7. 증분 배포 순서

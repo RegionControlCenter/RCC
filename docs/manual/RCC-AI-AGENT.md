@@ -155,6 +155,7 @@ rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
 | 화면 | 경로 | 내용 |
 |---|---|---|
 | 개요 | `/manage/openclaw` | 에이전트 플레인 상태, LLM, 게이트웨이, 시스템 점검 요약 |
+| OpenClaw 콘솔 | `/manage/openclaw/console` | OpenClaw Control UI 원본을 RCC 안(iframe)에서 엽니다. 게이트웨이: RCC 시스템 에이전트(기본, 읽기 전용) · 내 게이트웨이. 바로 가기: Settings → Agents(기본) · Chat · Sessions · Usage · Activity · Skills · Models · MCP · Logs · About |
 | LLM · API 키 | `/manage/openclaw/llm` | 공급자·모델 저장(1단계) → API 키 저장(2단계, 쓰기 전용·지문만 표시) |
 | 게이트웨이(사용자별) | `/manage/openclaw/gateways` | 사용자별 OpenClaw 게이트웨이 상태, 상세·로그, 시작/중지/재시작 |
 | 시스템 에이전트 | `/manage/openclaw/system` | 점검 주기, 지금 점검, 점검 보고서(보고서에서 "AI에게 물어보기") |
@@ -166,5 +167,19 @@ rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
 ## AI 에이전트 호출 방법
 
 * 사이드바 **AI 에이전트**(`/agent`): 전체 화면 대화(대화 기록, 스트리밍, 근거·도구 호출, 변경 제안 카드).
-* 헤더 **AI 에이전트** 버튼: 현재 화면을 떠나지 않고 같은 대화를 오른쪽 패널로 엽니다.
+* 헤더 **AI 에이전트** 버튼 또는 **Ctrl/⌘+J**: 모든 RCC 화면 오른쪽에 도킹 패널을 엽니다. 넓은 화면에서는 본문을 밀어내고, 900px 이하에서는 겹쳐 표시합니다. 왼쪽 가장자리를 끌거나(또는 포커스 후 ←/→) 폭을 조절하며, 열림 상태와 폭은 사용자별로 브라우저에 저장됩니다.
+  * 헤더: 새 대화 · 대화 기록(현재 대화 삭제 포함) · 전체 화면(`/agent`) · 닫기
+  * 빈 상태: 인사말과 현재 화면에 맞는 추천 질문(누르면 바로 전송)
+  * 입력: Enter 전송 · Shift+Enter 줄바꿈 · 스트리밍 중 **중지** · "현재 화면" 문맥 칩(× 로 첨부 해제)
+  * 응답: markdown(https 링크만), 도구별로 접히는 근거, 변경 제안 카드(Gitea PR, 2인 승인)
 * 리소스 상세·알림·시스템 점검 보고서의 **AI에게 물어보기**: 해당 항목의 메타데이터를 문맥으로 채워 패널을 엽니다(자동 전송 없음).
+
+## OpenClaw 콘솔의 보안 경계
+
+* 브라우저는 게이트웨이(18789)에 직접 닿지 않습니다. `/api/agent/console/<system|me>/` 아래의 HTTP·WebSocket을 RCC 백엔드가 매 요청마다 확인한 뒤 프록시합니다: RCC 세션 → `console.agent.admin` 권한 → MFA(AAL2) → 게이트웨이 일치. 확인은 15분짜리 서명 쿠키(HttpOnly·Secure·SameSite=Strict, 콘솔 경로 한정)로 하며, 화면이 10분마다 갱신합니다. 쿠키가 없거나 틀리면 401, 권한·MFA·게이트웨이·Origin이 맞지 않으면 403입니다. 콘솔 열기는 감사 로그(`agent.console.open`)에 남습니다.
+* 콘솔 경로만 `frame-ancestors 'self'`이고, NetworkPolicy상 게이트웨이 18789에는 RCC 백엔드만 닿습니다.
+* 시스템 게이트웨이는 `operator.read`만, 내 게이트웨이는 `operator.read`+`operator.write`만 받습니다. `operator.admin`은 어떤 경우에도 주지 않습니다.
+* **Settings → Agents**: 에이전트 목록·ID·작업 공간·모델·도구·스킬을 읽을 수 있습니다. 저장(`agents.update`, `config.*`)은 `operator.admin`이 필요하므로 거부됩니다. 게이트웨이 설정은 시작할 때마다 RCC가 덮어쓰고(reload off) 런타임 변경은 유지되지 않기 때문입니다. 모델·도구·스킬 변경은 RCC 화면(LLM · API 키, 시스템 에이전트, 스킬 · 도구)에서 하며, `agent_policy`에 저장되어 재시작 후에도 유지되고 시스템 게이트웨이에는 1분 안에 다시 적용됩니다.
+* exec·terminal·플러그인 설치/업데이트·채널 연결은 게이트웨이 설정(tools deny, terminal off)으로 막혀 있어 콘솔에서도 동작하지 않습니다.
+* 시스템 게이트웨이의 세션은 RCC 시스템 점검 세션뿐입니다. 사용자 대화는 각자의 게이트웨이에만 있으므로 콘솔에서 다른 사용자의 대화는 보이지 않습니다.
+* 남은 위험: 같은 출처(same-origin) iframe이라 OpenClaw UI 코드가 RCC 탭의 sessionStorage에 접근할 수 있습니다. OpenClaw 이미지는 digest로 고정되어 있고 OpenClaw 자체 CSP가 엄격하다는 점이 완화 근거입니다.
