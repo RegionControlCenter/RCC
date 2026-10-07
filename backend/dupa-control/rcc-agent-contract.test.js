@@ -613,6 +613,8 @@ test('agent answers default to Korean (AGENTS.md first rule + per-turn instructi
   assert.match(oc.RESPONSE_LANGUAGE_INSTRUCTIONS, /기본값과 판단이 어려운 경우는 한국어/);
   assert.match(read('backend/opensphere-console-backend/agent-api.js'), /instructions: RESPONSE_LANGUAGE_INSTRUCTIONS, input/);
   assert.match(md, /"I'll check…", "Let me…" 같은 영어 문장으로 시작하지 않습니다/);
+  assert.match(md, /영어로만 쓴 질문 → 영어 답변, 한국어 질문 → 한국어 답변/, "the user's language wins when it is unambiguous");
+  assert.match(oc.RESPONSE_LANGUAGE_INSTRUCTIONS, /Answer in English if the user wrote in English/);
   // No English persona seed files (BOOTSTRAP/SOUL/IDENTITY/USER.md) next to AGENTS.md.
   assert.equal(config().agents.defaults.skipBootstrap, true);
 });
