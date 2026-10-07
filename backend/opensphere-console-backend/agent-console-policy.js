@@ -47,6 +47,8 @@ const ADMIN_ALLOWED = Object.freeze([
   'openclaw.approval.list', 'plugin.approval.list',
   // read-only lists the 채널 / 기기 / Skills / 프로필 / 비밀 정보 pages load (no values, no actions)
   'channels.pairing.list', 'device.pair.list', 'node.pair.list', 'skills.library.list', 'users.github.status', 'secrets.store.list',
+  // chat question cards (read-only; answering stays with the operator.write chat flow)
+  'question.list', 'question.get',
 ]);
 const DYNAMIC_ALLOWED = Object.freeze([
   'agent', 'sessions.create', 'sessions.patch', 'sessions.delete', 'sessions.dispatch',

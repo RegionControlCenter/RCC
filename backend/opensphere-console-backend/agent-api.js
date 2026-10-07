@@ -311,7 +311,7 @@ function createAgentApi({
       patch.llm_fallbacks = agentOpenClaw.uniqueModelIds(fallbacks);
     }
     if (mirror.includes('catalog')) {
-      patch.llm_catalog = agentOpenClaw.sanitizeCatalog(cfg.models?.providers?.rcc?.models);
+      patch.llm_catalog = agentOpenClaw.meaningfulCatalog(cfg.models?.providers?.rcc?.models);
     }
     if (!Object.keys(patch).length) return;
     const actor = ev.ticket?.sub && UUID.test(ev.ticket.sub) ? { sub: ev.ticket.sub } : { sub: null };

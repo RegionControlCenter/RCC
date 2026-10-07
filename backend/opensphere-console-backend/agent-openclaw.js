@@ -447,6 +447,15 @@ function sanitizeCatalog(list) {
   }
   return out;
 }
+/**
+ * Catalog entries worth storing in agent_policy.llm_catalog: drops entries that
+ * only restate the defaults RCC regenerates anyway (id, name = id, reasoning
+ * false, input [text]), so reverting a console edit restores the original [].
+ */
+function meaningfulCatalog(list) {
+  return sanitizeCatalog(list).filter((e) => Object.entries(e).some(([k, v]) => !(
+    k === 'id' || (k === 'name' && v === e.id) || (k === 'reasoning' && v === false) || (k === 'input' && v.length === 1 && v[0] === 'text'))));
+}
 function rccModelCatalog(llm) {
   const list = sanitizeCatalog(llm.catalog);
   const have = new Set(list.map((m) => m.id));
@@ -753,4 +762,5 @@ module.exports = {
   buildRuntimeManifests,
   configDigest,
   MERGE_DIGEST,
+  meaningfulCatalog,
 };
