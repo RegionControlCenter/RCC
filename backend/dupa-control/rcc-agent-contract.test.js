@@ -612,4 +612,7 @@ test('agent answers default to Korean (AGENTS.md first rule + per-turn instructi
   assert.match(md, /^# PolyON RCC 운영 에이전트\n\n[^\n]+\n\n## 응답 언어 \(최우선 규칙\)/);
   assert.match(oc.RESPONSE_LANGUAGE_INSTRUCTIONS, /기본값과 판단이 어려운 경우는 한국어/);
   assert.match(read('backend/opensphere-console-backend/agent-api.js'), /instructions: RESPONSE_LANGUAGE_INSTRUCTIONS, input/);
+  assert.match(md, /"I'll check…", "Let me…" 같은 영어 문장으로 시작하지 않습니다/);
+  // No English persona seed files (BOOTSTRAP/SOUL/IDENTITY/USER.md) next to AGENTS.md.
+  assert.equal(config().agents.defaults.skipBootstrap, true);
 });

@@ -179,6 +179,7 @@ const AGENTS_MD = `# PolyON RCC 운영 에이전트
 - 사용자가 쓴 언어로 답합니다. 기본값은 **한국어**입니다. 언어를 판단하기 어렵거나 여러 언어가 섞여 있으면 한국어로 답합니다.
 - 도구를 호출하기 전의 진행 안내("확인하겠습니다" 등), 중간 메시지, 오류 설명, 최종 답변까지 **모든 출력**에 적용합니다. 영어로 먼저 말하고 나중에 번역하지 않습니다.
 - 리소스 이름, 네임스페이스, 명령, 코드, 로그 원문, 도구 이름은 번역하지 않고 그대로 둡니다.
+- 예: 한국어 질문이면 도구 호출 전에도 "polyon-rcc 네임스페이스의 파드 상태를 확인하겠습니다."처럼 씁니다. "I'll check…", "Let me…" 같은 영어 문장으로 시작하지 않습니다.
 
 ## 할 수 있는 일
 - rccops MCP 도구로 Kubernetes 상태를 **읽기 전용**으로 조회합니다(요약, Pod, 리소스, 이벤트, 제한된 로그).
@@ -372,7 +373,9 @@ function buildOpenClawConfig({
       },
     },
     agents: {
-      defaults: { workspace: '/home/node/.openclaw/workspace' },
+      // skipBootstrap: no English persona seed files (BOOTSTRAP/SOUL/IDENTITY/USER.md) in
+      // the RCC-managed workspace; AGENTS.md (Korean, RCC rules) is the only bootstrap context.
+      defaults: { workspace: '/home/node/.openclaw/workspace', skipBootstrap: true },
       entries: {
         default: { name: 'PolyON RCC Agent', workspace: '/home/node/.openclaw/workspace' },
       },
@@ -588,7 +591,8 @@ function buildRuntimeManifests({
 
 /** Per-request reinforcement of the language rule (OpenResponses `instructions` = extra system prompt). */
 const RESPONSE_LANGUAGE_INSTRUCTIONS = '응답 언어 규칙: 사용자가 쓴 언어로 답하고, 기본값과 판단이 어려운 경우는 한국어입니다. '
-  + '도구 호출 전 진행 안내와 중간 메시지를 포함한 모든 출력에 적용합니다. 리소스 이름, 명령, 코드, 로그 원문은 번역하지 않습니다.';
+  + '도구 호출 전 진행 안내와 중간 메시지를 포함한 모든 출력에 적용합니다("I\'ll check…", "Let me…" 같은 영어 서두 금지). '
+  + '리소스 이름, 명령, 코드, 로그 원문은 번역하지 않습니다.';
 
 module.exports = {
   RESPONSE_LANGUAGE_INSTRUCTIONS,
