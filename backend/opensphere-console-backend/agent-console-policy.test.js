@@ -367,3 +367,13 @@ test('admin WebSocket scope without the frame policy is refused', async () => {
   assert.equal(status, 500);
   front.closeAllConnections?.(); front.close();
 });
+
+test('deleting a subtree is judged by its leaves: empty leftovers removable, locked leaves still refused', () => {
+  const p = require('./agent-console-policy');
+  const base = { commands: {}, hooks: { internal: {} }, tools: { toolSearch: { enabled: true }, deny: ['exec'] }, mcp: { servers: { rccops: { url: 'http://x' }, extra: { url: 'http://y' } } } };
+  const v = (patch) => p.validateRequest('config.patch', { raw: JSON.stringify(patch) }, { bases: [base], context: { mcpTargets: [] } });
+  assert.equal(v({ commands: null, hooks: { internal: null }, tools: { toolSearch: null } }).ok, true);
+  assert.equal(v({ tools: null }).ok, false);
+  assert.equal(v({ mcp: { servers: { extra: null } } }).ok, true, 'removing an extra MCP server is always allowed');
+  assert.equal(v({ mcp: { servers: { rccops: null } } }).ok, false);
+});

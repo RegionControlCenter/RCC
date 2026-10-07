@@ -297,7 +297,8 @@ function createAgentApi({
    * the RCC LLM page reads it, the gateways are rendered from it). The key stays in the Secret.
    */
   async function mirrorConsoleModels(ev) {
-    const cfg = ev.config || {};
+    if (!ev.config || typeof ev.config !== 'object') return; // never mirror without the gateway's saved config
+    const cfg = ev.config;
     const policy = await loadPolicy();
     const patch = {};
     const mirror = Array.isArray(ev.mirror) ? ev.mirror : [];

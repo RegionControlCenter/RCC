@@ -176,7 +176,15 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
         const req = pending.get(msg.id);
         pending.delete(msg.id);
         if (msg.ok) requestConfig({ method: req.method, params: req.params, changed: msg.payload?.changedPaths || req.changed, mirror: req.mirror });
-        else onEvent({ kind: 'failed', method: req.method, params: req.params, message: String(msg.error?.message || '').slice(0, 300) });
+        else if (/^config\./.test(req.method) && /\bpersisted\b/i.test(String(msg.error?.message || ''))) {
+          // The gateway saved the change but restarts to apply it (e.g. cron): audit it as a change now,
+          // the follow-up config.get may not be answered before the restart.
+          if (req.mirror) requestConfig({ method: req.method, params: req.params, changed: req.changed, mirror: req.mirror });
+          else {
+            onEvent({ kind: 'change', method: req.method, params: req.params, changed: req.changed, message: `저장됨, 게이트웨이 재시작 필요: ${String(msg.error?.message || '').slice(0, 200)}` });
+            requestConfig();
+          }
+        } else onEvent({ kind: 'failed', method: req.method, params: req.params, message: String(msg.error?.message || '').slice(0, 300) });
       }
       if (out) { client.write(encodeFrame(1, JSON.stringify(out), false)); return; }
       for (const raw of raws) client.write(raw);

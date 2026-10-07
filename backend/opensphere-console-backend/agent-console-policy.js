@@ -159,12 +159,23 @@ function leafDiff(prev, next, path = []) {
   return [path.join('.')];
 }
 
+/** Leaf paths of a value, ignoring empty objects (arrays and scalars are leaves). */
+function valueLeaves(v, path) {
+  if (!isObj(v)) return [path.join('.')];
+  return Object.keys(v).flatMap((k) => valueLeaves(v[k], [...path, k]));
+}
+
 /** Paths an RFC 7396 merge patch would change relative to `base`. */
 function patchPaths(base, patch, path = []) {
   if (isObj(patch)) {
     return Object.keys(patch).flatMap((k) => {
       const v = patch[k];
-      if (v === null) return base && isObj(base) && k in base ? [[...path, k].join('.')] : [];
+      if (v === null) {
+        if (!(base && isObj(base) && k in base)) return [];
+        // Deleting a subtree changes exactly its leaves; empty objects carry no setting.
+        if (isObj(base[k])) return valueLeaves(base[k], [...path, k]);
+        return [[...path, k].join('.')];
+      }
       return patchPaths(isObj(base) ? base[k] : undefined, v, [...path, k]);
     });
   }

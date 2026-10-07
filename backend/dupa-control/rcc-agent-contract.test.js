@@ -584,6 +584,7 @@ test('OpenClaw 설정 커버리지: 모든 스키마 키·설정 화면이 A/B/C
   assert.equal(pol.isEditablePath('models.providers.rcc.baseUrl'), false);
   const api = read('backend/opensphere-console-backend/agent-api.js');
   assert.match(api, /function mirrorConsoleModels/);
+  assert.match(read('backend/opensphere-console-backend/agent-console-ws.js'), /게이트웨이 재시작 필요/, 'saved-but-restarting changes are audited');
   const oc = require('../opensphere-console-backend/agent-openclaw');
   assert.deepEqual(oc.meaningfulCatalog([{ id: 'm1', name: 'm1', reasoning: false, input: ['text'] }]), [], 'reverting a catalog edit restores []');
   assert.equal(oc.meaningfulCatalog([{ id: 'm1', contextWindow: 65536 }]).length, 1);
