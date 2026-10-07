@@ -19,26 +19,32 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 
 test('method policy: settings reads/writes pass; plugin install, update, channels, exec approvals, terminal, secrets, pairing, unknown are rejected', () => {
   for (const m of ['connect', 'config.get', 'config.schema', 'agents.list', 'agents.files.get', 'skills.status', 'models.list', 'chat.send', 'config.set', 'config.patch', 'agents.update', 'update.status',
-    'exec.approval.list', 'plugin.approval.list', 'openclaw.approval.list', 'approval.history']) {
+    'exec.approval.list', 'plugin.approval.list', 'openclaw.approval.list', 'approval.history',
+    // class-B automation jobs and read-only lists the settings pages load
+    'cron.add', 'cron.update', 'cron.remove', 'cron.run', 'channels.pairing.list', 'device.pair.list', 'node.pair.list', 'skills.library.list', 'users.github.status', 'secrets.store.list']) {
     assert.equal(policy.isMethodAllowed(m), true, m);
   }
   for (const m of ['plugins.install', 'plugins.uninstall', 'plugins.setEnabled', 'update.run', 'channels.start', 'channels.logout', 'web.login.start',
     'exec.approvals.set', 'exec.approval.resolve', 'exec.approval.request', 'exec.approval.grants.revoke', 'plugin.approval.resolve', 'approval.resolve', 'terminal.open', 'secrets.store.set', 'secrets.resolve', 'wizard.start', 'openclaw.chat',
-    'device.pair.approve', 'node.pair.approve', 'cron.add', 'cron.run', 'gateway.restart.request', 'tools.invoke', 'mcp.app.callTool',
-    'mcp.authLogin', 'models.authSetApiKey', 'users.github.authorize.start', 'device.scopes.requestUpgrade', 'some.plugin.method']) {
+    'device.pair.approve', 'node.pair.approve', 'cron.scratch.set', 'gateway.restart.request', 'tools.invoke', 'mcp.app.callTool',
+    'mcp.authLogin', 'models.authSetApiKey', 'users.github.authorize.start', 'users.github.disconnect', 'skills.library.save', 'secrets.store.delete', 'device.scopes.requestUpgrade', 'some.plugin.method']) {
     assert.equal(policy.isMethodAllowed(m), false, m);
   }
 });
 
-test('config path policy: identity/thinking/skills editable; model, workspace, tools, gateway auth, MCP, plugins, channels, credentials locked', () => {
-  for (const p of ['agents.defaults.thinkingDefault', 'agents.entries.default.name', 'agents.entries.default.identity.emoji', 'agents.defaults.skills', 'ui.assistant.name', 'skills.entries.weather.enabled']) {
+test('config path classes (A/B editable, C locked): identity/thinking/model/MCP/memory/automation editable; workspace, tools, gateway auth, RCC MCP, plugins, channels, credentials locked', () => {
+  for (const p of ['agents.defaults.thinkingDefault', 'agents.entries.default.name', 'agents.entries.default.identity.emoji', 'agents.defaults.skills', 'ui.assistant.name', 'skills.entries.weather.enabled',
+    'agents.defaults.model.primary', 'agents.defaults.model.fallbacks', 'agents.entries.default.model', 'models.providers.rcc.models', 'cron.enabled', 'memory.search.enabled', 'memory.citations',
+    'mcp.servers.docs.url', 'mcp.sessionIdleTtlMs', 'tts.enabled', 'talk.silenceTimeoutMs', 'tools.web.search.maxResults', 'tools.toolSearch.enabled', 'transcripts.enabled', 'session.dmScope',
+    'logging.level', 'diagnostics.flags', 'attachments.ttlHours', 'commands.text', 'hooks.internal.entries.session-memory.enabled']) {
     assert.equal(policy.isEditablePath(p), true, p);
   }
-  for (const p of ['agents.defaults.model.primary', 'agents.defaults.model.fallbacks', 'agents.entries.default.model', 'agents.defaults.workspace', 'agents.entries.default.tools.allow',
+  for (const p of ['agents.defaults.workspace', 'agents.entries.default.tools.allow',
     'agents.defaults.heartbeat.every', 'agents.defaults.sandbox.mode', 'agents.defaults.memorySearch.remote.apiKey', 'agents', 'agents.entries',
     'tools.deny', 'tools.allow', 'tools.exec.security', 'gateway.auth.mode', 'gateway.auth.trustedProxy.allowUsers', 'gateway.controlUi.allowedOrigins',
     'mcp.servers.rccops.url', 'mcp.servers.rccops.headers.authorization', 'plugins.installs', 'channels.telegram.enabled', 'update.auto.enabled',
-    'cron.enabled', 'secrets.providers.default', 'models.providers.rcc.baseUrl', 'session.maintenance.pruneAfter', 'logging.redactSensitive',
+    'cron.triggers.enabled', 'cron.webhookToken', 'secrets.providers.default', 'mcp.servers', 'mcp.apps.enabled', 'tools.codeMode.enabled', 'tools.exec.host', 'hooks.token', 'hooks.mappings',
+    'commands.bash', 'commands.config', 'session.sharing.enabled', 'memory.search.extraPaths', 'logging.audit.enabled', 'diagnostics.otel.endpoint', 'unknown.key', 'mcp.servers.docs.headers.authorization', 'models.providers.rcc.baseUrl', 'session.maintenance.pruneAfter', 'logging.redactSensitive',
     'env.FOO', 'skills.entries.weather.apiKey', 'skills.install.nodeManager', 'approvals.exec.enabled']) {
     assert.equal(policy.isEditablePath(p), false, p);
   }
@@ -54,7 +60,6 @@ test('config.set/config.patch: editable diff passes, locked diff and roster add/
   const cases = [
     (c) => { c.tools.deny = []; },
     (c) => { c.gateway.auth.mode = 'none'; },
-    (c) => { c.agents.defaults.model.primary = 'openai/gpt-5'; },
     (c) => { c.mcp.servers.rccops.url = 'http://evil'; },
     (c) => { c.plugins = { installs: { x: {} } }; },
     (c) => { c.channels = { telegram: { enabled: true } }; },
@@ -65,7 +70,7 @@ test('config.set/config.patch: editable diff passes, locked diff and roster add/
     const next = clone(base); mutate(next);
     const v = policy.validateRequest('config.apply', { raw: JSON.stringify(next) }, ctx);
     assert.equal(v.ok, false, String(mutate));
-    assert.match(v.message, /^RCC 정책: 잠긴 설정/);
+    assert.match(v.message, /^RCC 정책: 잠긴 설정\(C\).* — /, 'Korean reason per locked path');
   }
   const added = clone(base); added.agents.entries.evil = { name: 'x' };
   assert.match(policy.validateRequest('config.set', { raw: JSON.stringify(added) }, ctx).message, /에이전트 추가·삭제/);
@@ -81,6 +86,58 @@ test('config.set/config.patch: editable diff passes, locked diff and roster add/
   assert.equal(policy.validateRequest('config.patch', { raw: JSON.stringify({ agents: null }) }, ctx).ok, false);
 });
 
+test('class B: models on the RCC provider + allowlist (mirrored), MCP approved internal targets, egress allowlist, session-only automation', () => {
+  const base = BASE();
+  const context = { allowedModels: null, egressProviders: [], mcpTargets: ['http://mcp:8090/mcp'] };
+  const v = (patch, ctx2 = context) => policy.validateRequest('config.patch', { raw: JSON.stringify(patch) }, { bases: [base], context: ctx2 });
+  const okModel = v({ agents: { defaults: { model: { primary: 'rcc/grok-2', fallbacks: ['rcc/grok-mini'] } } } });
+  assert.equal(okModel.ok, true, okModel.message);
+  assert.deepEqual(okModel.mirror, ['llm']);
+  assert.match(v({ agents: { defaults: { model: { primary: 'openai/gpt-5' } } } }).message, /정책 검사\(B\).*rcc\//);
+  assert.match(v({ agents: { defaults: { model: { primary: 'rcc/other' } } } }, { ...context, allowedModels: ['grok'] }).message, /허용 목록/);
+  assert.equal(v({ agents: { defaults: { utilityModel: 'rcc/grok-mini' } } }).ok, true);
+  assert.equal(v({ agents: { defaults: { utilityModel: 'anthropic/claude' } } }).ok, false);
+  assert.deepEqual(v({ models: { providers: { rcc: { models: [{ id: 'grok' }, { id: 'grok-2', name: 'Grok 2' }] } } } }).mirror, ['catalog']);
+  assert.equal(v({ models: { providers: { rcc: { baseUrl: 'https://evil' } } } }).ok, false);
+  assert.equal(v({ models: { providers: { openai: { models: [{ id: 'x' }] } } } }).ok, false, 'new providers are C');
+  assert.equal(v({ mcp: { servers: { docs: { url: 'http://mcp:8090/mcp', transport: 'streamable-http' } } } }).ok, true);
+  assert.match(v({ mcp: { servers: { docs: { url: 'https://evil.example/mcp' } } } }).message, /승인된 내부 MCP 대상/);
+  assert.match(v({ mcp: { servers: { docs: { command: 'bash', url: 'http://mcp:8090/mcp' } } } }).message, /stdio/);
+  assert.equal(v({ mcp: { servers: { rccops: { url: 'http://mcp:8090/mcp' } } } }).ok, false, 'RCC MCP target is C');
+  assert.equal(v({ tts: { maxTextLength: 3000 } }).ok, true);
+  assert.match(v({ tts: { provider: 'elevenlabs' } }).message, /egress 허용 목록/);
+  assert.equal(v({ tts: { provider: 'elevenlabs' } }, { ...context, egressProviders: ['elevenlabs'] }).ok, true);
+  assert.match(v({ memory: { search: { remote: { baseUrl: 'https://x' } } } }).message, /RCC 정책/);
+  assert.match(v({ tools: { web: { search: { provider: 'brave' } } } }).message, /egress/);
+  assert.equal(v({ cron: { enabled: true, sessionRetention: '7d' } }).ok, true);
+  assert.match(v({ cron: { failureAlert: { mode: 'webhook' } } }).message, /웹훅/);
+  assert.match(v({ cron: { triggers: { enabled: true } } }).message, /잠긴 설정\(C\).*코드 실행/);
+  const job = (j) => policy.validateRequest('cron.add', j, { context });
+  assert.equal(job({ name: 'daily', schedule: { kind: 'cron', expr: '0 9 * * *' }, payload: { kind: 'agentTurn', message: '점검' }, delivery: { mode: 'none' } }).ok, true);
+  assert.match(job({ payload: { kind: 'command', command: 'id' } }).message, /코드 실행/);
+  assert.match(job({ payload: { kind: 'agentTurn' }, delivery: { mode: 'webhook', to: 'https://x' } }).message, /웹훅/);
+  assert.match(job({ payload: { kind: 'agentTurn' }, delivery: { mode: 'announce', channel: 'telegram', to: '1' } }).message, /외부 채널/);
+  assert.match(job({ payload: { kind: 'agentTurn', model: 'openai/gpt-5' } }).message, /rcc\//);
+  assert.match(policy.validateRequest('plugins.install', {}).message, /잠금\(C\).*공급망/);
+  assert.match(policy.validateRequest('channels.start', {}).message, /외부 메신저/);
+});
+
+test('coverage table: every OpenClaw 2026.9.8 top-level config key and every settings page is classified', () => {
+  const coverage = require('./agent-console-coverage');
+  const fs = require('node:fs'); const path = require('node:path');
+  const keys = JSON.parse(fs.readFileSync(path.join(__dirname, '../../docs/design/openclaw-2026.9.8-config-keys.json'), 'utf8'));
+  for (const k of keys.paths) assert.ok(coverage.ruleFor(k) || k.split('.').some((s) => new RegExp(coverage.SENSITIVE_KEY, 'i').test(s)), `unclassified ${k}`);
+  for (const top of keys.topLevel) assert.ok(coverage.RULES.some((r) => r.path === top || r.path.startsWith(`${top}.`)), `top-level ${top}`);
+  const pages = coverage.pageSummary();
+  assert.equal(pages.length, 28);
+  for (const p of pages) assert.ok(p.counts.A + p.counts.B + p.counts.C + p.counts.R > 0, `page ${p.id} has rows`);
+  for (const r of [...coverage.RULES, ...coverage.RPC_ROWS]) { assert.ok(['A', 'B', 'C', 'R'].includes(r.cls)); assert.ok(r.why && r.why.length > 3); assert.ok(coverage.pageOf(r.page), r.page); }
+  // mirrored keys are regenerated from agent_policy, never merged from the PVC file
+  const merge = coverage.mergeRules().rules;
+  assert.deepEqual(merge.find(([p]) => p === 'agents.defaults.model'), ['agents.defaults.model', false]);
+  assert.deepEqual(merge.find(([p]) => p === 'tools.toolSearch'), ['tools.toolSearch', true]);
+});
+
 test('agent identity, persona files and skill toggles: only the safe parameters', () => {
   assert.equal(policy.validateRequest('agents.update', { agentId: 'default', name: 'A', emoji: '🤖', avatar: 'data:image/png;base64,AA' }).ok, true);
   assert.equal(policy.validateRequest('agents.update', { agentId: 'default', model: 'openai/gpt-5' }).ok, false);
@@ -92,9 +149,9 @@ test('agent identity, persona files and skill toggles: only the safe parameters'
 });
 
 test('hello-ok advertisement is filtered so the UI hides disallowed actions; audit values are redacted', () => {
-  const hello = { type: 'hello-ok', features: { methods: ['config.get', 'config.set', 'plugins.install', 'update.run', 'openclaw.chat', 'cron.run', 'chat.send'] } };
+  const hello = { type: 'hello-ok', features: { methods: ['config.get', 'config.set', 'plugins.install', 'update.run', 'openclaw.chat', 'cron.scratch.set', 'cron.run', 'chat.send'] } };
   assert.equal(policy.filterHello(hello), true);
-  assert.deepEqual(hello.features.methods, ['config.get', 'config.set', 'chat.send']);
+  assert.deepEqual(hello.features.methods, ['config.get', 'config.set', 'cron.run', 'chat.send']);
   const red = policy.redact({ apiKey: 'sk-abcdefghijklmnop', ref: { apiKey: { source: 'env', id: 'RCC_LLM_API_KEY' } }, headers: { authorization: 'Bearer x' }, note: 'key xai-abcdefghijkl' });
   assert.deepEqual(red, { apiKey: '[redacted]', ref: { apiKey: { source: 'env', id: 'RCC_LLM_API_KEY' } }, headers: { authorization: '[redacted]' }, note: 'key [key]' });
   const diff = policy.configDiff({ a: { thinkingDefault: 'low' } }, { a: { thinkingDefault: 'high' } });
@@ -115,7 +172,23 @@ test('start-up merge: persisted editable keys survive, every locked key is reset
   persisted.agents.entries.evil = { name: 'x' };
   persisted.plugins = { installs: { a: {} } };
   persisted.channels = { telegram: { enabled: true } };
+  persisted.tools.toolSearch = { enabled: true }; // A under a C subtree survives
+  persisted.cron = { enabled: true, triggers: { enabled: true } }; // B survives, C child resets
+  persisted.memory = { citations: 'on', search: { extraPaths: ['/etc'] } };
+  persisted.mcp.servers.rccops.url = 'http://evil';
+  persisted.mcp.servers.docs = { url: 'http://mcp', transport: 'streamable-http' };
+  persisted.mcp.servers.docs2 = { url: 'http://mcp', headers: { authorization: 'Bearer x' } };
   const out = policy.enforceConfig(persisted, gen, policy.CONFIG_RULES);
+  assert.deepEqual(out.tools.toolSearch, { enabled: true });
+  assert.equal(out.cron.enabled, true);
+  assert.equal(out.cron.triggers, undefined);
+  assert.equal(out.memory.citations, 'on');
+  assert.equal(out.memory.search, undefined);
+  assert.equal(out.mcp.servers.docs.url, 'http://mcp');
+  assert.equal(out.mcp.servers.docs2.headers, undefined, 'credential segments never come from the file');
+  out.tools.toolSearch = gen.tools.toolSearch; delete out.tools.toolSearch;
+  out.cron = gen.cron; out.memory = undefined; delete out.memory;
+  out.mcp.servers = { rccops: out.mcp.servers.rccops };
   assert.equal(out.agents.defaults.thinkingDefault, 'high');
   assert.equal(out.agents.entries.default.name, '편집된 이름');
   assert.deepEqual(out.agents.entries.default.identity, { emoji: '🛰️' });
@@ -129,7 +202,8 @@ test('start-up merge: persisted editable keys survive, every locked key is reset
   assert.equal(out.channels, undefined);
   // the serialized copy used by the init container behaves the same
   const serialized = new Function(`return (${policy.enforceConfig.toString()})`)();
-  assert.deepEqual(serialized(persisted, gen, JSON.parse(JSON.stringify(policy.CONFIG_RULES))), out);
+  const again = serialized(persisted, gen, JSON.parse(JSON.stringify(policy.CONFIG_RULES)));
+  assert.deepEqual(again, policy.enforceConfig(persisted, gen, policy.CONFIG_RULES));
 });
 
 test('per-user gateways inherit agent defaults from the system console snapshot (never model/workspace/tools)', () => {
@@ -224,7 +298,7 @@ test('system console WebSocket: admin scope only with the frame policy, hello fi
   const proxy = createConsoleProxy({
     key: KEY, publicOrigin: ORIGIN,
     can: (t, perm) => perm === 'console.agent.admin' && t.adm === true,
-    resolveTarget: () => ({ url: gw.url, subject: 'sys', scopes: ['operator.read'], wsScopes: ['operator.read', 'operator.write', 'operator.admin'], policy: true }),
+    resolveTarget: () => ({ url: gw.url, subject: 'sys', scopes: ['operator.read'], wsScopes: ['operator.read', 'operator.write', 'operator.admin'], policy: true, policyContext: () => ({ allowedModels: null, egressProviders: [], mcpTargets: [] }) }),
     onConsoleEvent: (e) => events.push(e),
   });
   const front = http.createServer(async (req, res) => { if (!(await proxy.handleHttp(req, res))) { res.writeHead(404); res.end(); } });
@@ -259,7 +333,16 @@ test('system console WebSocket: admin scope only with the frame policy, hello fi
     assert.equal(change.ticket.sub, ADMIN);
     assert.deepEqual(change.diff, [{ path: 'agents.defaults.thinkingDefault', before: undefined, after: 'high' }]);
     assert.equal(change.config.agents.defaults.thinkingDefault, 'high');
-    assert.deepEqual(events.filter((e) => e.kind === 'denied').map((e) => e.method), ['plugins.install', 'config.set']);
+    // class B through the relay: a model change is accepted and flagged for the agent_policy mirror
+    const model = clone(gw.current()); model.agents.defaults.model = { primary: 'rcc/grok-2' };
+    c.send({ type: 'req', id: '5', method: 'config.set', params: { raw: JSON.stringify(model), baseHash: 'h2' } });
+    assert.equal((await c.next((m) => m.id === '5')).ok, true);
+    for (let i = 0; i < 100 && !events.some((e) => e.kind === 'change' && e.mirror); i += 1) await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(events.find((e) => e.kind === 'change' && e.mirror).mirror, ['llm']);
+    const evil = clone(gw.current()); evil.agents.defaults.model = { primary: 'openai/gpt-5' };
+    c.send({ type: 'req', id: '6', method: 'config.set', params: { raw: JSON.stringify(evil), baseHash: 'h2' } });
+    assert.match((await c.next((m) => m.id === '6')).error.message, /정책 검사\(B\)/);
+    assert.deepEqual(events.filter((e) => e.kind === 'denied').map((e) => e.method), ['plugins.install', 'config.set', 'config.set']);
     assert.ok(!c.inbox.some((m) => String(m.id).startsWith('rcc-proxy-')), 'internal frames are swallowed');
     c.send({ type: 'req', id: 'rcc-proxy-99', method: 'config.get', params: {} });
     assert.equal((await c.next((m) => m.id === 'rcc-proxy-99')).ok, false, 'reserved id prefix');

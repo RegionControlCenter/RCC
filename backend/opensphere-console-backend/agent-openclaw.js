@@ -413,13 +413,47 @@ function buildOpenClawConfig({
           auth: 'api-key',
           apiKey: { source: 'env', provider: 'default', id: 'RCC_LLM_API_KEY' },
           timeoutSeconds: 120,
-          models: [{ id: llm.model, name: llm.model }],
+          models: rccModelCatalog(llm),
         },
       },
     };
-    config.agents.defaults.model = { primary: `rcc/${llm.model}` };
+    // Default + fallback models are console-editable (class B) and mirrored into
+    // console.agent_policy (llm_model / llm_fallbacks), so RCC renders them here.
+    const fallbacks = uniqueModelIds(llm.fallbacks).filter((id) => id !== llm.model);
+    config.agents.defaults.model = { primary: `rcc/${llm.model}`, ...(fallbacks.length ? { fallbacks: fallbacks.map((id) => `rcc/${id}`) } : {}) };
   }
   return config;
+}
+
+const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
+function uniqueModelIds(list) {
+  return [...new Set((Array.isArray(list) ? list : []).map((x) => String(x || '').replace(/^rcc\//, '').trim()).filter((x) => MODEL_ID_RE.test(x)))];
+}
+const CATALOG_FIELDS = Object.freeze(['id', 'name', 'contextWindow', 'maxTokens', 'reasoning', 'input']);
+/** RCC provider model list: console catalog entries (sanitized) + primary + fallbacks. */
+function sanitizeCatalog(list) {
+  const out = []; const seen = new Set();
+  for (const m of Array.isArray(list) ? list : []) {
+    const id = String(m?.id || '').trim();
+    if (!MODEL_ID_RE.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    const e = { id };
+    if (typeof m.name === 'string' && m.name.trim()) e.name = m.name.trim().slice(0, 128);
+    if (Number.isInteger(m.contextWindow) && m.contextWindow > 0) e.contextWindow = m.contextWindow;
+    if (Number.isInteger(m.maxTokens) && m.maxTokens > 0) e.maxTokens = m.maxTokens;
+    if (typeof m.reasoning === 'boolean') e.reasoning = m.reasoning;
+    if (Array.isArray(m.input) && m.input.every((x) => ['text', 'image', 'audio', 'video', 'document'].includes(x))) e.input = [...m.input];
+    out.push(e);
+  }
+  return out;
+}
+function rccModelCatalog(llm) {
+  const list = sanitizeCatalog(llm.catalog);
+  const have = new Set(list.map((m) => m.id));
+  for (const id of [llm.model, ...uniqueModelIds(llm.fallbacks)]) if (!have.has(id)) { list.unshift({ id, name: id }); have.add(id); }
+  // primary first
+  list.sort((a, b) => (a.id === llm.model ? -1 : b.id === llm.model ? 1 : 0));
+  return list;
 }
 
 function configDigest(config) {
@@ -677,6 +711,8 @@ module.exports = {
   CONSOLE_SCOPE_CEILINGS,
   consoleBasePath,
   inheritAgentDefaults,
+  sanitizeCatalog,
+  uniqueModelIds,
   seedHomeScript,
   GATEWAY_RESOURCES_DEFAULT,
   GATEWAY_PORT,

@@ -311,6 +311,8 @@ function createConsoleProxy({
             clientBuffered,
             upstreamBuffered: rest.length ? [rest] : [],
             log,
+            // B-policy context (model allowlist, MCP targets, egress providers); a getter keeps it current.
+            context: typeof t.policyContext === 'function' ? t.policyContext : () => t.policyContext || {},
             onEvent: (event) => {
               try { onConsoleEvent({ gateway: parsed.gateway, ticket, ...event }); } catch { /* audit is best effort */ }
             },

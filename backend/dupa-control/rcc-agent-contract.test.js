@@ -539,7 +539,7 @@ test('OpenClaw 콘솔 편집: frame policy on the admin WebSocket, PVC home merg
   for (const m of ['plugins.install', 'update.run', 'channels.start', 'exec.approvals.set', 'terminal.open', 'secrets.store.set', 'device.pair.approve', 'gateway.restart.request']) {
     assert.equal(pol.isMethodAllowed(m), false, m);
   }
-  for (const p of ['gateway.auth.mode', 'gateway.auth.trustedProxy.allowUsers', 'mcp.servers.rccops.url', 'tools.deny', 'plugins.installs', 'channels.telegram', 'update.auto.enabled', 'agents.defaults.model.primary', 'models.providers.rcc.apiKey']) {
+  for (const p of ['gateway.auth.mode', 'gateway.auth.trustedProxy.allowUsers', 'mcp.servers.rccops.url', 'tools.deny', 'plugins.installs', 'channels.telegram', 'update.auto.enabled', 'models.providers.rcc.apiKey', 'models.providers.rcc.baseUrl', 'cron.triggers.enabled', 'tools.exec.host']) {
     assert.equal(pol.isEditablePath(p), false, p);
   }
   const hash = userHash(SUB);
@@ -562,10 +562,36 @@ test('OpenClaw 콘솔 편집: frame policy on the admin WebSocket, PVC home merg
   assert.match(sql, /GRANT SELECT, INSERT ON console\.agent_config_revision TO opensphere_console_backend;/, 'append-only audit');
   assert.match(read('deploy/rcc/deploy-cc1.sh'), /0037_rcc_agent_console_config\.sql/);
   const docker = read('backend/opensphere-console-backend/Dockerfile');
-  for (const f of ['agent-console-ws.js', 'agent-console-policy.js', 'agent-console-methods.js']) assert.match(docker, new RegExp(f.replace('.', '\\.')), f);
+  for (const f of ['agent-console-ws.js', 'agent-console-policy.js', 'agent-console-methods.js', 'agent-console-coverage.js']) assert.match(docker, new RegExp(f.replace('.', '\\.')), f);
   const page = read('src/app/pages/admin-openclaw-console.ts');
   assert.match(page, /'openclaw\.i18n\.locale'/, 'Control UI defaults to Korean');
   assert.match(page, /ensureKoreanControlUiLocale\(\);/);
+});
+
+test('OpenClaw 설정 커버리지: 모든 스키마 키·설정 화면이 A/B/C로 분류되고 문서·정책·병합이 같은 규칙을 쓴다', () => {
+  const cov = require('../opensphere-console-backend/agent-console-coverage');
+  const pol = require('../opensphere-console-backend/agent-console-policy');
+  const keys = JSON.parse(read('docs/design/openclaw-2026.9.8-config-keys.json'));
+  assert.ok(keys.topLevel.length >= 40);
+  for (const k of keys.topLevel) assert.ok(cov.ruleFor(k), `top-level ${k} has a rule`);
+  assert.equal(cov.pageSummary().length, 28);
+  const gen = require('child_process').spawnSync(process.execPath, [path.join(__dirname, '../opensphere-console-backend/scripts/gen-config-coverage.js'), '--check'], { encoding: 'utf8' });
+  assert.equal(gen.status, 0, `coverage doc up to date: ${gen.stderr}`);
+  const doc = read('docs/design/OPENCLAW-CONFIG-COVERAGE.md');
+  for (const p of cov.pageSummary()) assert.ok(doc.includes(`(\`${p.id}\`)`), p.id);
+  // B: model edits go through RCC policy and mirror into agent_policy
+  assert.equal(pol.isEditablePath('agents.defaults.model.primary'), true);
+  assert.equal(pol.isEditablePath('models.providers.rcc.baseUrl'), false);
+  const api = read('backend/opensphere-console-backend/agent-api.js');
+  assert.match(api, /function mirrorConsoleModels/);
+  assert.match(api, /agent\.models\.console-sync/);
+  assert.match(api, /console\/coverage/);
+  const sql = read('backend/supabase/migrations/0038_rcc_agent_console_models.sql');
+  assert.match(sql, /llm_fallbacks/);
+  assert.match(sql, /llm_catalog/);
+  assert.match(read('deploy/rcc/deploy-cc1.sh'), /0038_rcc_agent_console_models\.sql/);
+  const page = read('src/app/pages/admin-openclaw-console.ts');
+  assert.match(page, /consoleCoverage\(\)/, 'console page shows the per-screen A/B/C banner');
 });
 
 test('OpenClaw 콘솔: nginx WS upgrade + no frame-ancestors none on the console path only; backend upgrade handler; netpol', () => {

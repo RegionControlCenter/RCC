@@ -490,6 +490,10 @@ k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
 k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
   'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1' \
   <"$repo/backend/supabase/migrations/0037_rcc_agent_console_config.sql"
+# Console config coverage: class-B model keys mirrored into agent_policy (0038).
+k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
+  'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1' \
+  <"$repo/backend/supabase/migrations/0038_rcc_agent_console_models.sql"
 k -n "$agent_namespace" rollout status deployment/rcc-ops-mcp --timeout=5m
 
 echo "[6/9] Apply RCC web, backend, RBAC and HTTPS ingress"

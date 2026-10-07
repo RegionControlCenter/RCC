@@ -27,6 +27,7 @@ COPY opensphere-console-backend/agent-console.js ./agent-console.js
 COPY opensphere-console-backend/agent-console-ws.js ./agent-console-ws.js
 COPY opensphere-console-backend/agent-console-policy.js ./agent-console-policy.js
 COPY opensphere-console-backend/agent-console-methods.js ./agent-console-methods.js
+COPY opensphere-console-backend/agent-console-coverage.js ./agent-console-coverage.js
 COPY opensphere-console-backend/agent-openclaw.js ./agent-openclaw.js
 COPY opensphere-console-backend/agent-runtime.js ./agent-runtime.js
 COPY opensphere-console-backend/agent-internal-signature.js ./agent-internal-signature.js

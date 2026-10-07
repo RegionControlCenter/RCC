@@ -151,6 +151,16 @@ export interface AgentRetention {
   maxDays: number;
 }
 
+export interface AgentConsoleCoverageRow { key: string; why: string }
+export interface AgentConsoleCoveragePage {
+  id: string; label: string; route: string; kind?: string;
+  counts: { A: number; B: number; C: number; R: number };
+  editable: AgentConsoleCoverageRow[];
+  policy: AgentConsoleCoverageRow[];
+  locked: AgentConsoleCoverageRow[];
+}
+export interface AgentConsoleCoverage { version: string; pages: AgentConsoleCoveragePage[]; egressProviders: string[]; mcpTargets: number }
+
 export interface AgentLlmView {
   configured: boolean;
   provider: string | null;
@@ -161,6 +171,12 @@ export interface AgentLlmView {
   revision: number;
   updatedAt: string | null;
   updatedBy: string | null;
+  /** Fallback model ids (OpenClaw agents.defaults.model.fallbacks, without the rcc/ prefix). */
+  fallbacks?: string[];
+  /** Model catalog synced from the OpenClaw console (models.providers.rcc.models). */
+  catalog?: Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number; reasoning?: boolean }>;
+  /** Models the console may pick (null = any model of the configured provider). */
+  allowedModels?: string[] | null;
 }
 
 export interface AgentPolicy {
@@ -359,7 +375,7 @@ export class AgentService {
   models(): Promise<{ presets: Record<string, { api: string; baseUrl: string }>; current: AgentLlmView; allowedHosts: string[] }> {
     return this.call('/api/agent/models');
   }
-  saveModels(body: { provider: string; api?: string; baseUrl?: string; model: string }): Promise<AgentLlmView> {
+  saveModels(body: { provider: string; api?: string; baseUrl?: string; model: string; fallbacks?: string[]; allowedModels?: string[] | null }): Promise<AgentLlmView> {
     return this.call('/api/agent/models', { method: 'PUT', body: JSON.stringify(body) });
   }
   keys(): Promise<AgentKeysView> {
@@ -406,6 +422,10 @@ export class AgentService {
     return this.call(`/api/agent/admin/system/reports/${encodeURIComponent(id)}`);
   }
   /** 관리 → OpenClaw 콘솔: 선택 가능한 게이트웨이(시스템 · 내 게이트웨이)만 돌려준다. */
+  /** OpenClaw config coverage (A editable / B RCC policy / C locked) per Control UI settings page. */
+  consoleCoverage(): Promise<AgentConsoleCoverage> {
+    return this.call('/api/agent/console/coverage');
+  }
   consoleInfo(): Promise<AgentConsoleInfo> {
     return this.call('/api/agent/console');
   }

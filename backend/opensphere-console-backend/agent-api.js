@@ -36,6 +36,7 @@ const {
 } = require('./agent-openclaw');
 const { createVerifier } = require('./agent-internal-signature');
 const { createConsoleProxy, parseConsolePath } = require('./agent-console');
+const consoleCoverage = require('./agent-console-coverage');
 
 const ROUTE_PREFIX = '/api/agent';
 const INTERNAL_PREFIX = '/internal/agent';
@@ -133,6 +134,10 @@ function publicPolicy(row) {
       api: p.llm_api || null,
       baseUrl: p.llm_base_url || null,
       model: p.llm_model || null,
+      // console-editable (class B), mirrored from the OpenClaw console
+      fallbacks: Array.isArray(p.llm_fallbacks) ? [...p.llm_fallbacks] : [],
+      catalog: Array.isArray(p.llm_catalog) ? agentOpenClaw.sanitizeCatalog(p.llm_catalog) : [],
+      allowedModels: Array.isArray(p.llm_allowed_models) && p.llm_allowed_models.length ? [...p.llm_allowed_models] : null,
       keyFingerprint: p.llm_key_fingerprint || null,
       revision: p.llm_revision ?? 0,
       updatedAt: p.llm_updated_at || null,
@@ -252,6 +257,11 @@ function createAgentApi({
     // Public RCC origin the native OpenClaw Control UI is embedded under. The
     // console (and gateway controlUi) stays disabled without a valid https origin.
     consoleOrigin: httpsOrigin(env.AGENT_CONSOLE_ORIGIN || env.CONSOLE_PUBLIC_URL),
+    // Class-B console policy: approved internal MCP targets and egress-allowlisted
+    // providers (TTS, talk, web search, media, memory embeddings). Empty = none.
+    consoleMcpTargets: String(env.AGENT_CONSOLE_MCP_TARGETS || env.AGENT_MCP_URL || 'http://rcc-ops-mcp.polyon-rcc-agent.svc.cluster.local:8090/mcp')
+      .split(',').map((x) => x.trim()).filter(Boolean),
+    consoleEgressProviders: String(env.AGENT_CONSOLE_EGRESS_PROVIDERS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),
   };
   const configured = Boolean(runtime && settings.mcpMasterKey.length >= 32 && settings.internalKey.length >= 32);
   const verifyInternal = settings.internalKey.length >= 32 ? createVerifier(settings.internalKey, { now }) : null;
@@ -275,6 +285,43 @@ function createAgentApi({
   const CONSOLE_HTTP_SCOPES = Object.freeze({ system: Object.freeze(['operator.read']), me: CONSOLE_SCOPES.me });
   const SYSTEM_HOME = Object.freeze({ claimName: `${runtimeName(SYSTEM_HASH)}-home`, size: '2Gi' });
   let inheritedCache = null; // { at, config, files } latest system console snapshot
+  // B-policy context for the system console frame policy (refreshed by every loadPolicy()).
+  let consolePolicyContext = { allowedModels: null, egressProviders: settings.consoleEgressProviders, mcpTargets: settings.consoleMcpTargets };
+  function refreshConsoleContext(row) {
+    const allowed = Array.isArray(row?.llm_allowed_models) && row.llm_allowed_models.length ? [...row.llm_allowed_models] : null;
+    consolePolicyContext = { allowedModels: allowed, egressProviders: settings.consoleEgressProviders, mcpTargets: settings.consoleMcpTargets };
+  }
+
+  /**
+   * Console -> agent_policy mirror for class-B model keys (single source: agent_policy,
+   * the RCC LLM page reads it, the gateways are rendered from it). The key stays in the Secret.
+   */
+  async function mirrorConsoleModels(ev) {
+    const cfg = ev.config || {};
+    const policy = await loadPolicy();
+    const patch = {};
+    const mirror = Array.isArray(ev.mirror) ? ev.mirror : [];
+    if (mirror.includes('llm')) {
+      const m = cfg.agents?.defaults?.model;
+      const primary = typeof m === 'string' ? m : m?.primary;
+      const fallbacks = typeof m === 'object' && m && Array.isArray(m.fallbacks) ? m.fallbacks : [];
+      const id = typeof primary === 'string' && primary.startsWith('rcc/') ? primary.slice(4) : null;
+      // The system agent may carry its own model override (시스템 에이전트 page); mirror into the effective column.
+      if (id && id !== (policy.system_model || policy.llm_model)) patch[policy.system_model ? 'system_model' : 'llm_model'] = id;
+      patch.llm_fallbacks = agentOpenClaw.uniqueModelIds(fallbacks);
+    }
+    if (mirror.includes('catalog')) {
+      patch.llm_catalog = agentOpenClaw.sanitizeCatalog(cfg.models?.providers?.rcc?.models);
+    }
+    if (!Object.keys(patch).length) return;
+    const actor = ev.ticket?.sub && UUID.test(ev.ticket.sub) ? { sub: ev.ticket.sub } : { sub: null };
+    await restRequest('agent_policy', {
+      method: 'PATCH', query: 'id=eq.1',
+      body: { ...patch, llm_updated_by: actor.sub, llm_updated_at: new Date(now()).toISOString(), updated_by: actor.sub, updated_at: new Date(now()).toISOString() },
+      prefer: 'return=minimal',
+    });
+    await audit(actor.sub ? actor : null, 'agent.models.console-sync', 'agent_policy', 'ok', { patch });
+  }
 
   /** Persist one console policy/audit event (Supabase revision + agent audit). */
   async function recordConsoleEvent(ev) {
@@ -299,6 +346,9 @@ function createAgentApi({
       method: row.method, changedPaths: changed.slice(0, 50), message: row.message,
     });
     if (result === 'ok' && ev.gateway === 'system') inheritedCache = null;
+    if (result === 'ok' && ev.gateway === 'system' && Array.isArray(ev.mirror) && ev.mirror.length) {
+      await mirrorConsoleModels(ev).catch((error) => log({ level: 'warn', msg: 'console model mirror failed', error: error?.msg || String(error) }));
+    }
   }
 
   /** Agent defaults + persona files edited in the system console (per-user inheritance). */
@@ -329,7 +379,7 @@ function createAgentApi({
     log,
     can: (ticket, perm) => perm === PERM_ADMIN && ticket.adm === true,
     resolveTarget: (gateway, ticket) => (gateway === 'system'
-      ? { url: runtime.serviceUrl(SYSTEM_HASH), subject: SYSTEM_SUBJECT, scopes: CONSOLE_HTTP_SCOPES.system, wsScopes: CONSOLE_SCOPES.system, policy: true }
+      ? { url: runtime.serviceUrl(SYSTEM_HASH), subject: SYSTEM_SUBJECT, scopes: CONSOLE_HTTP_SCOPES.system, wsScopes: CONSOLE_SCOPES.system, policy: true, policyContext: () => consolePolicyContext }
       : { url: runtime.serviceUrl(userHash(ticket.sub)), subject: ticket.sub, scopes: CONSOLE_SCOPES.me }),
     onConsoleEvent: (ev) => { recordConsoleEvent(ev).catch(() => undefined); },
   });
@@ -360,7 +410,9 @@ function createAgentApi({
 
   async function loadPolicy() {
     const rows = await restRequest('agent_policy', { query: 'select=*&id=eq.1' });
-    return Array.isArray(rows) && rows[0] ? rows[0] : { id: 1 };
+    const row = Array.isArray(rows) && rows[0] ? rows[0] : { id: 1 };
+    refreshConsoleContext(row);
+    return row;
   }
 
   async function patchPolicy(actor, patch) {
@@ -373,7 +425,11 @@ function createAgentApi({
 
   function llmFromPolicy(policy) {
     if (!policy.llm_provider || !policy.llm_model || !policy.llm_base_url || !policy.llm_api) return null;
-    return { provider: policy.llm_provider, api: policy.llm_api, baseUrl: policy.llm_base_url, model: policy.llm_model };
+    return {
+      provider: policy.llm_provider, api: policy.llm_api, baseUrl: policy.llm_base_url, model: policy.llm_model,
+      fallbacks: Array.isArray(policy.llm_fallbacks) ? policy.llm_fallbacks : [],
+      catalog: Array.isArray(policy.llm_catalog) ? policy.llm_catalog : [],
+    };
   }
 
   function llmState(policy) {
@@ -789,12 +845,25 @@ function createAgentApi({
     need(actor, PERM_ADMIN); requireStepUp(actor);
     const llm = validateLlmSettings(body, settings.allowedHosts);
     const policy = await loadPolicy();
+    const extra = {};
+    if (body.fallbacks !== undefined) {
+      if (!Array.isArray(body.fallbacks) || body.fallbacks.length > 8) throw httpError(400, 'fallbacks must be an array of at most 8 model ids');
+      extra.llm_fallbacks = agentOpenClaw.uniqueModelIds(body.fallbacks).filter((id) => id !== llm.model);
+    }
+    if (body.allowedModels !== undefined) {
+      if (body.allowedModels !== null && (!Array.isArray(body.allowedModels) || body.allowedModels.length > 64)) throw httpError(400, 'allowedModels must be null or an array of at most 64 model ids');
+      const list = body.allowedModels === null ? [] : agentOpenClaw.uniqueModelIds(body.allowedModels);
+      const fallbacks = extra.llm_fallbacks ?? (Array.isArray(policy.llm_fallbacks) ? policy.llm_fallbacks : []);
+      if (list.length && [llm.model, ...fallbacks].some((id) => !list.includes(id))) throw httpError(400, 'allowedModels must include the model and every fallback');
+      extra.llm_allowed_models = list.length ? list : null;
+    }
     const saved = publicPolicy(await patchPolicy(actor, {
+      ...extra,
       llm_provider: llm.provider, llm_api: llm.api, llm_base_url: llm.baseUrl, llm_model: llm.model,
       llm_revision: Number(policy.llm_revision || 0) + 1,
       llm_updated_by: actor.sub, llm_updated_at: new Date(now()).toISOString(),
     }));
-    await audit(actor, 'agent.models.update', llm.provider, 'ok', { ...llm });
+    await audit(actor, 'agent.models.update', llm.provider, 'ok', { ...llm, ...extra });
     await logAudit(actor, 'agent-llm-model-update', llm.provider, 'ok', 'RCC AI agent LLM provider/model update', { targetType: 'agent-llm' }).catch(() => undefined);
     return saved.llm;
   }
@@ -1267,6 +1336,10 @@ function createAgentApi({
       if (!configured) throw httpError(503, 'agent plane is not configured on this control center');
       if (p === `${ROUTE_PREFIX}/console` && m === 'GET') return send(res, 200, await consoleInfo(actor)), true;
       if (p === `${ROUTE_PREFIX}/console/session` && m === 'POST') return (await consoleSession(req, res, actor)), true;
+      if (p === `${ROUTE_PREFIX}/console/coverage` && m === 'GET') {
+        need(actor, PERM_ADMIN);
+        return send(res, 200, { version: agentOpenClaw.OPENCLAW_VERSION, pages: consoleCoverage.pageSummary(), egressProviders: settings.consoleEgressProviders, mcpTargets: settings.consoleMcpTargets.length }), true;
+      }
       if (p === `${ROUTE_PREFIX}/chat` && m === 'POST') return (await chat(req, res, actor)), true;
       if (p === `${ROUTE_PREFIX}/runtime` && m === 'GET') {
         need(actor, PERM_USE);

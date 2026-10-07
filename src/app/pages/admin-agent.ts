@@ -26,6 +26,11 @@ import {
 import { OsPageHeader } from '../os/os-page-header';
 
 /** 1단 'AI 에이전트'(OpenClaw 관리) 하위 페이지. 라우트 data.section으로 선택한다. */
+/** 쉼표·공백 구분 모델 id 목록. */
+function splitIds(raw: string): string[] {
+  return [...new Set(String(raw || '').split(/[\s,]+/).map((x) => x.trim()).filter(Boolean))];
+}
+
 export type OpenClawSection = 'overview' | 'llm' | 'gateways' | 'system' | 'skills' | 'activity' | 'retention' | 'version';
 
 export const OPENCLAW_SECTIONS: ReadonlyArray<{ id: OpenClawSection; label: string; route: string; lead: string }> = [
@@ -130,7 +135,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
             <section class="manage-status-rail" aria-label="LLM 상태">
               <div><span>상태</span><strong [class.ok]="o.state === 'ready'" [class.warn]="o.state !== 'ready'">{{ stateLabel(o.state) }}</strong><small>대화 가능 여부</small></div>
               <div><span>공급자</span><strong>{{ o.policy.llm.provider || '—' }}</strong><small>{{ o.policy.llm.api || 'API 형식 미설정' }}</small></div>
-              <div><span>모델</span><strong>{{ o.policy.llm.model || '—' }}</strong><small>revision {{ o.policy.llm.revision }}</small></div>
+              <div><span>모델</span><strong>{{ o.policy.llm.model || '—' }}</strong><small>revision {{ o.policy.llm.revision }}@if (o.policy.llm.fallbacks?.length) { · 대체 {{ o.policy.llm.fallbacks!.join(', ') }} }</small></div>
               <div><span>API 키</span><strong [class.ok]="o.keys.configured" [class.warn]="!o.keys.configured">{{ o.keys.configured ? '설정됨' : '미설정' }}</strong><small>{{ o.keys.fingerprint || '지문 없음' }}</small></div>
               <div><span>마지막 변경</span><strong>{{ fmt(o.keys.updatedAt || o.policy.llm.updatedAt) }}</strong><small>Secret polyon-agent-llm</small></div>
             </section>
@@ -159,7 +164,21 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
                 <clr-input-container>
                   <label>모델</label>
                   <input clrInput name="model" [(ngModel)]="llm.model" placeholder="예: deepseek-flash" required>
+                  <clr-control-helper>OpenClaw 콘솔(설정 → 모델/에이전트)에서 기본 모델을 바꾸면 RCC 정책 검사 후 이 값에 동기화됩니다.</clr-control-helper>
                 </clr-input-container>
+                <clr-input-container>
+                  <label>대체 모델(fallbacks, 쉼표 구분)</label>
+                  <input clrInput name="fallbacks" [(ngModel)]="llm.fallbacks" placeholder="예: deepseek-chat">
+                  <clr-control-helper>기본 모델이 실패하면 순서대로 시도합니다(최대 8개, 같은 공급자·같은 API 키).</clr-control-helper>
+                </clr-input-container>
+                <clr-input-container>
+                  <label>콘솔 허용 모델(쉼표 구분, 비우면 제한 없음)</label>
+                  <input clrInput name="allowedModels" [(ngModel)]="llm.allowedModels" placeholder="예: deepseek-flash, deepseek-chat">
+                  <clr-control-helper>OpenClaw 콘솔에서 고를 수 있는 모델 id 허용 목록(B 정책). 기본 모델과 대체 모델을 포함해야 합니다.</clr-control-helper>
+                </clr-input-container>
+                @if (overview()?.policy?.llm?.catalog?.length) {
+                  <p class="oc-hint">콘솔 모델 카탈로그(동기화됨): @for (c of overview()!.policy.llm.catalog!; track c.id) { <code>{{ c.id }}</code> }</p>
+                }
                 @if (baseUrlProblem(); as problem) { <p class="oc-error">{{ problem }}</p> }
                 <div class="oc-actions"><button class="btn btn-sm btn-primary" type="submit" [disabled]="busy() || !llm.model.trim() || !!baseUrlProblem()">공급자·모델 저장</button></div>
               </form>
@@ -623,6 +642,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
       .oc-muted { color: var(--os-ink-muted); font-size: 0.72rem; }
       .oc-empty { margin: 0; padding: 0.9rem; color: var(--os-ink-muted); font-size: 0.75rem; }
       .oc-pad { margin: 0; padding: 0.5rem 0.9rem 0; }
+      .oc-hint { margin: 0.2rem 0 0; font-size: 0.68rem; color: var(--os-ink-muted); } .oc-hint code { margin-right: 0.25rem; }
       .oc-error { margin: 0.5rem 0.9rem 0; color: var(--os-danger, #da1e28); font-size: 0.72rem; }
       .oc-summary { margin: 0; padding: 0 0.9rem 0.9rem; font-size: 0.8rem; line-height: 1.5; }
       .oc-report-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.75rem 0.9rem 0.4rem; }
@@ -714,7 +734,7 @@ export class AdminAgent {
   readonly isRunning = (r: { replicas: number; ready: number }) => r.replicas > 0 && r.ready > 0;
 
   readonly apis = ['openai-responses', 'openai-completions', 'anthropic-messages', 'google-generative-ai'];
-  llm = { provider: 'openai', api: 'openai-responses', baseUrl: '', model: '' };
+  llm = { provider: 'openai', api: 'openai-responses', baseUrl: '', model: '', fallbacks: '', allowedModels: '' };
   apiKey = '';
   toolState: Record<string, boolean> = {};
   skillState: Record<string, boolean> = {};
@@ -779,6 +799,8 @@ export class AdminAgent {
       api: current.api || models.presets[provider]?.api || 'openai-responses',
       baseUrl: current.baseUrl || models.presets[provider]?.baseUrl || '',
       model: current.model || '',
+      fallbacks: (current.fallbacks || []).join(', '),
+      allowedModels: (current.allowedModels || []).join(', '),
     };
   }
 
@@ -823,7 +845,11 @@ export class AdminAgent {
   }
 
   async saveModels(): Promise<void> {
-    await this.run('공급자와 모델을 저장했습니다. 이제 2단계에서 API 키를 저장하십시오.', () => this.agent.saveModels({ ...this.llm, model: this.llm.model.trim(), baseUrl: this.llm.baseUrl.trim() }));
+    await this.run('공급자와 모델을 저장했습니다. 이제 2단계에서 API 키를 저장하십시오.', () => this.agent.saveModels({
+      provider: this.llm.provider, api: this.llm.api, model: this.llm.model.trim(), baseUrl: this.llm.baseUrl.trim(),
+      fallbacks: splitIds(this.llm.fallbacks),
+      allowedModels: splitIds(this.llm.allowedModels).length ? splitIds(this.llm.allowedModels) : null,
+    }));
   }
 
   async saveKey(): Promise<void> {

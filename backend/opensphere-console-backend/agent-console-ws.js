@@ -90,6 +90,7 @@ function summarizeParams(method, params) {
     const content = String(p.content ?? '');
     return { agentId: p.agentId ?? null, name: p.name ?? null, bytes: Buffer.byteLength(content), sha256: createHash('sha256').update(content).digest('hex'), content: content.slice(0, 65536) };
   }
+  if (method === 'cron.add' || method === 'cron.update') return policy.redact(p);
   if (method === 'config.set' || method === 'config.apply' || method === 'config.patch') {
     let parsed = null;
     try { parsed = typeof p.raw === 'string' ? policy.parseConfigText(p.raw) : p.raw; } catch { parsed = null; }
@@ -102,7 +103,7 @@ function summarizeParams(method, params) {
  * Relay frames between an upgraded browser socket and the gateway socket.
  * Both sockets are already past the HTTP handshake.
  */
-function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffered = [], onEvent = () => undefined, log = () => undefined }) {
+function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffered = [], onEvent = () => undefined, log = () => undefined, context = () => ({}) }) {
   let internalSeq = 0;
   const internal = new Map(); // id -> { kind, audit }
   const pending = new Map(); // client request id -> { method, params }
@@ -133,13 +134,15 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
       if (msg && msg.type === 'req' && typeof msg.method === 'string') {
         const id = msg.id;
         if (typeof id === 'string' && id.startsWith(INTERNAL_PREFIX)) { toClient({ type: 'res', id, ok: false, error: { code: 'INVALID_REQUEST', message: 'reserved request id' } }); return; }
-        const verdict = policy.validateRequest(msg.method, msg.params, { bases });
+        let pctx = {};
+        try { pctx = context() || {}; } catch { pctx = {}; }
+        const verdict = policy.validateRequest(msg.method, msg.params, { bases, context: pctx });
         if (!verdict.ok) {
           toClient({ type: 'res', id, ok: false, error: { code: 'INVALID_REQUEST', message: verdict.message } });
           onEvent({ kind: 'denied', method: msg.method, message: verdict.message, params: summarizeParams(msg.method, msg.params) });
           return;
         }
-        if (policy.MUTATING.includes(msg.method)) pending.set(id, { method: msg.method, params: summarizeParams(msg.method, msg.params), changed: verdict.changed || null });
+        if (policy.MUTATING.includes(msg.method)) pending.set(id, { method: msg.method, params: summarizeParams(msg.method, msg.params), changed: verdict.changed || null, mirror: verdict.mirror || null });
         if (msg.method === 'config.get') configGets.add(id);
       }
       for (const raw of raws) upstream.write(raw);
@@ -172,7 +175,7 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
       if (msg && msg.type === 'res' && pending.has(msg.id)) {
         const req = pending.get(msg.id);
         pending.delete(msg.id);
-        if (msg.ok) requestConfig({ method: req.method, params: req.params, changed: msg.payload?.changedPaths || req.changed });
+        if (msg.ok) requestConfig({ method: req.method, params: req.params, changed: msg.payload?.changedPaths || req.changed, mirror: req.mirror });
         else onEvent({ kind: 'failed', method: req.method, params: req.params, message: String(msg.error?.message || '').slice(0, 300) });
       }
       if (out) { client.write(encodeFrame(1, JSON.stringify(out), false)); return; }
