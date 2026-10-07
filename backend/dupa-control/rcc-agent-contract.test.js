@@ -228,7 +228,7 @@ test('header chat only renders after a successful /api/agent/health and separate
   const transcript = read('src/app/os/os-agent-transcript.ts');
   assert.match(transcript, /근거/);
   assert.match(transcript, /변경 제안/);
-  for (const file of [chat, transcript, read('src/app/pages/agent-chat-page.ts'), read('src/app/os/os-agent-dock.ts'), read('src/app/os/os-agent-composer.ts'), read('src/app/os/os-agent-markdown.ts'), read('src/app/core/agent-markdown.ts')]) {
+  for (const file of [chat, transcript, read('src/app/os/os-agent-dock.ts'), read('src/app/os/os-agent-composer.ts'), read('src/app/os/os-agent-markdown.ts'), read('src/app/core/agent-markdown.ts')]) {
     assert.doesNotMatch(file, /\[innerHTML\]|bypassSecurityTrust/);
   }
   const service = read('src/app/core/agent.service.ts');
@@ -356,39 +356,41 @@ test('fresh CC1 Gitea allows webhook delivery to the backend Service only', () =
   assert.doesNotMatch(ini, /ALLOWED_HOST_LIST\s*=\s*.*\b(private|\*|loopback|0\.0\.0\.0)/, 'no broad allow list');
 });
 
-test('PHASE 1 chat UX: /agent page, sidebar entry, labelled header button, split search, ask-the-agent entry points', () => {
+test('chat UX: header AI 에이전트 button toggles the right panel (only entry), sidebar AI 에이전트 is the OpenClaw menu, ask-the-agent opens the panel', () => {
   assert.ok(exists('docs/design/RCC-AGENT-PHASE1.md'), 'design doc exists');
+  assert.ok(!exists('src/app/pages/agent-chat-page.ts'), 'no full-page chat');
   const routes = read('src/app/app.routes.ts');
-  assert.match(routes, /path: 'agent',\s*loadComponent: \(\) => import\('\.\/pages\/agent-chat-page'\)[\s\S]*?canActivate: \[authenticatedGuard\]/);
+  assert.doesNotMatch(routes, /agent-chat-page|AgentChatPage/);
+  assert.match(routes, /path: 'agent',\s*canActivate: \[authenticatedGuard, agentAdminGuard\]/, '/agent is the OpenClaw management area');
   const store = read('src/app/core/agent-chat.store.ts');
-  assert.match(store, /providedIn: 'root'/, 'one shared conversation state for panel and page');
+  assert.match(store, /providedIn: 'root'/, 'one shared conversation state');
+  assert.doesNotMatch(store, /onAgentPage/, 'no page mode: the panel is the only conversation window');
+  assert.match(store, /togglePanel\(\): void \{\s*if \(this\.panelOpen\(\)\) \{ this\.panelOpen\.set\(false\); return; \}\s*this\.openPanel\(\);/);
   const chat = read('src/app/os/os-agent-chat.ts');
   assert.match(chat, /inject\(AgentChatStore\)/);
   assert.match(chat, /os-agent-trigger-label">AI 에이전트</, 'header icon carries a text label');
+  assert.match(chat, /\(click\)="toggle\(\)"[^>]*\[attr\.aria-expanded\]="store\.panelOpen\(\)"/);
   const dock = read('src/app/os/os-agent-dock.ts');
-  assert.match(dock, /routerLink="\/agent"/, 'panel links to the full page');
-  const page = read('src/app/pages/agent-chat-page.ts');
-  assert.match(page, /inject\(AgentChatStore\)/);
-  assert.match(page, /queryParamMap\.get\('ask'\)/);
-  assert.doesNotMatch(page, /store\.send\(\);\s*\}\s*\}/, 'prefill never auto-sends');
+  assert.doesNotMatch(dock, /routerLink="\/agent"/, 'panel no longer links to a full page');
+  assert.match(dock, /\(click\)="store\.toggleWide\(\)"/, 'in-panel wide toggle replaces the full-page expand');
   const shell = read('src/app/os/os-shell.ts');
-  assert.match(shell, /@if \(agent\.health\(\)\) \{\s*<a clrVerticalNavLink routerLink="\/agent"/, 'sidebar entry only when the agent answers health');
+  assert.doesNotMatch(shell, /<a clrVerticalNavLink routerLink="\/agent"/, 'no sidebar chat entry');
+  assert.match(shell, /@if \(agent\.health\(\) && agentChat\.panelOpen\(\)\) \{\s*<os-agent-dock \/>/, 'panel state lives in the shared store');
   const search = read('src/app/core/search.service.ts');
-  assert.match(search, /label: 'AI 에이전트 대화'[^}]*path: '\/agent'/);
-  assert.match(search, /label: 'OpenClaw 관리'[^}]*path: '\/manage\/openclaw'/);
-  assert.doesNotMatch(search, /'\/manage\/agent'/, 'search no longer points at the retired admin path');
+  assert.match(search, /export const AGENT_PANEL_PATH = 'rcc:agent-panel'/);
+  assert.match(search, /label: 'AI 에이전트 대화'[^}]*path: AGENT_PANEL_PATH/, 'search opens the panel, not a page');
+  assert.match(search, /label: 'AI 에이전트 · OpenClaw 관리'[^}]*path: '\/agent\/console'/);
+  assert.doesNotMatch(search, /'\/manage\/agent'|'\/manage\/openclaw/, 'search no longer points at retired admin paths');
+  assert.match(read('src/app/os/os-search.ts'), /if \(path === AGENT_PANEL_PATH\) \{ this\.agentChat\.openPanel\(\); return; \}/);
   const detail = read('src/app/features/kubernetes/shared/resource-detail.component.ts');
   assert.match(detail, /class="os-ask-ai" \*ngIf="agent\.health\(\)"[^>]*aria-label="AI에게 물어보기"/);
   assert.match(detail, /this\.chat\.ask\(prompt\)/, 'ask opens the header panel in place');
-  assert.match(store, /ask\(text: string\): void \{\s*this\.prefill\(text\);/);
-  assert.match(shell, /@if \(agent\.health\(\) && agentChat\.panelOpen\(\) && !agentChat\.onAgentPage\(\)\) \{\s*<os-agent-dock \/>/, 'panel state lives in the shared store');
-  assert.match(page, /<os-page-header title="AI 에이전트"/, '/agent uses the RCC page template');
-  assert.match(page, /class="manage-status-rail"/);
+  assert.match(store, /ask\(text: string\): void \{\s*this\.prefill\(text\);\s*this\.panelOpen\.set\(true\);/);
   assert.doesNotMatch(detail.slice(detail.indexOf('askAgent(detail'), detail.indexOf('/** C3 — 진단 카드')), /dump\(|draft\(\)/, 'ask context never carries YAML bodies');
   assert.match(read('src/app/pages/admin-notifications.ts'), /AI에게 물어보기/);
   assert.match(read('src/app/pages/admin-agent.ts'), /askAboutReport\(rp\)">AI에게 물어보기</);
-  for (const f of ['src/app/os/os-agent-chat.ts', 'src/app/pages/agent-chat-page.ts', 'src/app/core/search.service.ts', 'src/app/core/manage-capability.service.ts']) {
-    assert.doesNotMatch(read(f), /\/manage\/agent\b/, `${f} links to /manage/openclaw`);
+  for (const f of ['src/app/os/os-agent-chat.ts', 'src/app/os/os-agent-dock.ts', 'src/app/core/search.service.ts', 'src/app/core/manage-capability.service.ts']) {
+    assert.doesNotMatch(read(f), /\/manage\/agent\b|\/manage\/openclaw/, `${f} links to /agent/*`);
   }
   assert.match(store, /export function buildAskPrompt/);
   assert.match(store, /slice\(0, ASK_MAX\)/, 'ask prompt is bounded');
@@ -397,7 +399,7 @@ test('PHASE 1 chat UX: /agent page, sidebar entry, labelled header button, split
 test('PHASE 1 admin gateway tab: routes, masked logs, start/stop/restart, no conversation content', () => {
   const page = read('src/app/pages/admin-agent.ts');
   assert.match(page, /@case \('gateways'\)/);
-  assert.match(page, /\{ id: 'gateways', label: '게이트웨이\(사용자별\)', route: '\/manage\/openclaw\/gateways'/);
+  assert.match(page, /\{ id: 'gateways', label: '게이트웨이\(사용자별\)', route: '\/agent\/gateways'/);
   assert.match(page, /gatewayAction\(r\.hash, 'start'\)/);
   assert.match(page, /gatewayAction\(r\.hash, 'restart'\)/);
   assert.match(page, /loadGatewayLogs/);
@@ -457,8 +459,8 @@ test('PHASE 1 system agent: fixed name, read-only, schedule in Supabase, migrati
   assert.ok(deploy.indexOf('0036_rcc_agent_phase1.sql') > deploy.indexOf('0035_rcc_ai_agent.sql'), '0036 follows 0035');
   assert.match(read('backend/opensphere-console-backend/server.js'), /actor_type: \['service', 'system'\]\.includes\(opts\.actorType\) \? opts\.actorType : 'human'/);
   const page = read('src/app/pages/admin-agent.ts');
-  assert.match(page, /\{ id: 'system', label: '시스템 에이전트', route: '\/manage\/openclaw\/system'/);
-  assert.match(page, /\{ id: 'skills', label: '스킬 · 도구', route: '\/manage\/openclaw\/skills'/);
+  assert.match(page, /\{ id: 'system', label: '시스템 에이전트', route: '\/agent\/system'/);
+  assert.match(page, /\{ id: 'skills', label: '스킬 · 도구', route: '\/agent\/skills'/);
   assert.match(page, /runSystemCheck\(\)/);
 });
 
@@ -474,15 +476,16 @@ test('CC1 does not point the backend at a Beszel hub it does not run', () => {
   assert.match(cc2, /secretName: polyon-rcc-beszel-reader/);
 });
 
-test('OpenClaw 관리: admin menu group, eight real-data sections, version endpoint without secrets', () => {
+test('AI 에이전트(OpenClaw 관리): top-level menu, eight real-data sections, version endpoint without secrets', () => {
   const admin = read('src/app/pages/admin-layout.ts');
-  assert.match(admin, /id: 'openclaw',\s*label: 'OpenClaw 관리'/);
+  assert.doesNotMatch(admin, /id: 'openclaw'|label: 'OpenClaw 관리'/, 'moved out of 콘솔 관리');
+  assert.match(read('src/app/os/os-shell.ts'), /<clr-vertical-nav-group class="os-agent-nav"/, 'top-level sidebar group');
   assert.doesNotMatch(admin, /label: 'AI 에이전트', route: '\/manage\/agent'/, 'old single entry under 플랫폼 제어 is gone');
   const page = read('src/app/pages/admin-agent.ts');
   for (const id of ['overview', 'llm', 'gateways', 'system', 'skills', 'activity', 'retention', 'version']) {
     assert.match(page, new RegExp(`@case \\('${id}'\\)`), `${id} section renders`);
   }
-  assert.match(page, /<os-page-header \[title\]="meta\(\)\.label" tag="OpenClaw 관리"/);
+  assert.match(page, /<os-page-header \[title\]="meta\(\)\.label" tag="AI 에이전트"/);
   assert.match(page, /saveReportRetention/);
   const api = read('backend/opensphere-console-backend/agent-api.js');
   assert.match(api, /async function versionView\(actor\) \{\s*need\(actor, PERM_ADMIN\);/);
@@ -597,15 +600,15 @@ test('OpenClaw 콘솔: nginx WS upgrade + no frame-ancestors none on the console
 });
 
 test('OpenClaw 콘솔 화면: menu entry, fixed iframe paths for system/me only, ticket refresh, no other gateway selectable', () => {
-  const admin = read('src/app/pages/admin-layout.ts');
-  assert.match(admin, /\{ label: '개요', route: '\/manage\/openclaw', feature: 'agent' \},\s*\{ label: 'OpenClaw 콘솔', quietBadge: true, route: '\/manage\/openclaw\/console', feature: 'agent' \}/);
-  assert.match(read('src/app/app.routes.ts'), /path: 'openclaw\/console',\s*loadComponent: \(\) => import\('\.\/pages\/admin-openclaw-console'\)/);
+  assert.match(read('src/app/core/agent-nav.ts'), /AGENT_NAV[^=]*= \[\s*\{ label: 'OpenClaw 콘솔', route: '\/agent\/console' \},\s*\{ label: '개요', route: '\/agent\/overview' \}/, 'console is the first item of the AI 에이전트 menu');
+  assert.match(read('src/app/app.routes.ts'), /\{ path: '', redirectTo: 'console', pathMatch: 'full' \},[\s\S]*?path: 'console',\s*loadComponent: \(\) => import\('\.\/pages\/admin-openclaw-console'\)/);
   const page = read('src/app/pages/admin-openclaw-console.ts');
   assert.match(page, /system: '\/api\/agent\/console\/system\/',\s*me: '\/api\/agent\/console\/me\/',/);
   assert.match(page, /bypassSecurityTrustResourceUrl\(CONSOLE_PATHS\[gw\] \+ viewPath\(this\.view\(\)\)\)/, 'iframe URL is a fixed gateway path + an allowlisted view');
   assert.doesNotMatch(page, /bypassSecurityTrustResourceUrl\((?!CONSOLE_PATHS\[)/);
   assert.match(page, /return CONSOLE_VIEWS\.some\(\(v\) => v\.id === view\) \? String\(view\) : DEFAULT_VIEW;/, 'views are allowlisted');
-  assert.match(page, /\{ id: 'settings\/agents', label: 'Settings → Agents' \}/);
+  assert.match(page, /\{ id: 'settings\/agents', label: '설정 → 에이전트' \}/, 'shortcut labels are Korean');
+  assert.doesNotMatch(page, /label: '(Settings|Chat|Sessions|Usage|Activity|Logs)/, 'no English shortcut labels');
   assert.match(page, /consoleSession\(gw, true\)/);
   assert.match(page, /<iframe [^>]*referrerpolicy="no-referrer"/);
   assert.doesNotMatch(page, /allow-top-navigation/);
@@ -619,7 +622,8 @@ test('AI 패널(ClickUp Brain 방식): 오른쪽 도킹·리사이즈·단축키
   const dockAt = shell.indexOf('<os-agent-dock />');
   assert.ok(main > 0 && dockAt > main, 'dock is a sibling column after main (pushes content, page stays)');
   const dock = read('src/app/os/os-agent-dock.ts');
-  for (const label of ['새 대화', '대화 기록', '전체 화면으로 열기', 'AI 에이전트 패널 닫기']) assert.match(dock, new RegExp(`aria-label="${label}"`), label);
+  for (const label of ['새 대화', '대화 기록', 'AI 에이전트 패널 닫기']) assert.match(dock, new RegExp(`aria-label="${label}"`), label);
+  assert.match(dock, /\[attr\.aria-label\]="wide\(\) \? '패널 기본 폭으로' : '패널 넓게 보기'"/);
   assert.match(dock, /role="separator"[\s\S]*?\(pointerdown\)="startResize\(\$event\)"/, 'drag to resize');
   assert.match(dock, /<os-agent-composer \[showContext\]="true"/);
   const chat = read('src/app/os/os-agent-chat.ts');

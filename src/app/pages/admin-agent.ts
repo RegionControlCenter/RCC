@@ -25,24 +25,24 @@ import {
 } from '../core/agent.service';
 import { OsPageHeader } from '../os/os-page-header';
 
-/** 관리 → OpenClaw 관리 하위 페이지. 라우트 data.section으로 선택한다. */
+/** 1단 'AI 에이전트'(OpenClaw 관리) 하위 페이지. 라우트 data.section으로 선택한다. */
 export type OpenClawSection = 'overview' | 'llm' | 'gateways' | 'system' | 'skills' | 'activity' | 'retention' | 'version';
 
 export const OPENCLAW_SECTIONS: ReadonlyArray<{ id: OpenClawSection; label: string; route: string; lead: string }> = [
-  { id: 'overview', label: '개요', route: '/manage/openclaw', lead: 'RCC 내장 OpenClaw 에이전트의 구성·실행 상태를 한눈에 봅니다. 사용자 대화는 사용자별 게이트웨이로 격리되고, 변경은 Gitea 변경 통제 PR(2인 승인)로만 제안됩니다.' },
-  { id: 'llm', label: 'LLM · API 키', route: '/manage/openclaw/llm', lead: '에이전트가 사용할 LLM 공급자·모델과 API 키를 설정합니다. 키는 쓰기 전용으로 Kubernetes Secret에만 저장되고 화면에는 지문만 표시됩니다.' },
-  { id: 'gateways', label: '게이트웨이(사용자별)', route: '/manage/openclaw/gateways', lead: '사용자마다 하나씩 생성되는 OpenClaw 게이트웨이입니다. 사용자는 해시로만 표시하며 대화 내용은 관리자에게도 보이지 않습니다.' },
-  { id: 'system', label: '시스템 에이전트', route: '/manage/openclaw/system', lead: '상시 실행되는 rcc-system-agent가 읽기 전용 도구로 주기 점검을 하고 보고서를 남깁니다. 경고 이상이면 RCC 알림으로 표시됩니다. 변경 제안 권한은 없습니다.' },
-  { id: 'skills', label: '스킬 · 도구', route: '/manage/openclaw/skills', lead: '에이전트가 쓸 수 있는 rcc-ops MCP 도구와 저장소에서 버전 관리되는 RCC 운영 스킬을 허용 목록 안에서 켜고 끕니다.' },
-  { id: 'activity', label: '세션 · 사용량 · 감사', route: '/manage/openclaw/activity', lead: '대화 세션·토큰 사용량·변경 제안·감사 기록의 메타데이터입니다. 대화 제목과 내용은 본인만 볼 수 있습니다.' },
-  { id: 'retention', label: '보존 정책', route: '/manage/openclaw/retention', lead: '대화 보관 기간, 유휴 게이트웨이 축소 시간, 시스템 점검 보고서 보관 기간을 정합니다. 만료 데이터는 예약 작업이 삭제합니다.' },
-  { id: 'version', label: '버전 · 상태', route: '/manage/openclaw/version', lead: 'OpenClaw 게이트웨이 이미지, rcc-ops-mcp, 시스템 에이전트, 스킬 팩, LLM 설정의 버전과 상태입니다.' },
+  { id: 'overview', label: '개요', route: '/agent/overview', lead: 'RCC 내장 OpenClaw 에이전트의 구성·실행 상태를 한눈에 봅니다. 사용자 대화는 사용자별 게이트웨이로 격리되고, 변경은 Gitea 변경 통제 PR(2인 승인)로만 제안됩니다.' },
+  { id: 'llm', label: 'LLM · API 키', route: '/agent/llm', lead: '에이전트가 사용할 LLM 공급자·모델과 API 키를 설정합니다. 키는 쓰기 전용으로 Kubernetes Secret에만 저장되고 화면에는 지문만 표시됩니다.' },
+  { id: 'gateways', label: '게이트웨이(사용자별)', route: '/agent/gateways', lead: '사용자마다 하나씩 생성되는 OpenClaw 게이트웨이입니다. 사용자는 해시로만 표시하며 대화 내용은 관리자에게도 보이지 않습니다.' },
+  { id: 'system', label: '시스템 에이전트', route: '/agent/system', lead: '상시 실행되는 rcc-system-agent가 읽기 전용 도구로 주기 점검을 하고 보고서를 남깁니다. 경고 이상이면 RCC 알림으로 표시됩니다. 변경 제안 권한은 없습니다.' },
+  { id: 'skills', label: '스킬 · 도구', route: '/agent/skills', lead: '에이전트가 쓸 수 있는 rcc-ops MCP 도구와 저장소에서 버전 관리되는 RCC 운영 스킬을 허용 목록 안에서 켜고 끕니다.' },
+  { id: 'activity', label: '세션 · 사용량 · 감사', route: '/agent/activity', lead: '대화 세션·토큰 사용량·변경 제안·감사 기록의 메타데이터입니다. 대화 제목과 내용은 본인만 볼 수 있습니다.' },
+  { id: 'retention', label: '보존 정책', route: '/agent/retention', lead: '대화 보관 기간, 유휴 게이트웨이 축소 시간, 시스템 점검 보고서 보관 기간을 정합니다. 만료 데이터는 예약 작업이 삭제합니다.' },
+  { id: 'version', label: '버전 · 상태', route: '/agent/version', lead: 'OpenClaw 게이트웨이 이미지, rcc-ops-mcp, 시스템 에이전트, 스킬 팩, LLM 설정의 버전과 상태입니다.' },
 ];
 
 type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
 
 /**
- * RCC 관리 → OpenClaw 관리 (/manage/openclaw/*).
+ * 1단 'AI 에이전트'(OpenClaw 관리) → RCC 관리 화면 (/agent/<section>).
  *
  * - 다른 관리 화면과 같은 페이지 템플릿: os-page-header → manage-status-rail → manage-toolbar → 섹션/데이터그리드.
  * - LLM API 키는 쓰기 전용(지문만 표시). 설정 변경은 console.agent.admin + AAL2.
@@ -55,7 +55,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="os-page openclaw-page">
-      <os-page-header [title]="meta().label" tag="OpenClaw 관리">
+      <os-page-header [title]="meta().label" tag="AI 에이전트">
         <p>{{ meta().lead }}</p>
       </os-page-header>
 
@@ -94,17 +94,17 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
               <section class="os-card">
                 <div class="os-card-h">구성</div>
                 <div class="oc-props">
-                  <div><span>LLM 공급자 · 모델</span><strong>{{ o.policy.llm.provider || '—' }} · {{ o.policy.llm.model || '—' }}</strong><a routerLink="/manage/openclaw/llm">변경</a></div>
+                  <div><span>LLM 공급자 · 모델</span><strong>{{ o.policy.llm.provider || '—' }} · {{ o.policy.llm.model || '—' }}</strong><a routerLink="/agent/llm">변경</a></div>
                   <div><span>API 키</span><strong>{{ o.keys.configured ? '설정됨' : 'LLM 키 미설정' }}</strong><code class="oc-fp" [title]="o.keys.fingerprint || ''">{{ o.keys.fingerprint || '—' }}</code></div>
-                  <div><span>허용 도구</span><strong>{{ o.policy.enabledTools.length }}개</strong><a routerLink="/manage/openclaw/skills">스킬 · 도구</a></div>
-                  <div><span>에이전트 사용</span><strong>{{ o.policy.enabled ? '사용' : '비활성' }}</strong><a routerLink="/manage/openclaw/retention">보존 정책</a></div>
+                  <div><span>허용 도구</span><strong>{{ o.policy.enabledTools.length }}개</strong><a routerLink="/agent/skills">스킬 · 도구</a></div>
+                  <div><span>에이전트 사용</span><strong>{{ o.policy.enabled ? '사용' : '비활성' }}</strong><a routerLink="/agent/retention">보존 정책</a></div>
                   <div><span>쓰기 경로</span><strong>Gitea 변경 통제 PR (2인 승인)</strong><a routerLink="/manage/change-control">변경 통제</a></div>
-                  <div><span>Control UI</span><strong>RCC 콘솔(인증 프록시, 시스템 에이전트 편집 가능 · 잠긴 항목 제외)</strong><a routerLink="/manage/openclaw/console">OpenClaw 콘솔</a></div>
+                  <div><span>Control UI</span><strong>RCC 콘솔(인증 프록시, 시스템 에이전트 편집 가능 · 잠긴 항목 제외)</strong><a routerLink="/agent/console">OpenClaw 콘솔</a></div>
                   <div><span>터미널 · 플러그인 · exec</span><strong>비활성</strong><span class="oc-muted">게이트웨이 설정에서 차단</span></div>
                 </div>
               </section>
               <section class="os-card">
-                <div class="os-card-h">최근 시스템 점검 <a routerLink="/manage/openclaw/system">시스템 에이전트</a></div>
+                <div class="os-card-h">최근 시스템 점검 <a routerLink="/agent/system">시스템 에이전트</a></div>
                 @if (sys()?.reports?.[0]; as r) {
                   <div class="oc-report-head">
                     <span class="label" [class]="reportClass(r.status)">{{ reportLabel(r.status) }}</span>
@@ -224,7 +224,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
               }
               <clr-dg-placeholder>실행 중이거나 보관된 사용자 게이트웨이가 없습니다. 사용자가 AI 에이전트와 첫 대화를 시작하면 생성되고, 유휴 시간이 지나면 0으로 축소됩니다.</clr-dg-placeholder>
             </clr-datagrid>
-            <p class="oc-muted oc-note">상시 실행되는 <code>rcc-system-agent</code>는 <a routerLink="/manage/openclaw/system">시스템 에이전트</a> 화면에서 관리합니다.</p>
+            <p class="oc-muted oc-note">상시 실행되는 <code>rcc-system-agent</code>는 <a routerLink="/agent/system">시스템 에이전트</a> 화면에서 관리합니다.</p>
           }
           @if (gwDetail(); as d) {
             <div class="manage-section-title"><h2>{{ d.name }}</h2><small>{{ d.state }} · Ready {{ d.ready }}/{{ d.replicas }}</small></div>

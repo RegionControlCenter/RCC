@@ -5,6 +5,7 @@ import { MyInfo } from './pages/my-info';
 import { AdminLayout } from './pages/admin-layout';
 import { ManualPage } from './pages/manual';
 import { authenticatedGuard } from './core/authenticated.guard';
+import { AGENT_ADMIN_SECTIONS, agentAdminGuard } from './core/agent-nav';
 import { KubernetesConsolePage } from './features/kubernetes/kubernetes-console-page';
 
 function kubernetesConsoleMatcher(segments: UrlSegment[]): UrlMatchResult | null {
@@ -93,11 +94,26 @@ export const routes: Routes = [
   // Manual — Main Shell 네이티브 페이지(subShell/plugin/Consumer 아님). Console Manual Registry
   // (/api/manual/*)를 ManualService로 직접 소비. 딥링크 `/manual?doc=<sourceId>`.
   { path: 'manual', component: ManualPage, canActivate: [authenticatedGuard] },
-  // AI 에이전트 전체 화면 대화(헤더 패널과 대화 상태 공유). 관리 화면은 /manage/agent.
+  // 1단 'AI 에이전트' = OpenClaw 관리 메뉴. 대화는 헤더 'AI 에이전트' 버튼의 오른쪽 패널에서만 연다
+  // (전체 화면 대화 페이지 없음). 첫 화면은 네이티브 OpenClaw 콘솔(Control UI, 기본 settings/agents).
   {
     path: 'agent',
-    loadComponent: () => import('./pages/agent-chat-page').then((module) => module.AgentChatPage),
-    canActivate: [authenticatedGuard],
+    canActivate: [authenticatedGuard, agentAdminGuard],
+    children: [
+      { path: '', redirectTo: 'console', pathMatch: 'full' },
+      // 네이티브 OpenClaw Control UI(인증 프록시 + same-origin iframe).
+      {
+        path: 'console',
+        loadComponent: () => import('./pages/admin-openclaw-console').then((module) => module.AdminOpenClawConsole),
+      },
+      // RCC 관리 화면: 같은 컴포넌트가 data.section으로 그린다.
+      ...AGENT_ADMIN_SECTIONS.map((section) => ({
+        path: section,
+        loadComponent: () => import('./pages/admin-agent').then((module) => module.AdminAgent),
+        data: { section },
+      })),
+      { path: '**', redirectTo: 'console' },
+    ],
   },
   // Containers 섹션은 DUPA subShell(shell-template)로 이전됨 → 네이티브 라우트 제거. /p/shell-template 로 진입.
 
@@ -177,30 +193,13 @@ export const routes: Routes = [
       // Permanent compatibility path. Preserve old bookmarks without exposing
       // the former screen in current Console navigation.
       { path: 'backbone', redirectTo: 'data-identity', pathMatch: 'full' },
-      // RCC AI Agent (per-user OpenClaw runtime). Data/audit authority is
-      // Supabase; the agent can only propose Gitea change-control PRs.
-      // 관리 → OpenClaw 관리: RCC 내장 OpenClaw 에이전트. 하위 화면은 같은 컴포넌트가 data.section으로 그린다.
-      ...([
-        ['openclaw', 'overview'],
-        ['openclaw/llm', 'llm'],
-        ['openclaw/gateways', 'gateways'],
-        ['openclaw/system', 'system'],
-        ['openclaw/skills', 'skills'],
-        ['openclaw/activity', 'activity'],
-        ['openclaw/retention', 'retention'],
-        ['openclaw/version', 'version'],
-      ] as const).map(([path, section]) => ({
-        path,
-        loadComponent: () => import('./pages/admin-agent').then((module) => module.AdminAgent),
-        data: { section },
+      // 이전 주소 호환: '콘솔 관리 → OpenClaw 관리'는 1단 'AI 에이전트'(/agent/*)로 이동했다.
+      { path: 'openclaw', redirectTo: '/agent/overview', pathMatch: 'full' },
+      { path: 'openclaw/console', redirectTo: '/agent/console', pathMatch: 'full' },
+      ...AGENT_ADMIN_SECTIONS.filter((section) => section !== 'overview').map((section) => ({
+        path: `openclaw/${section}`, redirectTo: `/agent/${section}`, pathMatch: 'full' as const,
       })),
-      // 네이티브 OpenClaw Control UI(인증 프록시 + same-origin iframe).
-      {
-        path: 'openclaw/console',
-        loadComponent: () => import('./pages/admin-openclaw-console').then((module) => module.AdminOpenClawConsole),
-      },
-      // 이전 주소 호환(/manage/agent → OpenClaw 관리 개요).
-      { path: 'agent', redirectTo: 'openclaw', pathMatch: 'full' },
+      { path: 'agent', redirectTo: '/agent/overview', pathMatch: 'full' },
       {
         path: 'observability',
         loadComponent: () => import('./pages/admin-observability').then((module) => module.AdminObservability),

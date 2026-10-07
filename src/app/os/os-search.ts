@@ -10,7 +10,8 @@ import {
   ChangeDetectionStrategy,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { SearchService, SearchSections } from '../core/search.service';
+import { AGENT_PANEL_PATH, SearchService, SearchSections } from '../core/search.service';
+import { AgentChatStore } from '../core/agent-chat.store';
 import { ManageCapabilityService } from '../core/manage-capability.service';
 import { SearchResult } from '../core/search.types';
 import { CarbonIcon } from './carbon-icon';
@@ -177,6 +178,7 @@ export class OsSearch {
   private search = inject(SearchService);
   readonly capabilities = inject(ManageCapabilityService);
   private router = inject(Router);
+  private agentChat = inject(AgentChatStore);
   private box = viewChild<ElementRef<HTMLInputElement>>('box');
   readonly searchIcon = Search16;
 
@@ -250,6 +252,7 @@ export class OsSearch {
     this.isOpen.set(false);
     this.q.set('');
     this.box()?.nativeElement.blur();
+    if (path === AGENT_PANEL_PATH) { this.agentChat.openPanel(); return; }
     this.router.navigateByUrl(path);
   }
 }

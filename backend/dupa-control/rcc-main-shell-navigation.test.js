@@ -208,9 +208,28 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     );
   }
 
-  // OpenClaw 관리: 8개 하위 화면이 같은 lazy 컴포넌트를 data.section으로 공유하고, 이전 주소는 개요로 넘어간다.
-  assert.match(routes, /\['openclaw', 'overview'\][\s\S]*?\['openclaw\/version', 'version'\][\s\S]*?loadComponent: \(\) => import\('\.\/pages\/admin-agent'\)\.then\(\(module\) => module\.AdminAgent\),\s*data: \{ section \}/);
-  assert.match(routes, /\{ path: 'agent', redirectTo: 'openclaw', pathMatch: 'full' \}/);
+  // 1단 'AI 에이전트' = OpenClaw 관리(/agent/*): 콘솔이 기본, 8개 RCC 화면은 같은 lazy 컴포넌트를 data.section으로 공유.
+  assert.match(routes, /path: 'agent',\s*canActivate: \[authenticatedGuard, agentAdminGuard\],\s*children: \[\s*\{ path: '', redirectTo: 'console', pathMatch: 'full' \}/);
+  assert.match(routes, /path: 'console',\s*loadComponent: \(\) => import\('\.\/pages\/admin-openclaw-console'\)/);
+  assert.match(routes, /\.\.\.AGENT_ADMIN_SECTIONS\.map\(\(section\) => \(\{\s*path: section,\s*loadComponent: \(\) => import\('\.\/pages\/admin-agent'\)\.then\(\(module\) => module\.AdminAgent\),\s*data: \{ section \}/);
+  assert.doesNotMatch(routes, /agent-chat-page/, 'no full-page chat route: the conversation lives in the header panel');
+  // 예전 '콘솔 관리 → OpenClaw 관리' 주소는 새 주소로 넘어간다.
+  assert.match(routes, /\{ path: 'openclaw', redirectTo: '\/agent\/overview', pathMatch: 'full' \}/);
+  assert.match(routes, /\{ path: 'openclaw\/console', redirectTo: '\/agent\/console', pathMatch: 'full' \}/);
+  assert.match(routes, /path: `openclaw\/\$\{section\}`, redirectTo: `\/agent\/\$\{section\}`/);
+  assert.match(routes, /\{ path: 'agent', redirectTo: '\/agent\/overview', pathMatch: 'full' \}/);
+  const agentNav = read('src/app/core/agent-nav.ts');
+  assert.deepEqual([...agentNav.matchAll(/\{ label: '([^']+)', route: '([^']+)' \}/g)].map((m) => [m[1], m[2]]), [
+    ['OpenClaw 콘솔', '/agent/console'], ['개요', '/agent/overview'], ['LLM · API 키', '/agent/llm'],
+    ['게이트웨이(사용자별)', '/agent/gateways'], ['시스템 에이전트', '/agent/system'], ['스킬 · 도구', '/agent/skills'],
+    ['세션 · 사용량 · 감사', '/agent/activity'], ['보존 정책', '/agent/retention'], ['버전 · 상태', '/agent/version'],
+  ]);
+  assert.match(agentNav, /AGENT_ADMIN_SECTIONS = \['overview', 'llm', 'gateways', 'system', 'skills', 'activity', 'retention', 'version'\]/);
+  assert.match(agentNav, /health\?\.permissions\?\.admin \|\| psp\.isAdmin\(\)/, 'same gate as the former 콘솔 관리 group');
+  const shellNav = read('src/app/os/os-shell.ts');
+  assert.match(shellNav, /@if \(agentAdmin\(\)\) \{\s*<clr-vertical-nav-group class="os-agent-nav"[\s\S]*?AI 에이전트\s*<clr-vertical-nav-group-children>\s*@for \(item of agentNav; track item\.route\)/);
+  assert.doesNotMatch(shellNav, /routerLink="\/agent"/, 'sidebar no longer opens a chat page');
+  assert.match(shellNav, /agentAdmin = computed\(\(\) => !!this\.agent\.health\(\)\?\.permissions\?\.admin\)/);
 
   const groupIds = [...admin.matchAll(/\bid: '([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual(groupIds, [
@@ -218,7 +237,6 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     'developer-tools',
     'console-access',
     'platform-control',
-    'openclaw',
     'operations-evidence',
     'kubernetes',
     'linux-hosts',
@@ -238,15 +256,6 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     '/manage/platform-control',
     '/manage/data-identity',
     '/manage/change-control',
-    '/manage/openclaw',
-    '/manage/openclaw/console',
-    '/manage/openclaw/llm',
-    '/manage/openclaw/gateways',
-    '/manage/openclaw/system',
-    '/manage/openclaw/skills',
-    '/manage/openclaw/activity',
-    '/manage/openclaw/retention',
-    '/manage/openclaw/version',
     '/manage/observability',
     '/manage/notifications',
     '/manage/external-channels',
@@ -254,6 +263,7 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   ]) {
     assert.ok(admin.includes(`route: '${route}'`), `${route} must remain reachable`);
   }
+  assert.doesNotMatch(admin, /\/manage\/openclaw|label: 'OpenClaw 관리'/, 'OpenClaw 관리 moved out of 콘솔 관리 to the top-level AI 에이전트 menu');
 
   const capability = read('src/app/core/manage-capability.service.ts');
   for (const [feature, endpoint] of [
@@ -262,8 +272,9 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     ['agent', '/api/agent/health'],
     ['observability', '/api/admin/observability/status'],
   ]) {
+    // agent: 1단 'AI 에이전트' 메뉴가 /api/agent/health(관리 권한)로 노출을 정한다(os-shell agentAdmin).
     assert.ok(
-      admin.includes(`feature: '${feature}'`),
+      feature === 'agent' ? read('src/app/os/os-shell.ts').includes('agentAdmin()') : admin.includes(`feature: '${feature}'`),
       `${feature} must be runtime-gated in navigation`,
     );
     assert.ok(

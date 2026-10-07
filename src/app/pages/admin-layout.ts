@@ -12,7 +12,6 @@ import Application16 from '@carbon/icons/es/application/16';
 import Dashboard16 from '@carbon/icons/es/dashboard/16';
 import Kubernetes16 from '@carbon/icons/es/kubernetes/16';
 import HybridNetworking16 from '@carbon/icons/es/hybrid-networking/16';
-import ChatBot16 from '@carbon/icons/es/chat-bot/16';
 import { ManageCapabilityService, ManageFeature } from '../core/manage-capability.service';
 import { K8sService } from '../features/kubernetes/core/k8s.service';
 import { NAV } from '../features/kubernetes/nav';
@@ -280,23 +279,7 @@ export class AdminLayout {
         { label: 'HIS Observability', route: '/manage/observability', feature: 'observability' },
       ],
     },
-    {
-      // RCC 내장 OpenClaw 에이전트(사용자별 게이트웨이 + 시스템 에이전트) 관리.
-      id: 'openclaw',
-      label: 'OpenClaw 관리',
-      icon: ChatBot16,
-      items: [
-        { label: '개요', route: '/manage/openclaw', feature: 'agent' },
-        { label: 'OpenClaw 콘솔', quietBadge: true, route: '/manage/openclaw/console', feature: 'agent' },
-        { label: 'LLM · API 키', quietBadge: true, route: '/manage/openclaw/llm', feature: 'agent' },
-        { label: '게이트웨이(사용자별)', quietBadge: true, route: '/manage/openclaw/gateways', feature: 'agent' },
-        { label: '시스템 에이전트', quietBadge: true, route: '/manage/openclaw/system', feature: 'agent' },
-        { label: '스킬 · 도구', quietBadge: true, route: '/manage/openclaw/skills', feature: 'agent' },
-        { label: '세션 · 사용량 · 감사', quietBadge: true, route: '/manage/openclaw/activity', feature: 'agent' },
-        { label: '보존 정책', quietBadge: true, route: '/manage/openclaw/retention', feature: 'agent' },
-        { label: '버전 · 상태', quietBadge: true, route: '/manage/openclaw/version', feature: 'agent' },
-      ],
-    },
+    // OpenClaw 관리는 1단 사이드바 'AI 에이전트'(/agent/*, core/agent-nav.ts)로 이동했다.
     {
       id: 'operations-evidence',
       label: '운영 및 증거',

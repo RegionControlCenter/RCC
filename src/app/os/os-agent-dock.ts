@@ -1,9 +1,9 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, effect, inject, viewChild } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, viewChild } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { AgentService } from '../core/agent.service';
-import { AgentChatStore, DOCK_MIN_WIDTH } from '../core/agent-chat.store';
+import { AgentChatStore, DOCK_MAX_WIDTH, DOCK_MIN_WIDTH } from '../core/agent-chat.store';
 import { OsAgentComposer } from './os-agent-composer';
 import { OsAgentTranscript } from './os-agent-transcript';
 
@@ -13,7 +13,8 @@ import { OsAgentTranscript } from './os-agent-transcript';
  * - 셸 content-container의 오른쪽 열로 렌더되어 본문을 밀어낸다(좁은 화면에서는 위에 겹침).
  *   페이지를 떠나지 않고 어느 화면에서나 연다: 헤더 'AI 에이전트' 버튼, Ctrl/⌘+J, 'AI에게 물어보기'.
  * - 왼쪽 가장자리를 끌어 폭을 바꾼다(키보드: 핸들에 포커스 후 ←/→). 열림·폭은 사용자별 localStorage.
- * - 헤더: 제목 · 새 대화 · 대화 기록 · 전체 화면(/agent) · 닫기.
+ * - 헤더: 제목 · 새 대화 · 대화 기록 · 넓게 보기(패널 폭 전환, 페이지 이동 없음) · 닫기.
+ *   전체 화면 대화 페이지는 없다: 대화창은 헤더 'AI 에이전트' 버튼이 여닫는 이 패널뿐이다.
  * - 대화 원본·기록은 백엔드(Supabase)에 있고, 응답은 SSE로 스트리밍된다(AgentChatStore).
  */
 @Component({
@@ -60,9 +61,13 @@ import { OsAgentTranscript } from './os-agent-transcript';
           }
         </clr-dropdown-menu>
       </clr-dropdown>
-      <a class="dk-icon" routerLink="/agent" (click)="expand()" title="전체 화면으로 열기" aria-label="전체 화면으로 열기">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3H13v3.5M13 3 8.5 7.5M6.5 13H3V9.5M3 13l4.5-4.5" /></svg>
-      </a>
+      <button type="button" class="dk-icon" (click)="store.toggleWide()" [title]="wide() ? '기본 폭으로' : '넓게 보기'" [attr.aria-label]="wide() ? '패널 기본 폭으로' : '패널 넓게 보기'" [attr.aria-pressed]="wide()">
+        @if (wide()) {
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H9M9 8l2-2M9 8l2 2M3 8h4M7 8 5 6M7 8l-2 2" /></svg>
+        } @else {
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M3 8l2-2M3 8l2 2M13 8l-2-2M13 8l-2 2" /></svg>
+        }
+      </button>
       <button type="button" class="dk-icon" (click)="store.panelOpen.set(false)" title="닫기 (Ctrl/⌘+J)" aria-label="AI 에이전트 패널 닫기">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
       </button>
@@ -72,7 +77,7 @@ import { OsAgentTranscript } from './os-agent-transcript';
       @if (health.status === 'llm-key-missing') {
         <div class="dk-banner">
           <strong>LLM 키 미설정</strong> — 관리자가 LLM 공급자와 API 키를 설정하면 대화를 시작할 수 있습니다.
-          @if (health.permissions?.admin) { <a routerLink="/manage/openclaw/llm">OpenClaw 관리 → LLM · API 키</a> }
+          @if (health.permissions?.admin) { <a routerLink="/agent/llm">AI 에이전트 → LLM · API 키</a> }
         </div>
       } @else if (health.status === 'disabled') {
         <div class="dk-banner">관리자가 AI 에이전트를 비활성화했습니다.</div>
@@ -127,7 +132,6 @@ import { OsAgentTranscript } from './os-agent-transcript';
 export class OsAgentDock {
   readonly agent = inject(AgentService);
   readonly store = inject(AgentChatStore);
-  private readonly router = inject(Router);
   private readonly body = viewChild<ElementRef<HTMLElement>>('body');
   readonly minWidth = DOCK_MIN_WIDTH;
   resizing = false;
@@ -172,7 +176,6 @@ export class OsAgentDock {
     this.store.newChat();
   }
 
-  expand(): void {
-    this.store.panelOpen.set(false);
-  }
+  /** 넓게 보기 상태(폭이 화면의 약 60% 이상). */
+  readonly wide = computed(() => this.store.panelWidth() >= Math.min(DOCK_MAX_WIDTH, Math.floor(window.innerWidth * 0.6)) - 24);
 }

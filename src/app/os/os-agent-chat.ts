@@ -80,7 +80,7 @@ export class OsAgentChat implements OnDestroy {
   }
 
   toggle(): void {
-    // 전체 화면 대화(/agent)를 보고 있을 때는 같은 대화를 패널로 겹쳐 열지 않는다.
+    // 대화창은 이 헤더 버튼이 여닫는 오른쪽 패널뿐이다(사이드바 'AI 에이전트'는 OpenClaw 관리 메뉴).
     this.store.togglePanel();
   }
 

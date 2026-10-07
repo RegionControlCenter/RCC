@@ -32,6 +32,9 @@ export interface SearchSections {
  *
  *  ⚠️ provider는 비동기(Promise) 가능 — OpenSearch 같은 백엔드 질의를 받기 위함(동기 computed에 가두지 않음).
  */
+/** 검색 결과 'AI 에이전트 대화'는 페이지가 아니라 오른쪽 대화 패널을 연다(os-search가 처리). */
+export const AGENT_PANEL_PATH = 'rcc:agent-panel';
+
 @Injectable({ providedIn: 'root' })
 export class SearchService {
   private ext = inject(ExtensionHostService);
@@ -43,15 +46,14 @@ export class SearchService {
   private readonly featureForPath: Readonly<Record<string, ManageFeature>> = {
     '/manage/extensions': 'extensions',
     '/manage/cli': 'cli',
-    '/manage/openclaw': 'agent',
-    '/manage/openclaw/console': 'agent',
-    '/manage/openclaw/llm': 'agent',
-    '/manage/openclaw/gateways': 'agent',
-    '/manage/openclaw/system': 'agent',
-    '/manage/openclaw/skills': 'agent',
-    '/manage/openclaw/activity': 'agent',
-    '/manage/openclaw/retention': 'agent',
-    '/manage/openclaw/version': 'agent',
+    '/agent/overview': 'agent',
+    '/agent/console': 'agent',
+    '/agent/gateways': 'agent',
+    '/agent/system': 'agent',
+    '/agent/skills': 'agent',
+    '/agent/activity': 'agent',
+    '/agent/retention': 'agent',
+    '/agent/version': 'agent',
     '/manage/observability': 'observability',
     '/manage/catalog': 'catalog',
     '/manage/apis': 'apis',
@@ -79,8 +81,8 @@ export class SearchService {
     { label: 'Extensions 관리', sublabel: 'Console', path: '/manage/extensions', kind: 'result' },
     { label: '역할/권한(RBAC)', sublabel: 'Identity', path: '/manage/roles', kind: 'result' },
     { label: '콘솔 관리자 온보딩', sublabel: 'Identity', path: '/manage/console-admins', kind: 'result' },
-    { label: 'AI 에이전트 대화', sublabel: 'AI Agent · 대화', path: '/agent', kind: 'result' },
-    { label: 'OpenClaw 관리', sublabel: 'AI Agent · 관리', path: '/manage/openclaw', kind: 'result' },
+    { label: 'AI 에이전트 대화', sublabel: '헤더 AI 에이전트 · 오른쪽 패널', path: AGENT_PANEL_PATH, kind: 'result' },
+    { label: 'AI 에이전트 · OpenClaw 관리', sublabel: 'AI 에이전트', path: '/agent/console', kind: 'result' },
     { label: 'Platform Support Profile', sublabel: '플랫폼 수명주기 · PFS 설치 준비', path: '/manage/platform-readiness', kind: 'result' },
   ];
 
@@ -101,16 +103,16 @@ export class SearchService {
     { label: 'APIs', sublabel: '관리 · 자산 및 확장', path: '/manage/apis', kind: 'page' },
     { label: 'Console CLI', sublabel: '관리 · 자산 및 확장', path: '/manage/cli', kind: 'page' },
     { label: 'Extensions', sublabel: '관리 · 자산 및 확장', path: '/manage/extensions', kind: 'page' },
-    { label: 'AI 에이전트 대화', sublabel: 'AI 에이전트 · 대화', path: '/agent', kind: 'page' },
-    { label: 'OpenClaw 관리 · 개요', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw', kind: 'page' },
-    { label: 'OpenClaw 콘솔 (Control UI)', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/console', kind: 'page' },
-    { label: 'LLM · API 키', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/llm', kind: 'page' },
-    { label: '게이트웨이(사용자별)', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/gateways', kind: 'page' },
-    { label: '시스템 에이전트', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/system', kind: 'page' },
-    { label: '스킬 · 도구', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/skills', kind: 'page' },
-    { label: '세션 · 사용량 · 감사', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/activity', kind: 'page' },
-    { label: '에이전트 보존 정책', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/retention', kind: 'page' },
-    { label: 'OpenClaw 버전 · 상태', sublabel: '관리 · OpenClaw 관리', path: '/manage/openclaw/version', kind: 'page' },
+    { label: 'AI 에이전트 대화', sublabel: '오른쪽 패널 열기 (Ctrl/⌘+J)', path: AGENT_PANEL_PATH, kind: 'page' },
+    { label: 'AI 에이전트 · 개요', sublabel: 'AI 에이전트', path: '/agent/overview', kind: 'page' },
+    { label: 'OpenClaw 콘솔 (Control UI)', sublabel: 'AI 에이전트', path: '/agent/console', kind: 'page' },
+    { label: 'LLM · API 키', sublabel: 'AI 에이전트', path: '/agent/llm', kind: 'page' },
+    { label: '게이트웨이(사용자별)', sublabel: 'AI 에이전트', path: '/agent/gateways', kind: 'page' },
+    { label: '시스템 에이전트', sublabel: 'AI 에이전트', path: '/agent/system', kind: 'page' },
+    { label: '스킬 · 도구', sublabel: 'AI 에이전트', path: '/agent/skills', kind: 'page' },
+    { label: '세션 · 사용량 · 감사', sublabel: 'AI 에이전트', path: '/agent/activity', kind: 'page' },
+    { label: '에이전트 보존 정책', sublabel: 'AI 에이전트', path: '/agent/retention', kind: 'page' },
+    { label: 'OpenClaw 버전 · 상태', sublabel: 'AI 에이전트', path: '/agent/version', kind: 'page' },
     { label: '플랫폼 준비 상태', sublabel: '관리 · 플랫폼 수명주기', path: '/manage/platform-readiness', kind: 'page' },
   ];
 

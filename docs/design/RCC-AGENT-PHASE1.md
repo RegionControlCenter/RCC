@@ -28,6 +28,8 @@ rcc-ops-mcp (polyon-rcc-agent) ── K8s 읽기 SA + propose_change → Gitea P
 - 스트리밍: 백엔드 SSE(`session/runtime/delta/evidence/proposal/error/done`), nginx `proxy_buffering off`.
 
 ## 3. 구성요소
+> **2026-10-07 내비게이션 변경(현행):** 1단 사이드바 **AI 에이전트**는 OpenClaw 관리 메뉴(`/agent/*`: OpenClaw 콘솔(기본) · 개요 · LLM · API 키 · 게이트웨이 · 시스템 에이전트 · 스킬 · 도구 · 세션 · 사용량 · 감사 · 보존 정책 · 버전 · 상태)다. 대화창은 헤더 **AI 에이전트** 버튼의 오른쪽 패널뿐이며 전체 화면 `/agent` 대화 페이지는 없어졌다. 예전 `/manage/openclaw/*`·`/manage/agent`는 `/agent/*`로 넘어간다. 아래 1–2항의 `/agent` 전체 화면·`/manage/openclaw` 서술은 PHASE 1 당시 기록이다.
+
 1. **채팅 UX(웹)** — 루트 스토어 `AgentChatStore`(대화 상태 단일화)를 헤더 패널과 전체 화면 `/agent`가 공유.
    - 사이드바 "AI 에이전트"(health OK일 때), 헤더 아이콘에 글자 라벨, 검색은 "AI 에이전트 대화"(/agent)와 "OpenClaw 관리"(/manage/openclaw)로 분리. 관리 화면은 관리 → OpenClaw 관리 그룹(8개 하위 화면).
    - "에이전트에게 묻기": K8s 리소스 상세(Pod/Service 등 전 리소스)·진단 카드·알림 화면에서 `/agent?ask=<문맥>`으로 이동해 입력창을 미리 채운다(자동 전송하지 않음).

@@ -42,7 +42,7 @@ export const DOCK_DEFAULT_WIDTH = 400;
 /** 화면 경로에 맞는 추천 질문(빈 대화 상태의 칩). */
 export function suggestionsFor(path: string): string[] {
   const p = path || '/';
-  if (p.startsWith('/manage/openclaw')) return ['시스템 에이전트의 최근 점검 결과를 요약해줘', 'OpenClaw 게이트웨이 상태에 이상이 있는지 확인해줘', 'rcc-ops MCP 도구로 지금 할 수 있는 일을 알려줘'];
+  if (p.startsWith('/agent/overview')) return ['시스템 에이전트의 최근 점검 결과를 요약해줘', 'OpenClaw 게이트웨이 상태에 이상이 있는지 확인해줘', 'rcc-ops MCP 도구로 지금 할 수 있는 일을 알려줘'];
   if (p.startsWith('/manage/change-control')) return ['승인 대기 중인 변경 요청을 요약해줘', '최근 반영된 변경 PR을 정리해줘', '변경 제안은 어떤 절차로 반영되는지 알려줘'];
   if (p.startsWith('/manage/audit') || p.startsWith('/manage/notifications')) return ['최근 경고 알림을 요약해줘', '최근 1시간 Warning 이벤트를 요약해줘', '반복되는 경고가 있는지 찾아줘'];
   if (p.startsWith('/manage')) return ['이 관리 화면에서 확인할 항목을 알려줘', 'RCC 구성요소 상태를 점검해줘', '최근 1시간 Warning 이벤트를 요약해줘'];
@@ -140,7 +140,6 @@ export class AgentChatStore {
   capturePageContext(): void {
     const read = () => {
       const path = this.router.url.split('#')[0] || '/';
-      if (path === '/agent' || path.startsWith('/agent?')) return;
       const el = document.querySelector('#main-content h1.oph-title') || document.querySelector('#main-content h1');
       // os-page-header 제목 뒤의 태그(span.oph-tag)는 빼고 제목 텍스트만 쓴다.
       const own = el ? Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('') : '';
@@ -151,10 +150,21 @@ export class AgentChatStore {
     setTimeout(read, 400);
   }
 
+  /** 대화창은 헤더 'AI 에이전트' 버튼(Ctrl/⌘+J)이 여닫는 오른쪽 패널뿐이다(전체 화면 대화 페이지 없음). */
   togglePanel(): void {
-    if (this.onAgentPage()) { this.panelOpen.set(false); return; }
-    this.panelOpen.set(!this.panelOpen());
-    if (this.panelOpen()) { this.capturePageContext(); void this.agent.probe(); void this.loadSessions(); }
+    if (this.panelOpen()) { this.panelOpen.set(false); return; }
+    this.openPanel();
+  }
+
+  openPanel(): void {
+    this.panelOpen.set(true);
+    this.capturePageContext(); void this.agent.probe(); void this.loadSessions();
+  }
+
+  /** 패널 넓게 보기(본문 옆 열 유지). 넓으면 기본 폭으로 되돌린다. */
+  toggleWide(): void {
+    const wide = Math.min(DOCK_MAX_WIDTH, Math.floor((typeof window === 'undefined' ? 1600 : window.innerWidth) * 0.6));
+    this.setWidth(this.panelWidth() >= wide - 24 ? DOCK_DEFAULT_WIDTH : wide);
   }
 
   readonly canChat = computed(() => this.agent.health()?.status === 'ok' && !this.busy());
@@ -179,13 +189,8 @@ export class AgentChatStore {
    */
   ask(text: string): void {
     this.prefill(text);
-    // 전체 화면 대화(/agent)에서는 같은 입력창이 이미 보이므로 패널을 겹쳐 열지 않는다.
-    if (!this.onAgentPage()) this.panelOpen.set(true);
+    this.panelOpen.set(true);
     void this.agent.probe();
-  }
-
-  onAgentPage(): boolean {
-    return this.router.url === '/agent' || this.router.url.startsWith('/agent?');
   }
 
   async loadSessions(): Promise<void> {
@@ -241,7 +246,7 @@ export class AgentChatStore {
     const typed = this.draft.trim();
     if (!typed || !this.canChat()) return;
     // 오른쪽 패널에서 문맥 칩이 켜져 있으면 현재 화면(경로·제목)을 한 줄 접두로 붙인다.
-    const ctx = this.panelOpen() && this.attachContext() && !this.onAgentPage() ? this.pageContext() : null;
+    const ctx = this.panelOpen() && this.attachContext() ? this.pageContext() : null;
     const message = withPageContext(typed, ctx).slice(0, 8000);
     this.draft = '';
     this.error.set('');
