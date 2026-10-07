@@ -555,8 +555,10 @@ test('OpenClaw 콘솔 화면: menu entry, fixed iframe paths for system/me only,
   assert.match(read('src/app/app.routes.ts'), /path: 'openclaw\/console',\s*loadComponent: \(\) => import\('\.\/pages\/admin-openclaw-console'\)/);
   const page = read('src/app/pages/admin-openclaw-console.ts');
   assert.match(page, /system: '\/api\/agent\/console\/system\/',\s*me: '\/api\/agent\/console\/me\/',/);
-  assert.match(page, /bypassSecurityTrustResourceUrl\(CONSOLE_PATHS\[gw\]\)/, 'iframe URL is only ever one of the fixed paths');
-  assert.doesNotMatch(page, /bypassSecurityTrustResourceUrl\((?!CONSOLE_PATHS)/);
+  assert.match(page, /bypassSecurityTrustResourceUrl\(CONSOLE_PATHS\[gw\] \+ viewPath\(this\.view\(\)\)\)/, 'iframe URL is a fixed gateway path + an allowlisted view');
+  assert.doesNotMatch(page, /bypassSecurityTrustResourceUrl\((?!CONSOLE_PATHS\[)/);
+  assert.match(page, /return CONSOLE_VIEWS\.some\(\(v\) => v\.id === view\) \? String\(view\) : DEFAULT_VIEW;/, 'views are allowlisted');
+  assert.match(page, /\{ id: 'settings\/agents', label: 'Settings → Agents' \}/);
   assert.match(page, /consoleSession\(gw, true\)/);
   assert.match(page, /<iframe [^>]*referrerpolicy="no-referrer"/);
   assert.doesNotMatch(page, /allow-top-navigation/);

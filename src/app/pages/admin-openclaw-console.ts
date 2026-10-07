@@ -12,6 +12,27 @@ const CONSOLE_PATHS: Record<AgentConsoleGatewayId, string> = {
   me: '/api/agent/console/me/',
 };
 const REFRESH_MS = 10 * 60 * 1000;
+/**
+ * Control UI 바로 가기(고정 허용 목록). 경로는 Control UI basePath 아래 상대 경로다.
+ * settings/agents 읽기는 operator.read(agents.list · agents.files.get · config.get · models.list)로 동작하고,
+ * 저장(agents.update · agents.files.set · config.*)은 operator.admin이라 RCC가 막는다.
+ */
+export const CONSOLE_VIEWS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'settings/agents', label: 'Settings → Agents' },
+  { id: 'chat', label: 'Chat' },
+  { id: 'sessions', label: 'Sessions' },
+  { id: 'usage', label: 'Usage' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'skills', label: 'Skills' },
+  { id: 'settings/model-providers', label: 'Settings → Models' },
+  { id: 'settings/mcp', label: 'Settings → MCP' },
+  { id: 'logs', label: 'Logs' },
+  { id: 'settings/about', label: 'Settings → About' },
+];
+const DEFAULT_VIEW = 'settings/agents';
+function viewPath(view: string | null | undefined): string {
+  return CONSOLE_VIEWS.some((v) => v.id === view) ? String(view) : DEFAULT_VIEW;
+}
 
 /**
  * 관리 → OpenClaw 관리 → OpenClaw 콘솔 (/manage/openclaw/console).
@@ -62,6 +83,10 @@ const REFRESH_MS = 10 * 60 * 1000;
           @if (session(); as s) {
             <span class="manage-toolbar-copy"><small>권한 {{ scopeLabel(s.scopes) }} · OpenClaw {{ s.version }}</small></span>
           }
+          <label class="oc-view-label" for="oc-console-view">바로 가기</label>
+          <select id="oc-console-view" class="oc-view-select" [value]="view()" (change)="goView($any($event.target).value)" [disabled]="!session()">
+            @for (v of views; track v.id) { <option [value]="v.id" [selected]="v.id === view()">{{ v.label }}</option> }
+          </select>
           <button class="btn btn-sm btn-outline" [disabled]="opening()" (click)="open(selected(), true)">새로고침</button>
           <button class="btn btn-sm btn-outline" [disabled]="!session()" (click)="openWindow()">새 창으로 열기</button>
           <a class="btn btn-sm btn-link" routerLink="/manage/openclaw">RCC 관리 화면</a>
@@ -80,7 +105,7 @@ const REFRESH_MS = 10 * 60 * 1000;
           </div>
         }
       </div>
-      <p class="oc-console-note">시스템 에이전트는 읽기 전용(operator.read)으로, 내 게이트웨이는 대화 가능(operator.read · operator.write)으로 열립니다. 다른 사용자의 게이트웨이는 선택할 수 없습니다. 콘솔 열기는 감사 기록(agent.console.open)에 남습니다.</p>
+      <p class="oc-console-note">시스템 에이전트는 읽기 전용(operator.read)으로, 내 게이트웨이는 대화 가능(operator.read · operator.write)으로 열립니다. 다른 사용자의 게이트웨이는 선택할 수 없습니다. Settings의 저장 버튼(에이전트·설정 변경, operator.admin)은 거부되며 게이트웨이 설정은 시작할 때마다 RCC 정책으로 다시 씁니다. 모델·도구·스킬 변경은 <a routerLink="/manage/openclaw/llm">LLM · API 키</a>, <a routerLink="/manage/openclaw/system">시스템 에이전트</a>, <a routerLink="/manage/openclaw/skills">스킬 · 도구</a>에서 하면 agent_policy에 저장되어 재시작 후에도 유지됩니다. 콘솔 열기는 감사 기록(agent.console.open)에 남습니다.</p>
     </div>
   `,
   styles: [
@@ -90,10 +115,13 @@ const REFRESH_MS = 10 * 60 * 1000;
       .oc-console-toolbar { flex-wrap: wrap; }
       .oc-gw-switch { margin: 0 0.75rem 0 0; }
       .oc-gw-switch .btn { margin: 0; }
-      .oc-console-frame { flex: 1; display: flex; min-height: 36rem; height: calc(100vh - 15rem); border: 1px solid var(--os-hairline); background: var(--os-canvas, #fff); }
-      .oc-console-iframe { flex: 1; width: 100%; height: 100%; border: 0; display: block; }
+      .oc-console-frame { position: relative; flex: 1; display: flex; min-height: 36rem; height: calc(100vh - 15rem); border: 1px solid var(--os-hairline); background: var(--os-canvas, #fff); }
+      /* 절대 배치: 전역 iframe 규칙이나 flex 계산과 무관하게 프레임 영역을 꽉 채운다(기본 150px 방지). */
+      .oc-console-iframe { position: absolute; inset: 0; width: 100% !important; height: 100% !important; border: 0; display: block; }
       .oc-console-empty { flex: 1; display: flex; align-items: center; justify-content: center; gap: 0.5rem; color: var(--os-ink-muted); font-size: 0.8rem; }
       .oc-console-note { margin: 0.45rem 0 0; color: var(--os-ink-muted); font-size: 0.7rem; }
+      .oc-view-label { font-size: 0.7rem; color: var(--os-ink-muted); }
+      .oc-view-select { height: 1.5rem; font-size: 0.72rem; border: 1px solid var(--os-hairline); background: var(--os-canvas, #fff); color: var(--os-ink); padding: 0 0.3rem; }
     `,
   ],
 })
@@ -110,6 +138,8 @@ export class AdminOpenClawConsole {
   readonly opening = signal(false);
   readonly error = signal('');
   readonly frameUrl = signal<SafeResourceUrl | null>(null);
+  readonly views = CONSOLE_VIEWS;
+  readonly view = signal(viewPath(null));
   readonly gateways = computed(() => this.info()?.gateways ?? [
     { id: 'system' as const, label: 'RCC 시스템 에이전트', name: 'rcc-system-agent', state: 'unknown', scopes: [], path: CONSOLE_PATHS.system },
     { id: 'me' as const, label: '내 게이트웨이', name: '', state: 'unknown', scopes: [], path: CONSOLE_PATHS.me },
@@ -125,6 +155,7 @@ export class AdminOpenClawConsole {
 
   constructor() {
     const initial = this.route.snapshot.queryParamMap.get('gw') === 'me' ? 'me' : 'system';
+    this.view.set(viewPath(this.route.snapshot.queryParamMap.get('view')));
     this.selected.set(initial);
     inject(DestroyRef).onDestroy(() => this.stopTimer());
     void this.load(initial);
@@ -156,7 +187,7 @@ export class AdminOpenClawConsole {
     try {
       const s = await this.agent.consoleSession(gw);
       this.session.set(s);
-      this.frameUrl.set(this.sanitizer.bypassSecurityTrustResourceUrl(CONSOLE_PATHS[gw]));
+      this.frameUrl.set(this.sanitizer.bypassSecurityTrustResourceUrl(CONSOLE_PATHS[gw] + viewPath(this.view())));
       this.timer = setInterval(() => void this.refresh(gw), REFRESH_MS);
       this.agent.consoleInfo().then((i) => this.info.set(i)).catch(() => undefined);
     } catch (e) {
@@ -174,7 +205,15 @@ export class AdminOpenClawConsole {
   }
 
   openWindow(): void {
-    window.open(CONSOLE_PATHS[this.selected()], '_blank', 'noopener,noreferrer');
+    window.open(CONSOLE_PATHS[this.selected()] + viewPath(this.view()), '_blank', 'noopener,noreferrer');
+  }
+
+  /** 바로 가기: 허용 목록의 Control UI 경로로 iframe을 다시 연다. */
+  goView(view: string): void {
+    const next = viewPath(view);
+    this.view.set(next);
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { view: next === DEFAULT_VIEW ? null : next }, queryParamsHandling: 'merge', replaceUrl: true });
+    if (this.session()) this.frameUrl.set(this.sanitizer.bypassSecurityTrustResourceUrl(CONSOLE_PATHS[this.selected()] + next));
   }
 
   scopeLabel(scopes: string[]): string {

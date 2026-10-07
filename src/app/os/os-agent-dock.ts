@@ -31,7 +31,7 @@ import { OsAgentTranscript } from './os-agent-transcript';
     <div class="dk-grip" role="separator" aria-orientation="vertical" aria-label="패널 폭 조절" tabindex="0"
       [attr.aria-valuenow]="store.panelWidth()" [attr.aria-valuemin]="minWidth"
       (pointerdown)="startResize($event)" (keydown)="resizeKey($event)" (dblclick)="store.setWidth(420)"></div>
-    <header class="dk-head">
+    <div class="dk-head">
       <span class="dk-mark" aria-hidden="true">✦</span>
       <div class="dk-title">
         <strong>AI 에이전트</strong>
@@ -66,7 +66,7 @@ import { OsAgentTranscript } from './os-agent-transcript';
       <button type="button" class="dk-icon" (click)="store.panelOpen.set(false)" title="닫기 (Ctrl/⌘+J)" aria-label="AI 에이전트 패널 닫기">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
       </button>
-    </header>
+    </div>
 
     @if (agent.health(); as health) {
       @if (health.status === 'llm-key-missing') {
@@ -83,10 +83,10 @@ import { OsAgentTranscript } from './os-agent-transcript';
     <div class="dk-body" #body>
       <os-agent-transcript />
     </div>
-    <footer class="dk-foot">
+    <div class="dk-foot">
       <os-agent-composer [showContext]="true" placeholder="무엇이든 물어보세요… (Enter 보내기)" />
       <div class="dk-legal">읽기 전용 도구로 근거를 수집합니다 · 변경은 Gitea PR 제안(2인 승인)만</div>
-    </footer>
+    </div>
   `,
   styles: [`
     :host {

@@ -606,7 +606,7 @@ test('OpenClaw 콘솔: session ticket needs admin + AAL2, only system or own gat
   assert.equal((await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'alice' })).status, 400);
   const me = await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'me' });
   assert.equal(me.status, 200, me.text);
-  assert.match(me.headers['set-cookie'], /^rcc_oc_console_me=[^;]+; Path=\/api\/agent\/console\/me\/; Max-Age=900; HttpOnly; Secure; SameSite=Strict$/);
+  assert.match(me.headers['set-cookie'], /^rcc_oc_console_me=[^;]+; Path=\/api\/agent\/console\/me; Max-Age=900; HttpOnly; Secure; SameSite=Strict$/);
   assert.ok(!me.text.includes(me.headers['set-cookie'].split(';')[0].split('=')[1]), 'ticket only in the HttpOnly cookie');
   assert.deepEqual(me.json.scopes, ['operator.read', 'operator.write']);
   const ensuredMe = runtime.state.ensured.at(-1);

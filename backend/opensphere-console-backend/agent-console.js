@@ -43,7 +43,11 @@ const PASS_REQUEST_HEADERS = new Set([
 const DROP_RESPONSE_HEADERS = new Set(['x-frame-options', 'set-cookie', 'connection', 'keep-alive', 'transfer-encoding']);
 
 function cookieName(gateway) { return `rcc_oc_console_${gateway}`; }
-function cookiePath(gateway) { return `${PREFIX}/${gateway}/`; }
+// No trailing slash: the Control UI opens its WebSocket at the bare basePath
+// ("wss://host/api/agent/console/system"), and RFC 6265 path-match still keeps the
+// cookie away from siblings such as "/api/agent/console/systemX".
+function cookiePath(gateway) { return `${PREFIX}/${gateway}`; }
+function uiPath(gateway) { return `${PREFIX}/${gateway}/`; }
 
 /** Parse "/api/agent/console/<gw>[/rest]" -> { gateway, path } or null. */
 function parseConsolePath(rawUrl) {
@@ -114,7 +118,7 @@ function createConsoleProxy({
     return {
       cookie: `${cookieName(gateway)}=${value}; Path=${cookiePath(gateway)}; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Strict`,
       expiresAt: new Date(exp).toISOString(),
-      path: cookiePath(gateway),
+      path: uiPath(gateway),
     };
   }
 

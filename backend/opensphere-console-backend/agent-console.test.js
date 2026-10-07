@@ -152,7 +152,7 @@ test('HTTP: system console uses the system subject with a read-only scope cap', 
   const h = await harness();
   try {
     const { cookie } = h.proxy.issue({ sub: ADMIN, gateway: 'system', aal: 'aal2', perms: ['console.agent.admin'] });
-    assert.match(cookie, /Path=\/api\/agent\/console\/system\/; Max-Age=900; HttpOnly; Secure; SameSite=Strict/);
+    assert.match(cookie, /Path=\/api\/agent\/console\/system; Max-Age=900; HttpOnly; Secure; SameSite=Strict/);
     const r = await get(h.port, '/api/agent/console/system/', { cookie: cookie.split(';')[0] });
     assert.equal(r.status, 200);
     assert.equal(h.up.seen[0].headers['x-rcc-user'], 'rcc-system-agent');
@@ -165,6 +165,8 @@ test('WS: 101 with valid ticket + RCC origin; 401 without ticket; 403 for foreig
   try {
     const ok = await wsHandshake(h.port, '/api/agent/console/me/', { origin: ORIGIN, cookie: cookieFor(h.proxy) });
     assert.equal(ok.status, 101);
+    // The Control UI connects at the bare basePath (no trailing slash).
+    assert.equal((await wsHandshake(h.port, '/api/agent/console/me', { origin: ORIGIN, cookie: cookieFor(h.proxy) })).status, 101);
     const wsSeen = h.up.seen.find((s) => s.ws);
     assert.equal(wsSeen.headers['x-rcc-user'], ADMIN);
     assert.equal(wsSeen.headers['x-openclaw-scopes'], 'operator.read,operator.write');
@@ -174,7 +176,7 @@ test('WS: 101 with valid ticket + RCC origin; 401 without ticket; 403 for foreig
     assert.equal((await wsHandshake(h.port, '/api/agent/console/me/', { origin: 'https://evil.example', cookie: cookieFor(h.proxy) })).status, 403);
     assert.equal((await wsHandshake(h.port, '/api/agent/console/me/', { cookie: cookieFor(h.proxy) })).status, 403);
     assert.equal((await wsHandshake(h.port, '/api/agent/console/me/', { origin: ORIGIN, cookie: cookieFor(h.proxy, { aal: 'aal1' }) })).status, 403);
-    assert.equal(h.up.seen.filter((s) => s.ws).length, 1);
+    assert.equal(h.up.seen.filter((s) => s.ws).length, 2); // only the two authorized handshakes reached upstream
   } finally { h.close(); }
 });
 

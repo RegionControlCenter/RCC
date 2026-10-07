@@ -37,7 +37,7 @@ export interface AgentPageContext {
 
 export const DOCK_MIN_WIDTH = 340;
 export const DOCK_MAX_WIDTH = 920;
-export const DOCK_DEFAULT_WIDTH = 420;
+export const DOCK_DEFAULT_WIDTH = 400;
 
 /** 화면 경로에 맞는 추천 질문(빈 대화 상태의 칩). */
 export function suggestionsFor(path: string): string[] {
