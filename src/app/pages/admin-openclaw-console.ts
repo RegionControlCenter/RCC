@@ -14,8 +14,9 @@ const CONSOLE_PATHS: Record<AgentConsoleGatewayId, string> = {
 const REFRESH_MS = 10 * 60 * 1000;
 /**
  * Control UI 바로 가기(고정 허용 목록). 경로는 Control UI basePath 아래 상대 경로다.
- * settings/agents 읽기는 operator.read(agents.list · agents.files.get · config.get · models.list)로 동작하고,
- * 저장(agents.update · agents.files.set · config.*)은 operator.admin이라 RCC가 막는다.
+ * 시스템 게이트웨이는 네이티브 설정 앱 전체(왼쪽 설정 메뉴 포함)를 편집 가능 상태로 연다:
+ * WebSocket에 operator.admin이 붙지만 모든 요청 프레임이 RCC 정책(agent-console-policy.js)을
+ * 통과해야 하며, 잠긴 항목(모델·도구·게이트웨이 인증·MCP·플러그인·채널·업데이트 등)은 거부된다.
  */
 export const CONSOLE_VIEWS: ReadonlyArray<{ id: string; label: string }> = [
   { id: 'settings/agents', label: 'Settings → Agents' },
@@ -30,6 +31,13 @@ export const CONSOLE_VIEWS: ReadonlyArray<{ id: string; label: string }> = [
   { id: 'settings/about', label: 'Settings → About' },
 ];
 const DEFAULT_VIEW = 'settings/agents';
+/** Control UI는 localStorage 'openclaw.i18n.locale'로 언어를 고른다(same-origin이라 RCC가 기본값을 둘 수 있다). */
+const CONTROL_UI_LOCALE_KEY = 'openclaw.i18n.locale';
+export function ensureKoreanControlUiLocale(storage: Pick<Storage, 'getItem' | 'setItem'> | null = typeof localStorage === 'undefined' ? null : localStorage): void {
+  try {
+    if (storage && !storage.getItem(CONTROL_UI_LOCALE_KEY)) storage.setItem(CONTROL_UI_LOCALE_KEY, 'ko');
+  } catch { /* storage unavailable: Control UI falls back to the browser language */ }
+}
 function viewPath(view: string | null | undefined): string {
   return CONSOLE_VIEWS.some((v) => v.id === view) ? String(view) : DEFAULT_VIEW;
 }
@@ -51,7 +59,7 @@ function viewPath(view: string | null | undefined): string {
   template: `
     <div class="os-page oc-console-page">
       <os-page-header title="OpenClaw 콘솔" tag="OpenClaw 관리">
-        <p>OpenClaw 게이트웨이에 내장된 Control UI를 RCC 안에서 엽니다. RCC 백엔드가 세션·권한·MFA를 확인한 뒤 프록시하며, 실행·터미널·플러그인 설치·채널 연결·설정 변경은 게이트웨이 정책으로 막혀 있습니다.</p>
+        <p>OpenClaw 게이트웨이에 내장된 설정 앱(Control UI)을 RCC 안에서 그대로 열고 편집합니다. RCC 백엔드가 세션·권한·MFA를 확인한 뒤 프록시하고, 저장 요청마다 RCC 정책을 적용합니다. 실행·터미널·플러그인 설치·채널 연결·업데이트·게이트웨이 인증·MCP 설정은 잠겨 있습니다.</p>
       </os-page-header>
 
       @if (auth.assurance() !== 'aal2' && (info()?.aal2Required ?? true)) {
@@ -105,7 +113,7 @@ function viewPath(view: string | null | undefined): string {
           </div>
         }
       </div>
-      <p class="oc-console-note">시스템 에이전트는 읽기 전용(operator.read)으로, 내 게이트웨이는 대화 가능(operator.read · operator.write)으로 열립니다. 다른 사용자의 게이트웨이는 선택할 수 없습니다. Settings의 저장 버튼(에이전트·설정 변경, operator.admin)은 거부되며 게이트웨이 설정은 시작할 때마다 RCC 정책으로 다시 씁니다. 모델·도구·스킬 변경은 <a routerLink="/manage/openclaw/llm">LLM · API 키</a>, <a routerLink="/manage/openclaw/system">시스템 에이전트</a>, <a routerLink="/manage/openclaw/skills">스킬 · 도구</a>에서 하면 agent_policy에 저장되어 재시작 후에도 유지됩니다. 콘솔 열기는 감사 기록(agent.console.open)에 남습니다.</p>
+      <p class="oc-console-note">RCC 시스템 에이전트는 편집 가능(설정 저장 포함)으로, 내 게이트웨이는 대화 가능(operator.read · operator.write)으로 열립니다. 다른 사용자의 게이트웨이는 선택할 수 없습니다. 편집할 수 있는 항목: 에이전트 표시 이름·이모지·아바타, 생각 수준 등 에이전트 기본값, 페르소나 파일(SOUL · IDENTITY · USER · TOOLS · MEMORY.md), 메모리·UI 설정. 저장한 값은 시스템 게이트웨이 볼륨(PVC)에 남고 변경마다 Supabase 감사(agent_config_revision: 누가·언제·변경 내용, 비밀값 가림)에 기록되며, 사용자별 게이트웨이가 이 기본값을 이어받습니다. 잠긴 항목(모델·LLM 키·도구·보안 정책·게이트웨이 인증·MCP·플러그인·채널·업데이트·자동화)은 저장이 거부되고 시작할 때마다 RCC 값으로 되돌립니다. 모델·키는 <a routerLink="/manage/openclaw/llm">LLM · API 키</a>, 도구·스킬은 <a routerLink="/manage/openclaw/skills">스킬 · 도구</a>에서 바꿉니다. 클러스터 변경은 여전히 propose_change PR과 2인 승인으로만 가능합니다.</p>
     </div>
   `,
   styles: [
@@ -157,6 +165,7 @@ export class AdminOpenClawConsole {
     const initial = this.route.snapshot.queryParamMap.get('gw') === 'me' ? 'me' : 'system';
     this.view.set(viewPath(this.route.snapshot.queryParamMap.get('view')));
     this.selected.set(initial);
+    ensureKoreanControlUiLocale();
     inject(DestroyRef).onDestroy(() => this.stopTimer());
     void this.load(initial);
   }
@@ -217,6 +226,7 @@ export class AdminOpenClawConsole {
   }
 
   scopeLabel(scopes: string[]): string {
+    if (scopes.includes('operator.admin')) return '편집 가능(RCC 정책 적용)';
     return scopes.includes('operator.write') ? '대화 가능' : '읽기 전용';
   }
 

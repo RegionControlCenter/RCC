@@ -23,6 +23,7 @@
 const http = require('node:http');
 const net = require('node:net');
 const { createHmac, timingSafeEqual } = require('node:crypto');
+const { relayWithPolicy } = require('./agent-console-ws');
 
 const PREFIX = '/api/agent/console';
 const GATEWAYS = Object.freeze(['system', 'me']);
@@ -101,7 +102,12 @@ function b64url(buf) { return Buffer.from(buf).toString('base64url'); }
 function createConsoleProxy({
   key,
   publicOrigin,
-  resolveTarget, // (gateway, ticket) -> { url, subject, scopes } | null
+  // (gateway, ticket) -> { url, subject, scopes, wsScopes?, policy? } | null
+  // wsScopes: scope ceiling for the WebSocket only (HTTP keeps `scopes`).
+  // policy: true = every WebSocket frame passes agent-console-policy (required
+  // whenever wsScopes contains operator.admin).
+  resolveTarget,
+  onConsoleEvent = () => undefined, // ({ gateway, ticket, kind, method, ... }) policy/audit events
   can = () => false, // (ticket, perm) -> boolean, re-evaluated per request
   requireAal2 = true,
   forwardedFor = '192.0.2.1',
@@ -157,7 +163,7 @@ function createConsoleProxy({
     return t;
   }
 
-  function upstreamHeaders(req, target) {
+  function upstreamHeaders(req, target, scopes = target.scopes) {
     const headers = {};
     for (const [k, v] of Object.entries(req.headers)) {
       if (PASS_REQUEST_HEADERS.has(k.toLowerCase())) headers[k.toLowerCase()] = v;
@@ -168,7 +174,7 @@ function createConsoleProxy({
     headers['x-forwarded-proto'] = 'https';
     headers['x-forwarded-host'] = publicHost;
     headers['x-forwarded-for'] = forwardedFor;
-    headers['x-openclaw-scopes'] = target.scopes.join(',');
+    headers['x-openclaw-scopes'] = scopes.join(',');
     return headers;
   }
 
@@ -254,10 +260,17 @@ function createConsoleProxy({
       if (req.headers.origin !== origin) throw { code: 403, msg: 'origin not allowed' };
       const ticket = verify(req, parsed.gateway);
       const t = await target(parsed.gateway, ticket);
+      const wsScopes = Array.isArray(t.wsScopes) ? t.wsScopes : t.scopes;
+      if (wsScopes.includes('operator.admin') && !t.policy) throw { code: 500, msg: 'admin console requires the RCC frame policy' };
       const u = new URL(t.url);
-      const headers = upstreamHeaders(req, t);
+      const headers = upstreamHeaders(req, t, wsScopes);
       headers.connection = 'Upgrade';
       headers.upgrade = 'websocket';
+      // The policy relay parses frames, so no compression extension may be negotiated.
+      if (t.policy) delete headers['sec-websocket-extensions'];
+      const clientBuffered = [];
+      const bufferClient = (chunk) => clientBuffered.push(chunk);
+      if (t.policy) socket.on('data', bufferClient);
       const up = netConnect({ host: u.hostname, port: Number(u.port || 80) });
       up.on('error', (error) => {
         log({ level: 'warn', msg: 'console ws upstream error', gateway: parsed.gateway, error: error?.code || String(error) });
@@ -267,11 +280,43 @@ function createConsoleProxy({
         let raw = `GET ${parsed.path} HTTP/1.1\r\n`;
         for (const [k, v] of Object.entries(headers)) raw += `${k}: ${Array.isArray(v) ? v.join(', ') : v}\r\n`;
         up.write(`${raw}\r\n`);
-        if (head && head.length) up.write(head);
-        up.pipe(socket);
-        socket.pipe(up);
-        socket.on('close', () => up.destroy());
-        up.on('close', () => socket.destroy());
+        if (head && head.length) (t.policy ? clientBuffered.unshift(Buffer.from(head)) : up.write(head));
+        if (!t.policy) {
+          up.pipe(socket);
+          socket.pipe(up);
+          socket.on('close', () => up.destroy());
+          up.on('close', () => socket.destroy());
+          return;
+        }
+        // Policy mode: forward the HTTP 101 response, then relay frames.
+        let pre = Buffer.alloc(0);
+        const onHead = (chunk) => {
+          pre = Buffer.concat([pre, chunk]);
+          const end = pre.indexOf('\r\n\r\n');
+          if (end < 0) { if (pre.length > 16384) { up.destroy(); socket.destroy(); } return; }
+          up.removeListener('data', onHead);
+          const headText = pre.subarray(0, end + 4);
+          const rest = pre.subarray(end + 4);
+          socket.write(headText);
+          if (!/^HTTP\/1\.1 101 /.test(headText.toString('latin1'))) {
+            if (rest.length) socket.write(rest);
+            up.pipe(socket);
+            up.on('close', () => socket.destroy());
+            return;
+          }
+          socket.removeListener('data', bufferClient);
+          relayWithPolicy({
+            client: socket,
+            upstream: up,
+            clientBuffered,
+            upstreamBuffered: rest.length ? [rest] : [],
+            log,
+            onEvent: (event) => {
+              try { onConsoleEvent({ gateway: parsed.gateway, ticket, ...event }); } catch { /* audit is best effort */ }
+            },
+          });
+        };
+        up.on('data', onHead);
       });
     } catch (error) {
       reject(socket, Number.isInteger(error?.code) ? error.code : 500, error?.msg || 'console proxy failed');

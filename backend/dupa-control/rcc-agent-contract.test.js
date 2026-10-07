@@ -514,8 +514,55 @@ test('OpenClaw 콘솔: native Control UI only behind the RCC proxy path, capped 
   assert.equal(me.channels, undefined);
   for (const d of ['exec', 'process', 'browser', 'cron', 'gateway']) assert.ok(me.tools.deny.includes(d), `tool ${d} stays denied`);
   assert.deepEqual(ui('system', ['operator.read']).gateway.auth.trustedProxy.deviceAutoApprove.scopes, ['operator.read']);
+  // editable system console: admin only for the system gateway, never pairing/approvals
+  const sys = ui('system', ['operator.read', 'operator.write', 'operator.admin', 'operator.pairing', 'operator.approvals']);
+  assert.deepEqual(sys.gateway.auth.trustedProxy.deviceAutoApprove.scopes, ['operator.read', 'operator.write', 'operator.admin']);
+  assert.equal(sys.gateway.reload.mode, 'hybrid', 'console saves are applied');
+  assert.equal(sys.gateway.terminal.enabled, false);
   assert.throws(() => ui('oc-0123456789ab', ['operator.read']), 'no console path for another user gateway');
   assert.throws(() => buildOpenClawConfig({ subject: SUB, trustedProxyCidrs: '10.42.0.0/16', mcpUrl: 'x', controlUi: { basePath: '/api/agent/console/me', allowedOrigin: 'http://rcc.cc1.opl.io.kr', scopes: ['operator.read'] } }));
+});
+
+test('OpenClaw 콘솔 편집: frame policy on the admin WebSocket, PVC home merged at start, audited revisions, locked keys', () => {
+  const { buildRuntimeManifests } = require('../opensphere-console-backend/agent-openclaw');
+  const pol = require('../opensphere-console-backend/agent-console-policy');
+  const api = read('backend/opensphere-console-backend/agent-api.js');
+  assert.match(api, /system: \{ url: runtime\.serviceUrl\(SYSTEM_HASH\), subject: SYSTEM_SUBJECT, scopes: CONSOLE_HTTP_SCOPES\.system, wsScopes: CONSOLE_SCOPES\.system, policy: true \}|scopes: CONSOLE_HTTP_SCOPES\.system, wsScopes: CONSOLE_SCOPES\.system, policy: true/);
+  assert.match(api, /me: Object\.freeze\(\['operator\.read', 'operator\.write'\]\)/, 'own gateway never gets admin');
+  assert.match(api, /restRequest\('agent_config_revision', \{ method: 'POST'/);
+  const proxy = read('backend/opensphere-console-backend/agent-console.js');
+  assert.match(proxy, /admin console requires the RCC frame policy/);
+  assert.match(proxy, /delete headers\['sec-websocket-extensions'\]/);
+  for (const m of ['plugins.install', 'update.run', 'channels.start', 'exec.approvals.set', 'terminal.open', 'secrets.store.set', 'device.pair.approve', 'gateway.restart.request']) {
+    assert.equal(pol.isMethodAllowed(m), false, m);
+  }
+  for (const p of ['gateway.auth.mode', 'gateway.auth.trustedProxy.allowUsers', 'mcp.servers.rccops.url', 'tools.deny', 'plugins.installs', 'channels.telegram', 'update.auto.enabled', 'agents.defaults.model.primary', 'models.providers.rcc.apiKey']) {
+    assert.equal(pol.isEditablePath(p), false, p);
+  }
+  const hash = userHash(SUB);
+  const sysM = buildRuntimeManifests({ namespace: 'polyon-rcc-agent', subject: SUB, hash, config: config(), mcpToken: mcpTokenFor('k'.repeat(40), hash), persistentHome: { claimName: 'rcc-system-agent-home', size: '2Gi' } });
+  assert.equal(sysM.pvc.kind, 'PersistentVolumeClaim');
+  assert.equal(sysM.pvc.metadata.labels['app.kubernetes.io/managed-by'], 'polyon-rcc-backend');
+  const spec = sysM.deployment.spec.template.spec;
+  assert.deepEqual(spec.volumes.find((v) => v.name === 'home'), { name: 'home', persistentVolumeClaim: { claimName: 'rcc-system-agent-home' } });
+  assert.match(spec.initContainers[0].command[2], /const enforce=function enforceConfig/, 'persisted config is merged, not overwritten');
+  assert.ok(sysM.configMap.data['rcc-policy.json'].includes('sensitiveKey'));
+  const runtimeSrc = read('backend/opensphere-console-backend/agent-runtime.js');
+  assert.match(runtimeSrc, /persistentvolumeclaims/);
+  assert.doesNotMatch(runtimeSrc, /'DELETE', `\$\{nsBase\}\/persistentvolumeclaims/, 'the backend never deletes the system home volume');
+  const role = agentDocs.find((d) => d.kind === 'Role' && d.metadata.name === 'polyon-agent-controller');
+  const pvcRule = role.rules.find((r) => r.resources.includes('persistentvolumeclaims'));
+  assert.deepEqual(pvcRule.verbs, ['get', 'create']);
+  const sql = read('backend/supabase/migrations/0037_rcc_agent_console_config.sql');
+  assert.match(sql, /CREATE TABLE IF NOT EXISTS console\.agent_config_revision/);
+  assert.match(sql, /ENABLE ROW LEVEL SECURITY/);
+  assert.match(sql, /GRANT SELECT, INSERT ON console\.agent_config_revision TO opensphere_console_backend;/, 'append-only audit');
+  assert.match(read('deploy/rcc/deploy-cc1.sh'), /0037_rcc_agent_console_config\.sql/);
+  const docker = read('backend/opensphere-console-backend/Dockerfile');
+  for (const f of ['agent-console-ws.js', 'agent-console-policy.js', 'agent-console-methods.js']) assert.match(docker, new RegExp(f.replace('.', '\\.')), f);
+  const page = read('src/app/pages/admin-openclaw-console.ts');
+  assert.match(page, /'openclaw\.i18n\.locale'/, 'Control UI defaults to Korean');
+  assert.match(page, /ensureKoreanControlUiLocale\(\);/);
 });
 
 test('OpenClaw 콘솔: nginx WS upgrade + no frame-ancestors none on the console path only; backend upgrade handler; netpol', () => {

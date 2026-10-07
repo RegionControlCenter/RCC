@@ -99,7 +99,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
                   <div><span>허용 도구</span><strong>{{ o.policy.enabledTools.length }}개</strong><a routerLink="/manage/openclaw/skills">스킬 · 도구</a></div>
                   <div><span>에이전트 사용</span><strong>{{ o.policy.enabled ? '사용' : '비활성' }}</strong><a routerLink="/manage/openclaw/retention">보존 정책</a></div>
                   <div><span>쓰기 경로</span><strong>Gitea 변경 통제 PR (2인 승인)</strong><a routerLink="/manage/change-control">변경 통제</a></div>
-                  <div><span>Control UI</span><strong>RCC 콘솔(인증 프록시, 저장 불가)</strong><a routerLink="/manage/openclaw/console">OpenClaw 콘솔</a></div>
+                  <div><span>Control UI</span><strong>RCC 콘솔(인증 프록시, 시스템 에이전트 편집 가능 · 잠긴 항목 제외)</strong><a routerLink="/manage/openclaw/console">OpenClaw 콘솔</a></div>
                   <div><span>터미널 · 플러그인 · exec</span><strong>비활성</strong><span class="oc-muted">게이트웨이 설정에서 차단</span></div>
                 </div>
               </section>

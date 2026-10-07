@@ -625,10 +625,16 @@ test('OpenClaw 콘솔: session ticket needs admin + AAL2, only system or own gat
   rest.tables.agent_policy[0].system_enabled = true;
   const sys = await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'system' });
   assert.equal(sys.status, 200, sys.text);
-  assert.deepEqual(sys.json.scopes, ['operator.read']);
+  // System console = editable native settings app: operator.admin on the WebSocket only,
+  // behind the RCC frame policy; persistent home (PVC) for the edited settings.
+  assert.deepEqual(sys.json.scopes, ['operator.read', 'operator.write', 'operator.admin']);
   const ensuredSys = runtime.state.ensured.at(-1);
   assert.equal(ensuredSys.config.gateway.controlUi.basePath, '/api/agent/console/system');
-  assert.deepEqual(ensuredSys.config.gateway.auth.trustedProxy.deviceAutoApprove.scopes, ['operator.read']);
+  assert.deepEqual(ensuredSys.config.gateway.auth.trustedProxy.deviceAutoApprove.scopes, ['operator.read', 'operator.write', 'operator.admin']);
+  assert.equal(ensuredSys.config.gateway.reload.mode, 'hybrid', 'console saves are applied');
+  assert.deepEqual(ensuredSys.persistentHome, { claimName: 'rcc-system-agent-home', size: '2Gi' });
+  assert.equal(ensuredMe.persistentHome, null, 'per-user gateways stay on an emptyDir');
+  assert.equal(ensuredMe.config.gateway.reload.mode, 'off');
   const opens = rest.tables.agent_audit_event.filter((e) => e.action === 'agent.console.open');
   assert.equal(opens.length, 2);
   assert.equal(opens[0].actor_id, ADMIN.sub);

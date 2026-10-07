@@ -116,6 +116,11 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list"]
+  # Persistent home of the RCC system gateway (rcc-system-agent-home): created
+  # once, never deleted or resized by the backend (editable console settings).
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "create"]
   # Admin gateway tab: masked recent gateway logs (read only, this namespace only;
   # no pods/exec, pods/attach or pods/portforward).
   - apiGroups: [""]

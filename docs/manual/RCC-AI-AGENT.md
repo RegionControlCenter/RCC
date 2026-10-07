@@ -155,7 +155,7 @@ rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
 | 화면 | 경로 | 내용 |
 |---|---|---|
 | 개요 | `/manage/openclaw` | 에이전트 플레인 상태, LLM, 게이트웨이, 시스템 점검 요약 |
-| OpenClaw 콘솔 | `/manage/openclaw/console` | OpenClaw Control UI 원본을 RCC 안(iframe)에서 엽니다. 게이트웨이: RCC 시스템 에이전트(기본, 읽기 전용) · 내 게이트웨이. 바로 가기: Settings → Agents(기본) · Chat · Sessions · Usage · Activity · Skills · Models · MCP · Logs · About |
+| OpenClaw 콘솔 | `/manage/openclaw/console` | OpenClaw 설정 앱(Control UI) 원본을 왼쪽 설정 메뉴까지 RCC 안(iframe)에서 열고 편집합니다(기본 화면 settings/agents, 한국어). 게이트웨이: RCC 시스템 에이전트(기본, 편집 가능) · 내 게이트웨이. 바로 가기: Settings → Agents(기본) · Chat · Sessions · Usage · Activity · Skills · Models · MCP · Logs · About |
 | LLM · API 키 | `/manage/openclaw/llm` | 공급자·모델 저장(1단계) → API 키 저장(2단계, 쓰기 전용·지문만 표시) |
 | 게이트웨이(사용자별) | `/manage/openclaw/gateways` | 사용자별 OpenClaw 게이트웨이 상태, 상세·로그, 시작/중지/재시작 |
 | 시스템 에이전트 | `/manage/openclaw/system` | 점검 주기, 지금 점검, 점검 보고서(보고서에서 "AI에게 물어보기") |
@@ -178,8 +178,24 @@ rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
 
 * 브라우저는 게이트웨이(18789)에 직접 닿지 않습니다. `/api/agent/console/<system|me>/` 아래의 HTTP·WebSocket을 RCC 백엔드가 매 요청마다 확인한 뒤 프록시합니다: RCC 세션 → `console.agent.admin` 권한 → MFA(AAL2) → 게이트웨이 일치. 확인은 15분짜리 서명 쿠키(HttpOnly·Secure·SameSite=Strict, 콘솔 경로 한정)로 하며, 화면이 10분마다 갱신합니다. 쿠키가 없거나 틀리면 401, 권한·MFA·게이트웨이·Origin이 맞지 않으면 403입니다. 콘솔 열기는 감사 로그(`agent.console.open`)에 남습니다.
 * 콘솔 경로만 `frame-ancestors 'self'`이고, NetworkPolicy상 게이트웨이 18789에는 RCC 백엔드만 닿습니다.
-* 시스템 게이트웨이는 `operator.read`만, 내 게이트웨이는 `operator.read`+`operator.write`만 받습니다. `operator.admin`은 어떤 경우에도 주지 않습니다.
-* **Settings → Agents**: 에이전트 목록·ID·작업 공간·모델·도구·스킬을 읽을 수 있습니다. 저장(`agents.update`, `config.*`)은 `operator.admin`이 필요하므로 거부됩니다. 게이트웨이 설정은 시작할 때마다 RCC가 덮어쓰고(reload off) 런타임 변경은 유지되지 않기 때문입니다. 모델·도구·스킬 변경은 RCC 화면(LLM · API 키, 시스템 에이전트, 스킬 · 도구)에서 하며, `agent_policy`에 저장되어 재시작 후에도 유지되고 시스템 게이트웨이에는 1분 안에 다시 적용됩니다.
+* 시스템 게이트웨이: WebSocket만 `operator.read`+`operator.write`+`operator.admin`(HTTP는 `operator.read`). 내 게이트웨이: `operator.read`+`operator.write`. `operator.pairing`·`operator.approvals`는 어떤 경우에도 주지 않습니다. 시스템 콘솔의 `operator.admin`은 아래 "OpenClaw 콘솔 편집"의 프레임 정책을 반드시 거칩니다(정책 없이 admin을 요청하면 프록시가 연결을 거부).
 * exec·terminal·플러그인 설치/업데이트·채널 연결은 게이트웨이 설정(tools deny, terminal off)으로 막혀 있어 콘솔에서도 동작하지 않습니다.
 * 시스템 게이트웨이의 세션은 RCC 시스템 점검 세션뿐입니다. 사용자 대화는 각자의 게이트웨이에만 있으므로 콘솔에서 다른 사용자의 대화는 보이지 않습니다.
 * 남은 위험: 같은 출처(same-origin) iframe이라 OpenClaw UI 코드가 RCC 탭의 sessionStorage에 접근할 수 있습니다. OpenClaw 이미지는 digest로 고정되어 있고 OpenClaw 자체 CSP가 엄격하다는 점이 완화 근거입니다.
+
+## OpenClaw 콘솔 편집 (시스템 게이트웨이)
+
+**단일 진실 공급원**: "RCC 잠금 값 + 영속 설정 위에 덧씌우기"입니다.
+
+| 구분 | 어디에 저장 | 누가 바꾸나 |
+| --- | --- | --- |
+| 잠긴 값: 게이트웨이 인증·trusted-proxy·Control UI 경로, MCP 대상·토큰, 도구 허용/거부·exec·elevated·샌드박스, 플러그인, 채널, 업데이트, cron·heartbeat(자동화), secrets, LLM 제공자·모델(`models.providers`, `agents.*.model*`), 세션 보관, 로깅, env | RCC가 매번 생성(`agent_policy` + LLM 키는 K8s Secret `polyon-agent-llm` → SecretRef `RCC_LLM_API_KEY`) | RCC 화면(LLM · API 키, 스킬 · 도구, 시스템 에이전트)만 |
+| 편집 가능: `agents.*`(표시 이름·이모지·아바타·생각 수준·스킬 허용 목록·메모리 설정 등, 위 잠금 제외), `ui.*`, `messages.*`, `skills.entries.*.enabled`, 페르소나 파일 SOUL · IDENTITY · USER · TOOLS · MEMORY.md | 시스템 게이트웨이 PVC `rcc-system-agent-home`의 `openclaw.json`·workspace | OpenClaw 콘솔(설정 앱) |
+| 감사·복구·상속 | Supabase `console.agent_config_revision`(추가 전용: 누가·언제·메서드·변경 경로·diff·결과 스냅샷, 비밀값 가림) + `agent_audit_event`(`agent.console.config.ok/denied/failed`) | 자동 |
+
+* **프레임 정책**(`agent-console-policy.js`, `agent-console-ws.js`): 브라우저→게이트웨이 요청 프레임을 RCC 백엔드가 모두 검사합니다. 허용: 읽기·쓰기 메서드, `config.set/patch/apply`(바뀐 경로가 모두 편집 가능일 때만, 에이전트 추가·삭제 불가), `agents.update`(이름·이모지·아바타만), `agents.files.set`(페르소나 파일만, AGENTS.md는 RCC 관리), `skills.update`(켜기/끄기만). 거부: 플러그인 설치·삭제·활성화, `update.run`, 채널 시작·로그인, exec 승인 설정, 터미널, secrets, 마법사·설정 에이전트, cron 추가·실행, 기기 페어링, 게이트웨이 재시작/중지, 직접 도구·노드 호출, 알 수 없는(플러그인) 메서드. 거부된 요청은 게이트웨이에 닿지 않고 RCC가 `RCC 정책: …` 오류로 답하며 `denied` 감사가 남습니다. hello-ok의 메서드 목록도 같은 규칙으로 걸러 UI가 해당 버튼을 숨깁니다. 압축 확장(permessage-deflate)은 협상하지 않습니다.
+* **영속성**: 시스템 게이트웨이 home은 PVC입니다. init 컨테이너는 openclaw.json을 덮어쓰지 않고, 저장된 파일에서 편집 가능 경로만 가져와 RCC가 생성한 설정 위에 얹습니다(`enforceConfig`, 프록시와 같은 규칙; 직전 파일은 `openclaw.json.rcc-prev`). 그래서 잠긴 값을 파일에서 직접 바꿔도 다음 시작 때 RCC 값으로 돌아옵니다. AGENTS.md는 항상 다시 씁니다. 저장은 `gateway.reload.mode: hybrid`로 즉시 적용됩니다(사용자별 게이트웨이는 계속 off). PVC는 백엔드가 만들기만 하고 지우지 않습니다(RBAC get/create).
+* **사용자별 게이트웨이 상속**: 새로 시작(또는 설정 digest가 바뀌어 재시작)할 때 최신 시스템 스냅샷의 편집 가능한 `agents.*`(생각 수준·이름·스킬 등)와 페르소나 파일을 이어받습니다. 모델은 같은 RCC LLM 설정을 쓰고, 작업 공간·도구·보안 키는 사용자 게이트웨이 값이 유지됩니다.
+* **클러스터 변경**: 그대로 `propose_change` → Gitea PR → 2인 승인만 가능합니다. 콘솔 편집으로 도구 허용 목록이나 MCP 대상을 바꿀 수 없습니다.
+* **복구**: PVC가 없어지면 RCC 기본값으로 다시 시작합니다. 필요하면 `agent_config_revision`의 마지막 `config_snapshot`(편집 가능한 값)을 콘솔에서 다시 저장해 복원합니다.
+* 남은 위험: 시스템 콘솔에서 시스템 에이전트와 대화하면 그 세션은 PVC에 남습니다(세션 보관 정책 `pruneAfter` 적용). `operator.admin` 메서드 표는 OpenClaw 2026.9.8 기준(`agent-console-methods.js`)이며 버전을 올리면 다시 생성해야 합니다.

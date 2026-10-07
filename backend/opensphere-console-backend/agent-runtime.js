@@ -112,7 +112,7 @@ function createAgentRuntimeController({
   }
 
   /** Create or update the user's runtime and scale it to one replica. */
-  async function ensure({ subject, hash, image, config, llmRevision, mcpToken, resources, skillsPack = null, skills = null, wait = true }) {
+  async function ensure({ subject, hash, image, config, llmRevision, mcpToken, resources, skillsPack = null, skills = null, persistentHome = null, personaFiles = null, wait = true }) {
     // Skills pack: one shared, read-only ConfigMap; each gateway mounts only
     // the skills the administrator enabled (items) and its allowlist matches.
     let skillsMount = skillsPack && Array.isArray(skills)
@@ -121,7 +121,19 @@ function createAgentRuntimeController({
     if (skillsMount && skillsMount.items.length === 0) skillsMount = null;
     if (skillsMount) await apply(`${nsBase}/configmaps`, skillsConfigMap(namespace, skillsPack, { [LABEL_MANAGED]: MANAGED_BY }));
     const skillDocs = skillsMount ? skillsPack.skills.filter((s) => skillsMount.items.includes(s.name)) : [];
-    const manifests = buildRuntimeManifests({ namespace, subject, hash, image, config, llmRevision, llmSecretName, mcpToken, resources, replicas: 1, skillsMount, skillDocs });
+    const manifests = buildRuntimeManifests({ namespace, subject, hash, image, config, llmRevision, llmSecretName, mcpToken, resources, replicas: 1, skillsMount, skillDocs, persistentHome, personaFiles });
+    // Persistent home (system gateway): create once; never resized or deleted here.
+    if (manifests.pvc) {
+      const existing = await call('GET', `${nsBase}/persistentvolumeclaims/${manifests.pvc.metadata.name}`);
+      if (existing.status === 404) {
+        const created = await call('POST', `${nsBase}/persistentvolumeclaims`, manifests.pvc, 'application/json');
+        if (!created.ok && created.status !== 409) throw { code: 502, msg: `agent runtime volume create failed (${created.status})` };
+      } else if (!existing.ok) {
+        throw { code: 502, msg: `agent runtime volume lookup failed (${existing.status})` };
+      } else if (existing.body?.metadata?.labels?.[LABEL_MANAGED] !== MANAGED_BY) {
+        throw { code: 409, msg: 'agent runtime volume is not owned by the RCC backend' };
+      }
+    }
     await apply(`${nsBase}/secrets`, manifests.secret);
     await apply(`${nsBase}/configmaps`, manifests.configMap);
     await apply(`${nsBase}/services`, manifests.service);

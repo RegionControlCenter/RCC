@@ -27,6 +27,7 @@
  */
 
 const { createHash, createHmac } = require('crypto');
+const consolePolicy = require('./agent-console-policy');
 
 const OPENCLAW_VERSION = '2026.9.8';
 // linux/arm64 platform manifest of ghcr.io/openclaw/openclaw:2026.9.8-slim
@@ -225,9 +226,16 @@ function buildAgentsMd(skillDocs = []) {
  */
 const CONSOLE_PATH_PREFIX = '/api/agent/console';
 const CONSOLE_GATEWAYS = Object.freeze(['system', 'me']);
-// Scopes a Control UI browser may ever hold. operator.admin, operator.pairing,
-// operator.approvals and operator.talk.secrets are never in this list.
+// Scopes a Control UI browser may ever hold. operator.pairing, operator.approvals
+// and operator.talk.secrets are never granted. operator.admin exists only for
+// the RCC system gateway, whose console WebSocket passes the RCC frame policy
+// (agent-console-policy.js) in the backend proxy: config writes limited to
+// editable paths, no plugin install/update/channels/exec approvals/terminal.
 const CONSOLE_SCOPE_CEILING = Object.freeze(['operator.read', 'operator.write']);
+const CONSOLE_SCOPE_CEILINGS = Object.freeze({
+  system: Object.freeze(['operator.read', 'operator.write', 'operator.admin']),
+  me: CONSOLE_SCOPE_CEILING,
+});
 
 function consoleBasePath(gateway) {
   if (!CONSOLE_GATEWAYS.includes(gateway)) throw { code: 400, msg: 'unknown console gateway' };
@@ -239,9 +247,11 @@ function normalizeControlUi({ basePath, allowedOrigin, scopes }) {
   let origin;
   try { origin = new URL(String(allowedOrigin)); } catch { throw { code: 400, msg: 'controlUi.allowedOrigin must be an https origin' }; }
   if (origin.protocol !== 'https:' || origin.pathname !== '/' || origin.search || origin.username) throw { code: 400, msg: 'controlUi.allowedOrigin must be an https origin' };
-  const list = (Array.isArray(scopes) ? scopes : []).filter((s) => CONSOLE_SCOPE_CEILING.includes(s));
-  if (!list.length) throw { code: 400, msg: 'controlUi.scopes must include operator.read' };
-  return { basePath, allowedOrigin: origin.origin, scopes: Object.freeze([...new Set(list)]) };
+  const gateway = CONSOLE_GATEWAYS.find((g) => basePath === consoleBasePath(g));
+  const ceiling = CONSOLE_SCOPE_CEILINGS[gateway];
+  const list = (Array.isArray(scopes) ? scopes : []).filter((s) => ceiling.includes(s));
+  if (!list.includes('operator.read')) throw { code: 400, msg: 'controlUi.scopes must include operator.read' };
+  return { basePath, gateway, allowedOrigin: origin.origin, scopes: Object.freeze([...new Set(list)]), admin: list.includes('operator.admin') };
 }
 
 function buildOpenClawConfig({
@@ -259,8 +269,8 @@ function buildOpenClawConfig({
   //   { basePath, allowedOrigin, scopes }
   // scopes is the maximum operator scope set a browser device can ever be
   // auto-approved for; the backend also caps every connection with
-  // x-openclaw-scopes. operator.admin (config/plugins/channels/update) is never
-  // granted, and terminal stays disabled.
+  // x-openclaw-scopes. operator.admin is accepted only for the system gateway
+  // (editable console behind the RCC frame policy); terminal stays disabled.
   controlUi = null,
 }) {
   if (!subject) throw { code: 400, msg: 'subject is required' };
@@ -312,7 +322,10 @@ function buildOpenClawConfig({
       cliAgents: { enabled: false },
       terminal: { enabled: false },
       tailscale: { mode: 'off' },
-      reload: { mode: 'off' },
+      // The editable system console saves through config.set/patch: hot-apply
+      // those writes (in-process restart when needed). Locked keys cannot be
+      // changed through the console, and the init container re-applies them.
+      reload: { mode: consoleUi?.admin ? 'hybrid' : 'off' },
       http: {
         endpoints: {
           // OpenAI Chat Completions compatibility stays off. The backend uses
@@ -443,12 +456,33 @@ const GATEWAY_RESOURCES_DEFAULT = Object.freeze({
 // container lays out every OpenClaw path *inside* it with owner-only modes
 // (state dir 0700, openclaw.json 0600). This is what `openclaw security audit`
 // checks; the ConfigMap source stays read-only at /config.
-const SEED_HOME_SCRIPT = [
-  "const fs=require('fs');",
-  'process.umask(0o077);',
-  "for(const d of ['/home/node/.openclaw','/home/node/.openclaw/workspace','/home/node/.cache']){fs.mkdirSync(d,{recursive:true,mode:0o700});fs.chmodSync(d,0o700);}",
-  "for(const [src,dst] of [['/config/openclaw.json','/home/node/.openclaw/openclaw.json'],['/config/AGENTS.md','/home/node/.openclaw/workspace/AGENTS.md']]){fs.rmSync(dst,{force:true});fs.writeFileSync(dst,fs.readFileSync(src),{mode:0o600});fs.chmodSync(dst,0o600);}",
-].join('');
+//
+// Persistent mode (RCC system gateway, PVC home): openclaw.json is NOT blindly
+// overwritten. The persisted file (console edits) contributes only editable,
+// non-locked paths; everything else comes from the RCC-rendered config
+// (enforceConfig, same rules as the console proxy). AGENTS.md is always
+// rewritten (RCC rules + enabled skills). Persona files from /config
+// (persona-*.md, inherited from the system gateway) seed per-user workspaces.
+function seedHomeScript({ persistent = false } = {}) {
+  return [
+    "const fs=require('fs');",
+    'process.umask(0o077);',
+    "const H='/home/node/.openclaw',W=H+'/workspace',C=H+'/openclaw.json',K='/config/';",
+    "for(const d of [H,W,'/home/node/.cache']){fs.mkdirSync(d,{recursive:true,mode:0o700});fs.chmodSync(d,0o700);}",
+    "const put=(dst,data)=>{fs.rmSync(dst,{force:true});fs.writeFileSync(dst,data,{mode:0o600});fs.chmodSync(dst,0o600);};",
+    "const gen=JSON.parse(fs.readFileSync(K+'openclaw.json','utf8'));let out=gen;",
+    persistent
+      ? `const enforce=${consolePolicy.enforceConfig.toString()};let prev=null;try{prev=JSON.parse(fs.readFileSync(C,'utf8'));}catch(e){prev=null;}`
+        + "if(prev){out=enforce(prev,gen,JSON.parse(fs.readFileSync(K+'rcc-policy.json','utf8')));try{put(C+'.rcc-prev',JSON.stringify(prev,null,2));}catch(e){}}"
+        + "console.log(JSON.stringify({msg:'rcc seed-config',mode:prev?'merged':'fresh'}));"
+      : '',
+    // Per-user gateways keep the exact rendered bytes; the system gateway writes the merge result.
+    persistent ? 'put(C,JSON.stringify(out,null,2));' : "put(C,fs.readFileSync(K+'openclaw.json'));",
+    "put(W+'/AGENTS.md',fs.readFileSync(K+'AGENTS.md'));",
+    `for(const f of fs.readdirSync(K)){if(!/^persona-[A-Z]+\\.md$/.test(f))continue;const dst=W+'/'+f.slice(8);if(${persistent ? '!fs.existsSync(dst)' : 'true'})put(dst,fs.readFileSync(K+f));}`,
+  ].join('');
+}
+const SEED_HOME_SCRIPT = seedHomeScript();
 
 function buildRuntimeManifests({
   namespace,
@@ -469,6 +503,10 @@ function buildRuntimeManifests({
   skillsMount = null,
   // Enabled skill documents inlined into AGENTS.md.
   skillDocs = [],
+  // { claimName, size } — persistent gateway home (RCC system gateway only).
+  persistentHome = null,
+  // { 'SOUL.md': text, ... } — persona files seeded into the workspace.
+  personaFiles = null,
 }) {
   const name = runtimeName(hash);
   if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(String(namespace || ''))) throw { code: 500, msg: 'invalid agent namespace' };
@@ -494,8 +532,22 @@ function buildRuntimeManifests({
   const configMap = {
     apiVersion: 'v1', kind: 'ConfigMap',
     metadata: { name: `${name}-config`, namespace, labels, annotations: { 'rcc.polyon.io/subject': String(subject) } },
-    data: { 'openclaw.json': configJson, 'AGENTS.md': agentsMd },
+    data: {
+      'openclaw.json': configJson,
+      'AGENTS.md': agentsMd,
+      'rcc-policy.json': JSON.stringify(consolePolicy.CONFIG_RULES),
+      ...Object.fromEntries(Object.entries(personaFiles || {})
+        .filter(([file, text]) => consolePolicy.PERSONA_FILES.includes(file) && typeof text === 'string')
+        .map(([file, text]) => [`persona-${file}`, text])),
+    },
   };
+  const personaDigest = createHash('sha256').update(JSON.stringify(personaFiles || {})).digest('hex').slice(0, 16);
+  if (persistentHome && !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(String(persistentHome.claimName || ''))) throw { code: 500, msg: 'invalid persistent home claim' };
+  const pvc = persistentHome ? {
+    apiVersion: 'v1', kind: 'PersistentVolumeClaim',
+    metadata: { name: persistentHome.claimName, namespace, labels },
+    spec: { accessModes: ['ReadWriteOnce'], resources: { requests: { storage: persistentHome.size || '2Gi' } } },
+  } : null;
   const deployment = {
     apiVersion: 'apps/v1', kind: 'Deployment',
     metadata: { name, namespace, labels },
@@ -513,6 +565,8 @@ function buildRuntimeManifests({
             ...(skillsMount ? { 'rcc.polyon.io/skills-digest': String(skillsMount.digest || 'none') } : {}),
             // AGENTS.md is copied at init: a change must roll the pod.
             'rcc.polyon.io/agents-md-digest': createHash('sha256').update(agentsMd).digest('hex').slice(0, 16),
+            ...(personaFiles ? { 'rcc.polyon.io/persona-digest': personaDigest } : {}),
+            ...(persistentHome ? { 'rcc.polyon.io/home': 'persistent' } : {}),
           },
         },
         spec: {
@@ -527,9 +581,10 @@ function buildRuntimeManifests({
             name: 'seed-config',
             image,
             imagePullPolicy: 'IfNotPresent',
-            // Always overwrite: configuration authority is the RCC backend,
-            // never a write-back made from inside the gateway.
-            command: ['node', '-e', SEED_HOME_SCRIPT],
+            // Per-user gateways: always overwrite (authority is the RCC backend).
+            // System gateway (persistent home): merge console edits of editable
+            // paths, re-apply every RCC-locked key (see seedHomeScript).
+            command: ['node', '-e', persistentHome ? seedHomeScript({ persistent: true }) : SEED_HOME_SCRIPT],
             securityContext: RESTRICTED_CONTAINER_SECURITY,
             resources: { requests: { cpu: '10m', memory: '32Mi' }, limits: { cpu: '100m', memory: '128Mi' } },
             volumeMounts: [
@@ -566,7 +621,9 @@ function buildRuntimeManifests({
             ],
           }],
           volumes: [
-            { name: 'home', emptyDir: { sizeLimit: '768Mi' } },
+            persistentHome
+              ? { name: 'home', persistentVolumeClaim: { claimName: persistentHome.claimName } }
+              : { name: 'home', emptyDir: { sizeLimit: '768Mi' } },
             { name: 'tmp', emptyDir: { sizeLimit: '256Mi' } },
             { name: 'config', configMap: { name: `${name}-config`, defaultMode: 288 } },
             ...(skillsMount ? [{
@@ -587,7 +644,18 @@ function buildRuntimeManifests({
     metadata: { name, namespace, labels },
     spec: { selector, ports: [{ name: 'gateway', port: GATEWAY_PORT, targetPort: 'gateway', protocol: 'TCP' }] },
   };
-  return { secret, configMap, deployment, service, digest };
+  return { secret, configMap, deployment, service, digest, pvc };
+}
+
+/**
+ * Per-user gateways inherit the agent defaults an administrator edited in the
+ * system console (thinking level, identity/name, skills allowlist and other
+ * editable agents.* keys). Only editable, non-locked paths are taken, so the
+ * user's workspace, model (RCC LLM settings), tools and security keys stay RCC's.
+ */
+function inheritAgentDefaults(config, systemConfig) {
+  if (!systemConfig || typeof systemConfig !== 'object' || !systemConfig.agents) return config;
+  return consolePolicy.enforceConfig({ agents: systemConfig.agents }, config, consolePolicy.CONFIG_RULES);
 }
 
 /** Per-request reinforcement of the language rule (OpenResponses `instructions` = extra system prompt). */
@@ -603,7 +671,10 @@ module.exports = {
   CONSOLE_PATH_PREFIX,
   CONSOLE_GATEWAYS,
   CONSOLE_SCOPE_CEILING,
+  CONSOLE_SCOPE_CEILINGS,
   consoleBasePath,
+  inheritAgentDefaults,
+  seedHomeScript,
   GATEWAY_RESOURCES_DEFAULT,
   GATEWAY_PORT,
   MCP_SERVER_NAME,

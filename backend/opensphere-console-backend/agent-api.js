@@ -265,9 +265,61 @@ function createAgentApi({
   const SYSTEM_HASH = agentOpenClaw.SYSTEM_HASH;
   let systemRunning = false;
   let systemTickRunning = false;
-  // System console: read-only observation of the system agent. Own console:
-  // the admin's own gateway with chat. operator.admin is never granted.
-  const CONSOLE_SCOPES = Object.freeze({ system: Object.freeze(['operator.read']), me: Object.freeze(['operator.read', 'operator.write']) });
+  // System console: the native settings app, editable. Its WebSocket carries
+  // operator.admin behind the RCC frame policy (agent-console-policy.js); HTTP
+  // stays read-only. Own console: the admin's own gateway with chat (no admin).
+  const CONSOLE_SCOPES = Object.freeze({
+    system: Object.freeze(['operator.read', 'operator.write', 'operator.admin']),
+    me: Object.freeze(['operator.read', 'operator.write']),
+  });
+  const CONSOLE_HTTP_SCOPES = Object.freeze({ system: Object.freeze(['operator.read']), me: CONSOLE_SCOPES.me });
+  const SYSTEM_HOME = Object.freeze({ claimName: `${runtimeName(SYSTEM_HASH)}-home`, size: '2Gi' });
+  let inheritedCache = null; // { at, config, files } latest system console snapshot
+
+  /** Persist one console policy/audit event (Supabase revision + agent audit). */
+  async function recordConsoleEvent(ev) {
+    const actorId = ev.ticket?.sub && UUID.test(ev.ticket.sub) ? ev.ticket.sub : null;
+    const result = ev.kind === 'change' ? 'ok' : ev.kind === 'denied' ? 'denied' : 'failed';
+    const diff = Array.isArray(ev.diff) ? ev.diff : [];
+    const changed = (Array.isArray(ev.changed) && ev.changed.length ? ev.changed : diff.map((d) => d.path)).map(String).slice(0, 200);
+    const row = {
+      gateway: ev.gateway,
+      actor_id: actorId,
+      method: String(ev.method || 'unknown').slice(0, 80),
+      result,
+      changed_paths: changed,
+      diff,
+      params: ev.params && typeof ev.params === 'object' ? ev.params : {},
+      config_snapshot: result === 'ok' && ev.config ? ev.config : null,
+      message: ev.message ? String(ev.message).slice(0, 1000) : null,
+    };
+    await restRequest('agent_config_revision', { method: 'POST', body: [row], prefer: 'return=minimal' })
+      .catch((error) => log({ level: 'warn', msg: 'agent config revision write failed', error: error?.msg || String(error) }));
+    await audit(actorId ? { sub: actorId } : null, `agent.console.config.${result}`, `console:${ev.gateway}`, result, {
+      method: row.method, changedPaths: changed.slice(0, 50), message: row.message,
+    });
+    if (result === 'ok' && ev.gateway === 'system') inheritedCache = null;
+  }
+
+  /** Agent defaults + persona files edited in the system console (per-user inheritance). */
+  async function systemConsoleDefaults() {
+    if (inheritedCache && now() - inheritedCache.at < 60000) return inheritedCache;
+    let config = null; const files = {};
+    try {
+      const snap = await restRequest('agent_config_revision', { query: 'select=config_snapshot&gateway=eq.system&result=eq.ok&config_snapshot=not.is.null&order=created_at.desc&limit=1' });
+      config = Array.isArray(snap) && snap[0] ? snap[0].config_snapshot : null;
+      const rows = await restRequest('agent_config_revision', { query: 'select=params&gateway=eq.system&result=eq.ok&method=eq.agents.files.set&order=created_at.desc&limit=100' });
+      for (const r of Array.isArray(rows) ? rows : []) {
+        const name = r.params?.name;
+        if (typeof name === 'string' && !(name in files) && typeof r.params.content === 'string' && r.params.content.length < 65536) files[name] = r.params.content;
+      }
+    } catch (error) {
+      log({ level: 'warn', msg: 'system console defaults unavailable', error: error?.msg || String(error) });
+    }
+    inheritedCache = { at: now(), config, files: Object.keys(files).length ? files : null };
+    return inheritedCache;
+  }
+
   const consoleProxy = createConsoleProxy({
     key: settings.internalKey,
     publicOrigin: settings.consoleOrigin,
@@ -277,8 +329,9 @@ function createAgentApi({
     log,
     can: (ticket, perm) => perm === PERM_ADMIN && ticket.adm === true,
     resolveTarget: (gateway, ticket) => (gateway === 'system'
-      ? { url: runtime.serviceUrl(SYSTEM_HASH), subject: SYSTEM_SUBJECT, scopes: CONSOLE_SCOPES.system }
+      ? { url: runtime.serviceUrl(SYSTEM_HASH), subject: SYSTEM_SUBJECT, scopes: CONSOLE_HTTP_SCOPES.system, wsScopes: CONSOLE_SCOPES.system, policy: true }
       : { url: runtime.serviceUrl(userHash(ticket.sub)), subject: ticket.sub, scopes: CONSOLE_SCOPES.me }),
+    onConsoleEvent: (ev) => { recordConsoleEvent(ev).catch(() => undefined); },
   });
   function controlUiFor(isSystem) {
     if (!settings.consoleOrigin || !consoleProxy.enabled) return null;
@@ -351,7 +404,7 @@ function createAgentApi({
     if (llmState(policy) !== 'ready') throw httpError(409, LLM_KEY_MISSING_LABEL, { state: llmState(policy) });
     const llm = isSystem && pub.system.model ? { ...baseLlm, model: pub.system.model } : baseLlm;
     const skills = skillPack.skills.length ? skillsFor(pub) : null;
-    const config = buildOpenClawConfig({
+    let config = buildOpenClawConfig({
       subject: actor.sub,
       trustedProxyCidrs: settings.trustedProxyCidrs,
       llm,
@@ -361,8 +414,13 @@ function createAgentApi({
       skills,
       controlUi: controlUiFor(isSystem),
     });
+    // Per-user gateways inherit the agent defaults/persona edited in the system console.
+    const inherited = isSystem ? null : await systemConsoleDefaults();
+    if (inherited?.config) config = agentOpenClaw.inheritAgentDefaults(config, inherited.config);
+    const personaFiles = inherited?.files || null;
     const agentsMdDigest = createHash('sha256').update(agentOpenClaw.buildAgentsMd(skills ? skillPack.skills.filter((sk) => skills.includes(sk.name)) : [])).digest('hex').slice(0, 12);
-    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? `${skillPack.digest}/${skills.join(',')}` : 'noskills'}:${agentsMdDigest}`;
+    const personaDigest = personaFiles ? createHash('sha256').update(JSON.stringify(personaFiles)).digest('hex').slice(0, 12) : 'nopersona';
+    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? `${skillPack.digest}/${skills.join(',')}` : 'noskills'}:${agentsMdDigest}:${personaDigest}${isSystem ? ':pvc' : ''}`;
     const [row, current] = await Promise.all([runtimeRow(actor.sub), runtime.status(hash)]);
     if (current.state === 'ready' && row?.config_digest === digest) {
       return { ...current, url: runtime.serviceUrl(hash), hash };
@@ -376,6 +434,9 @@ function createAgentApi({
         mcpToken: mcpTokenFor(settings.mcpMasterKey, hash),
         skillsPack: skills ? skillPack : null,
         skills,
+        // The system gateway keeps its home (editable console settings) on a PVC.
+        persistentHome: isSystem ? SYSTEM_HOME : null,
+        personaFiles,
       });
       await upsertRuntimeRow(actor.sub, hash, { state: 'ready', config_digest: digest, last_active_at: new Date(now()).toISOString() });
       await audit(isSystem ? null : actor, 'agent.runtime.start', runtimeName(hash), 'ok', { subjectId: actor.sub }, isSystem ? 'system' : 'human');
