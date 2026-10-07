@@ -584,6 +584,7 @@ test('OpenClaw 설정 커버리지: 모든 스키마 키·설정 화면이 A/B/C
   assert.equal(pol.isEditablePath('models.providers.rcc.baseUrl'), false);
   const api = read('backend/opensphere-console-backend/agent-api.js');
   assert.match(api, /function mirrorConsoleModels/);
+  assert.match(api, /:pvc:\$\{agentOpenClaw\.MERGE_DIGEST\}/, 'new merge rules roll the system gateway');
   assert.match(api, /agent\.models\.console-sync/);
   assert.match(api, /console\/coverage/);
   const sql = read('backend/supabase/migrations/0038_rcc_agent_console_models.sql');

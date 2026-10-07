@@ -456,6 +456,13 @@ function rccModelCatalog(llm) {
   return list;
 }
 
+/**
+ * Digest of the start-up merge (init container enforceConfig + rcc-policy.json).
+ * Part of the system gateway's rollout digest, so a new RCC release that changes
+ * the A/B/C rules re-renders the ConfigMap and re-runs the merge.
+ */
+const MERGE_DIGEST = createHash('sha256').update(JSON.stringify(consolePolicy.CONFIG_RULES)).update(consolePolicy.enforceConfig.toString()).digest('hex').slice(0, 12);
+
 function configDigest(config) {
   return createHash('sha256').update(JSON.stringify(config)).digest('hex').slice(0, 32);
 }
@@ -745,4 +752,5 @@ module.exports = {
   buildOpenClawConfig,
   buildRuntimeManifests,
   configDigest,
+  MERGE_DIGEST,
 };
