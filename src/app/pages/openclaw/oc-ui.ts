@@ -25,7 +25,7 @@ export const OC_STYLES = `
   .oc-cell-sub { display: block; color: var(--os-ink-muted); font-size: 0.68rem; }
   .oc-lock { color: var(--clr-color-warning-800, #8a5300); font-size: 0.7rem; }
   .oc-chip-row { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0 0 0.6rem; }
-  .oc-chip-row .btn { margin: 0; }
+  .oc-chip-row .btn { margin: 0; text-transform: none; }
   .oc-card-body { padding: 0.55rem 0.75rem 0.7rem; font-size: 0.78rem; }
   clr-datagrid { margin-bottom: 0.75rem; }
 `;

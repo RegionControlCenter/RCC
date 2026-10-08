@@ -79,7 +79,7 @@ interface Row {
         </div>
       } @else {
         @if (node(); as n) {
-          <div class="manage-section-title"><h2>{{ n.label }}</h2><small><code>{{ n.key || '(전체)' }}</code> · <oc-class [cls]="n.verdict.cls" [why]="n.verdict.why" /> {{ n.verdict.why }}</small></div>
+          <div class="manage-section-title"><h2>{{ n.label }}</h2><small>@if (n.key) { <code>{{ n.key }}</code> · <oc-class [cls]="n.verdict.cls" [why]="n.verdict.why" /> {{ n.verdict.why }} } @else { 설정 스키마 전체 · 항목마다 A/B/C 분류 }</small></div>
           @if (n.help) { <p class="oc-note">{{ n.help }}</p> }
         }
         <table class="table oc-cfg-table">

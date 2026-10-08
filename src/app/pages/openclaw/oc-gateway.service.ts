@@ -259,7 +259,8 @@ export class OcGatewayService {
   async request<T = unknown>(method: string, params: unknown = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
     if (this.state() !== 'ready') await this.ensure();
     if (this.state() !== 'ready') throw new OcRpcError(this.error() || '게이트웨이에 연결되어 있지 않습니다.');
-    if (method !== 'connect' && this.hello() && !this.methods().has(method)) throw new OcRpcError(this.lockReason(method), 'LOCKED');
+    // hello에 광고되지 않는 메서드(예: sessions.usage)도 게이트웨이가 처리하므로 여기서 막지 않는다.
+    // 허용 여부의 단일 판정자는 RCC 프록시(validateRequest) — 거부 시 한국어 사유가 그대로 돌아온다.
     return this.rawRequest(method, params, timeoutMs) as Promise<T>;
   }
 

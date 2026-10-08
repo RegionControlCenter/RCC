@@ -8,6 +8,15 @@ import { OC_STYLES, OcMsg, OcProps, OcState, OcTable, asArr, asObj, fmtAgo, fmtN
 
 type O = Record<string, unknown>;
 const link = (id: string) => ocUrl(screenById(id)!);
+/** ClawHub 범주 slug → 한국어(카탈로그가 영어 라벨만 주므로 RCC가 번역, 모르는 범주는 원문) */
+const CATEGORY_KO: Record<string, string> = {
+  channels: '채널', models: '모델', 'agent-runtimes': '에이전트 런타임', memory: '메모리', context: '컨텍스트', voice: '음성', web: '웹',
+  'computer-use': '컴퓨터 제어', media: '미디어', security: '보안', integrations: '연동', 'developer-tools': '개발 도구',
+  infrastructure: '인프라', 'documents-files': '문서 · 파일', 'inbox-collaboration': '받은편지함 · 협업', productivity: '생산성',
+  scheduling: '일정', 'finance-payments': '금융 · 결제', 'sales-marketing': '영업 · 마케팅', 'data-analytics': '데이터 · 분석',
+  'agent-orchestration': '에이전트 오케스트레이션', research: '리서치', search: '검색', observability: '관측', automation: '자동화',
+};
+const catKo = (slug: string, label: string) => CATEGORY_KO[slug] ?? label ?? slug;
 
 /* ───────────────────────── 플러그인(마켓플레이스) ───────────────────────── */
 @Component({
@@ -32,7 +41,7 @@ const link = (id: string) => ocUrl(screenById(id)!);
     <div class="oc-chip-row" role="tablist" aria-label="범주">
       <button type="button" class="btn btn-sm" [class.btn-primary]="!category()" [class.btn-outline]="!!category()" (click)="pickCategory(null)">전체 범주</button>
       @for (c of categories(); track c['slug']) {
-        <button type="button" class="btn btn-sm" [class.btn-primary]="category() === c['slug']" [class.btn-outline]="category() !== c['slug']" (click)="pickCategory(str(c['slug']))" [attr.title]="str(c['description'])">{{ str(c['label']) }}</button>
+        <button type="button" class="btn btn-sm" [class.btn-primary]="category() === c['slug']" [class.btn-outline]="category() !== c['slug']" (click)="pickCategory(str(c['slug']))" [attr.title]="str(c['description'])">{{ catLabel(c) }}</button>
       }
     </div>
     <oc-state [load]="browse" />
@@ -112,11 +121,12 @@ export class OcPluginsPage extends OcPage {
     const q = this.committed().trim();
     return { intent: 'all', ...(this.category() ? { category: this.category() } : {}), ...(q ? { query: q, searchSource: 'openclaw-control-ui' } : {}), ...(cursor ? { cursor } : {}), pageSize: 60 };
   }
+  catLabel(c: O): string { return catKo(str(c['slug']), str(c['label'])); }
   cat(p: O): O { return asObj(p['catalog']); }
   loc(p: O): O { return asObj(p['local']); }
   name(p: O): string { return str(this.cat(p)['name']) || str(this.loc(p)['pluginId']) || str(p['id']); }
   categoryLabels(p: O): string {
-    const m = new Map(this.cats().map((c) => [str(c['slug']), str(c['label'])]));
+    const m = new Map(this.cats().map((c) => [str(c['slug']), this.catLabel(c)]));
     return asArr<string>(this.cat(p)['categories']).map((c) => m.get(c) ?? c).join(', ') || '—';
   }
   search(): void { this.committed.set(this.q()); void this.browse.reload(); }
