@@ -470,6 +470,9 @@ function rccModelCatalog(llm) {
  * Part of the system gateway's rollout digest, so a new RCC release that changes
  * the A/B/C rules re-renders the ConfigMap and re-runs the merge.
  */
+// Bump when the gateway pod template changes in a way existing runtimes must
+// pick up (the config digest alone would not roll them). 2: sticky tmpfs /tmp.
+const RUNTIME_SPEC_REV = '2';
 const MERGE_DIGEST = createHash('sha256').update(JSON.stringify(consolePolicy.CONFIG_RULES)).update(consolePolicy.enforceConfig.toString()).digest('hex').slice(0, 12);
 
 function configDigest(config) {
@@ -677,7 +680,13 @@ function buildRuntimeManifests({
             persistentHome
               ? { name: 'home', persistentVolumeClaim: { claimName: persistentHome.claimName } }
               : { name: 'home', emptyDir: { sizeLimit: '768Mi' } },
-            { name: 'tmp', emptyDir: { sizeLimit: '256Mi' } },
+            // /tmp must be sticky: OpenClaw's temp workspaces (plugin/skill
+            // installs) reject a group/world-writable ancestor without the
+            // sticky bit. Disk emptyDir roots are 2777 and uid 1000 cannot
+            // chmod them (PSA restricted forbids a root init container);
+            // a tmpfs root is created 1777, so kubelet's fsGroup pass leaves
+            // it 3777 (sticky). Counts against the gateway memory limit.
+            { name: 'tmp', emptyDir: { medium: 'Memory', sizeLimit: '256Mi' } },
             { name: 'config', configMap: { name: `${name}-config`, defaultMode: 288 } },
             ...(skillsMount ? [{
               name: 'skills',
@@ -762,5 +771,6 @@ module.exports = {
   buildRuntimeManifests,
   configDigest,
   MERGE_DIGEST,
+  RUNTIME_SPEC_REV,
   meaningfulCatalog,
 };

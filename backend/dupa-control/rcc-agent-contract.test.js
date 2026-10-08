@@ -260,6 +260,8 @@ test('gateway home is a private emptyDir laid out owner-only (openclaw security 
     assert.ok(c.volumeMounts.some((v) => v.name === 'home' && v.mountPath === '/home/node'), c.name);
   }
   assert.deepEqual(spec.volumes.map((v) => v.name).sort(), ['config', 'home', 'tmp']);
+  // Sticky /tmp (tmpfs): OpenClaw rejects non-sticky writable temp ancestors.
+  assert.equal(spec.volumes.find((v) => v.name === 'tmp').emptyDir.medium, 'Memory');
   // Run the real init script against a scratch HOME and check the modes the
   // audit flags (state dir must not be group/world accessible, config 0600).
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-home-'));
@@ -595,6 +597,7 @@ test('OpenClaw 설정 커버리지: 모든 스키마 키·설정 화면이 A/B/C
   assert.deepEqual(oc.meaningfulCatalog([{ id: 'm1', name: 'm1', reasoning: false, input: ['text'] }]), [], 'reverting a catalog edit restores []');
   assert.equal(oc.meaningfulCatalog([{ id: 'm1', contextWindow: 65536 }]).length, 1);
   assert.match(api, /:pvc:\$\{agentOpenClaw\.MERGE_DIGEST\}/, 'new merge rules roll the system gateway');
+  assert.match(api, /:rt\$\{agentOpenClaw\.RUNTIME_SPEC_REV\}/, 'pod template changes roll existing gateways');
   assert.match(api, /agent\.models\.console-sync/);
   assert.match(api, /console\/coverage/);
   const sql = read('backend/supabase/migrations/0038_rcc_agent_console_models.sql');

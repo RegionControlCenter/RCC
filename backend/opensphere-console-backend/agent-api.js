@@ -483,7 +483,7 @@ function createAgentApi({
     const personaFiles = inherited?.files || null;
     const agentsMdDigest = createHash('sha256').update(agentOpenClaw.buildAgentsMd(skills ? skillPack.skills.filter((sk) => skills.includes(sk.name)) : [])).digest('hex').slice(0, 12);
     const personaDigest = personaFiles ? createHash('sha256').update(JSON.stringify(personaFiles)).digest('hex').slice(0, 12) : 'nopersona';
-    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? `${skillPack.digest}/${skills.join(',')}` : 'noskills'}:${agentsMdDigest}:${personaDigest}${isSystem ? `:pvc:${agentOpenClaw.MERGE_DIGEST}` : ''}`;
+    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? `${skillPack.digest}/${skills.join(',')}` : 'noskills'}:${agentsMdDigest}:${personaDigest}${isSystem ? `:pvc:${agentOpenClaw.MERGE_DIGEST}` : ''}:rt${agentOpenClaw.RUNTIME_SPEC_REV}`;
     const [row, current] = await Promise.all([runtimeRow(actor.sub), runtime.status(hash)]);
     if (current.state === 'ready' && row?.config_digest === digest) {
       return { ...current, url: runtime.serviceUrl(hash), hash };
