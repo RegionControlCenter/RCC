@@ -209,25 +209,30 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   }
 
   // 1단 'AI 에이전트' = OpenClaw 관리(/agent/*): 콘솔이 기본, 8개 RCC 화면은 같은 lazy 컴포넌트를 data.section으로 공유.
-  assert.match(routes, /path: 'agent',\s*canActivate: \[authenticatedGuard, agentAdminGuard\],\s*children: \[\s*\{ path: '', redirectTo: 'console', pathMatch: 'full' \}/);
+  assert.match(routes, /path: 'agent',\s*canActivate: \[authenticatedGuard, agentAdminGuard\],\s*children: \[\s*\{ path: '', redirectTo: 'oc\/dashboard', pathMatch: 'full' \}/);
+  // 네이티브 OpenClaw 화면: OC_SCREENS마다 /agent/oc/<rcc> 라우트(공통 틀 OcShell 아래).
+  assert.match(routes, /path: 'oc',\s*loadComponent: \(\) => import\('\.\/pages\/openclaw\/oc-shell'\)[\s\S]*?\.\.\.OC_SCREENS\.map\(\(screen\) => \(\{ path: screen\.rcc, loadComponent: loadView\(screen\.view\), data: \{ screen: screen\.id \} \}\)\)/);
+  // 예전 iframe 콘솔은 라우트만 남은 숨은 비상 경로(메뉴에 없음).
   assert.match(routes, /path: 'console',\s*loadComponent: \(\) => import\('\.\/pages\/admin-openclaw-console'\)/);
   assert.match(routes, /\.\.\.AGENT_ADMIN_SECTIONS\.map\(\(section\) => \(\{\s*path: section,\s*loadComponent: \(\) => import\('\.\/pages\/admin-agent'\)\.then\(\(module\) => module\.AdminAgent\),\s*data: \{ section \}/);
   assert.doesNotMatch(routes, /agent-chat-page/, 'no full-page chat route: the conversation lives in the header panel');
   // 예전 '콘솔 관리 → OpenClaw 관리' 주소는 새 주소로 넘어간다.
   assert.match(routes, /\{ path: 'openclaw', redirectTo: '\/agent\/overview', pathMatch: 'full' \}/);
-  assert.match(routes, /\{ path: 'openclaw\/console', redirectTo: '\/agent\/console', pathMatch: 'full' \}/);
+  assert.match(routes, /\{ path: 'openclaw\/console', redirectTo: '\/agent\/oc\/dashboard', pathMatch: 'full' \}/);
   assert.match(routes, /path: `openclaw\/\$\{section\}`, redirectTo: `\/agent\/\$\{section\}`/);
   assert.match(routes, /\{ path: 'agent', redirectTo: '\/agent\/overview', pathMatch: 'full' \}/);
   const agentNav = read('src/app/core/agent-nav.ts');
   assert.deepEqual([...agentNav.matchAll(/\{ label: '([^']+)', route: '([^']+)' \}/g)].map((m) => [m[1], m[2]]), [
-    ['OpenClaw 콘솔', '/agent/console'], ['개요', '/agent/overview'], ['LLM · API 키', '/agent/llm'],
+    ['개요', '/agent/overview'], ['LLM · API 키', '/agent/llm'],
     ['게이트웨이(사용자별)', '/agent/gateways'], ['시스템 에이전트', '/agent/system'], ['스킬 · 도구', '/agent/skills'],
     ['세션 · 사용량 · 감사', '/agent/activity'], ['보존 정책', '/agent/retention'], ['버전 · 상태', '/agent/version'],
   ]);
+  assert.match(agentNav, /\.\.\.OC_SCREENS\.filter\(\(s\) => s\.group === 'main'\)\.map\(/, 'OpenClaw 묶음 = 네이티브 주 메뉴 화면');
+  assert.doesNotMatch(agentNav, /route: '\/agent\/console'/, 'iframe console is not in the menu');
   assert.match(agentNav, /AGENT_ADMIN_SECTIONS = \['overview', 'llm', 'gateways', 'system', 'skills', 'activity', 'retention', 'version'\]/);
   assert.match(agentNav, /health\?\.permissions\?\.admin \|\| psp\.isAdmin\(\)/, 'same gate as the former 콘솔 관리 group');
   const shellNav = read('src/app/os/os-shell.ts');
-  assert.match(shellNav, /@if \(agentAdmin\(\)\) \{\s*<clr-vertical-nav-group class="os-agent-nav"[\s\S]*?AI 에이전트\s*<clr-vertical-nav-group-children>\s*@for \(item of agentNav; track item\.route\)/);
+  assert.match(shellNav, /@if \(agentAdmin\(\)\) \{\s*<clr-vertical-nav-group class="os-agent-nav"[\s\S]*?AI 에이전트\s*<clr-vertical-nav-group-children>\s*@for \(item of agentNav; track item\.route\) \{\s*@if \(item\.sectionStart\)/);
   assert.doesNotMatch(shellNav, /routerLink="\/agent"/, 'sidebar no longer opens a chat page');
   assert.match(shellNav, /agentAdmin = computed\(\(\) => !!this\.agent\.health\(\)\?\.permissions\?\.admin\)/);
 

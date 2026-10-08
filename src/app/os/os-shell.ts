@@ -121,6 +121,7 @@ interface NavBand {
               <os-cicon clrVerticalNavIcon [icon]="iconAgent" [size]="20" />AI 에이전트
               <clr-vertical-nav-group-children>
                 @for (item of agentNav; track item.route) {
+                  @if (item.sectionStart) { <div class="os-agent-nav-section" role="presentation">{{ item.section }}</div> }
                   <a clrVerticalNavLink [routerLink]="item.route" routerLinkActive="active">{{ item.label }}</a>
                 }
               </clr-vertical-nav-group-children>
@@ -183,6 +184,7 @@ interface NavBand {
   styles: [
     `
       /* 1단 'AI 에이전트' 그룹(OpenClaw 관리): 그룹 머리 아이콘을 다른 1단 링크와 같은 크기·간격으로. */
+      .os-agent-nav-section { padding: 0.5rem 0 0.15rem 2.6rem; font-size: 0.62rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--os-ink-subtle, #8d8d8d); }
       .os-agent-nav os-cicon.nav-icon { width: 20px !important; height: 20px !important; margin-right: 13px !important; }
 
       /* ACC식 헤더 — 차콜 바 + 하단 sphere-blue 라인. 절대중앙 검색을 위해 position:relative,

@@ -7,6 +7,7 @@ import { ManageCapabilityService, ManageFeature } from './manage-capability.serv
 import { ManualService } from './manual.service';
 import { SearchResult, SearchProvider } from './search.types';
 import { navigationForPlugin, routeForPlugin } from './perspectives';
+import { OC_SCREENS, ocUrl } from '../pages/openclaw/oc-catalog';
 
 export type { SearchResult, SearchProvider } from './search.types';
 
@@ -48,6 +49,7 @@ export class SearchService {
     '/manage/cli': 'cli',
     '/agent/overview': 'agent',
     '/agent/console': 'agent',
+    '/agent/oc/dashboard': 'agent',
     '/agent/gateways': 'agent',
     '/agent/system': 'agent',
     '/agent/skills': 'agent',
@@ -65,7 +67,7 @@ export class SearchService {
   constructor() { void this.capabilities.load(); }
 
   private available(result: SearchResult): boolean {
-    const feature = this.featureForPath[result.path];
+    const feature = this.featureForPath[result.path] ?? (result.path.startsWith('/agent/oc/') ? 'agent' : undefined);
     return !feature || this.capabilities.isNavigable(feature);
   }
   /** 데이터층/셸 provider(예: OpenSearch). 런타임 플러그인 provider는 ext가 소유(search:contribute). */
@@ -82,7 +84,7 @@ export class SearchService {
     { label: '역할/권한(RBAC)', sublabel: 'Identity', path: '/manage/roles', kind: 'result' },
     { label: '콘솔 관리자 온보딩', sublabel: 'Identity', path: '/manage/console-admins', kind: 'result' },
     { label: 'AI 에이전트 대화', sublabel: '헤더 AI 에이전트 · 오른쪽 패널', path: AGENT_PANEL_PATH, kind: 'result' },
-    { label: 'AI 에이전트 · OpenClaw 관리', sublabel: 'AI 에이전트', path: '/agent/console', kind: 'result' },
+    { label: 'AI 에이전트 · OpenClaw 관리', sublabel: 'AI 에이전트', path: '/agent/oc/dashboard', kind: 'result' },
     { label: 'Platform Support Profile', sublabel: '플랫폼 수명주기 · PFS 설치 준비', path: '/manage/platform-readiness', kind: 'result' },
   ];
 
@@ -105,7 +107,7 @@ export class SearchService {
     { label: 'Extensions', sublabel: '관리 · 자산 및 확장', path: '/manage/extensions', kind: 'page' },
     { label: 'AI 에이전트 대화', sublabel: '오른쪽 패널 열기 (Ctrl/⌘+J)', path: AGENT_PANEL_PATH, kind: 'page' },
     { label: 'AI 에이전트 · 개요', sublabel: 'AI 에이전트', path: '/agent/overview', kind: 'page' },
-    { label: 'OpenClaw 콘솔 (Control UI)', sublabel: 'AI 에이전트', path: '/agent/console', kind: 'page' },
+    ...OC_SCREENS.map((s): SearchResult => ({ label: `OpenClaw · ${s.label}`, sublabel: 'AI 에이전트 · OpenClaw', path: ocUrl(s), kind: 'page' })),
     { label: 'LLM · API 키', sublabel: 'AI 에이전트', path: '/agent/llm', kind: 'page' },
     { label: '게이트웨이(사용자별)', sublabel: 'AI 에이전트', path: '/agent/gateways', kind: 'page' },
     { label: '시스템 에이전트', sublabel: 'AI 에이전트', path: '/agent/system', kind: 'page' },

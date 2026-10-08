@@ -3,14 +3,18 @@ import { Router, type CanActivateFn } from '@angular/router';
 import { AgentChatStore } from './agent-chat.store';
 import { AgentService } from './agent.service';
 import { PerspectiveService } from './perspective.service';
+import { OC_SCREENS, ocUrl } from '../pages/openclaw/oc-catalog';
 
 /**
  * 1단 사이드바 'AI 에이전트' = OpenClaw 관리 메뉴(/agent/*).
- * 첫 항목은 네이티브 OpenClaw 콘솔(Control UI, 기본 settings/agents), 이어서 RCC 관리 화면.
+ * - 'OpenClaw' 묶음: OpenClaw Control UI 화면을 RCC 디자인으로 다시 만든 네이티브 화면(/agent/oc/*).
+ *   주 메뉴 화면만 사이드바에 두고, 설정 섹션·기타 화면은 '설정'과 '전체 화면 목록'에서 들어간다(두 번째 왼쪽 메뉴 없음).
+ * - 'RCC 관리' 묶음: RCC 자체 관리 화면.
+ * 예전 iframe 콘솔(/agent/console)은 메뉴에 없다(관리자용 숨은 비상 경로로만 남음).
  * 대화창은 메뉴가 아니라 헤더 'AI 에이전트' 버튼이 여닫는 오른쪽 패널이다.
  */
-export const AGENT_NAV: ReadonlyArray<{ label: string; route: string }> = [
-  { label: 'OpenClaw 콘솔', route: '/agent/console' },
+export interface AgentNavItem { label: string; route: string; section: 'OpenClaw' | 'RCC 관리'; sectionStart?: boolean }
+const RCC_ITEMS: ReadonlyArray<{ label: string; route: string }> = [
   { label: '개요', route: '/agent/overview' },
   { label: 'LLM · API 키', route: '/agent/llm' },
   { label: '게이트웨이(사용자별)', route: '/agent/gateways' },
@@ -20,6 +24,12 @@ export const AGENT_NAV: ReadonlyArray<{ label: string; route: string }> = [
   { label: '보존 정책', route: '/agent/retention' },
   { label: '버전 · 상태', route: '/agent/version' },
 ];
+export const AGENT_NAV: ReadonlyArray<AgentNavItem> = [
+  ...OC_SCREENS.filter((s) => s.group === 'main').map((s, i) => ({ label: s.label, route: ocUrl(s), section: 'OpenClaw' as const, sectionStart: i === 0 })),
+  ...RCC_ITEMS.map((r, i) => ({ ...r, section: 'RCC 관리' as const, sectionStart: i === 0 })),
+];
+/** 'AI 에이전트' 첫 화면 */
+export const AGENT_HOME = '/agent/oc/dashboard';
 
 /** RCC 관리 화면 section id (admin-agent.ts data.section) — 경로 끝 조각과 같다. */
 export const AGENT_ADMIN_SECTIONS = ['overview', 'llm', 'gateways', 'system', 'skills', 'activity', 'retention', 'version'] as const;

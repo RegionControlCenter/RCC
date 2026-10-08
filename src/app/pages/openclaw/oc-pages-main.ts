@@ -241,7 +241,7 @@ export class OcActivityPage extends OcPage {
 /* ───────────────────────────── 자동화(크론) ───────────────────────────── */
 @Component({
   selector: 'oc-automations',
-  imports: [ClarityModule, OcState, OcMsg, OcProps, OcTable],
+  imports: [ClarityModule, OcState, OcMsg, OcTable],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <oc-state [load]="data" />

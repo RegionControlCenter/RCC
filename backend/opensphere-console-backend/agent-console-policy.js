@@ -72,6 +72,8 @@ const DENIED = Object.freeze([
   'device.scopes.requestUpgrade', 'device.scopes.waitUpgrade',
   'users.personalFile.set', 'users.selectModelAccount', 'users.unlinkAuthProfile',
   'sessions.github.confirm', 'portal.open', 'portal.close', 'projects.add', 'themes.import',
+  // 작업 보드·사용자 지정 대시보드 위젯·플러그인 표면은 위젯/플러그인 코드 실행 표면 — RCC 네이티브 화면에서 잠금(C).
+  'board.action', 'board.event', 'board.widget.appView', 'plugin.surface.refresh',
 ]);
 const DENIED_PREFIXES = Object.freeze([
   'users.github.', 'users.authConnect.', 'worktrees.', 'push.',
@@ -102,6 +104,8 @@ const METHOD_REASONS = Object.freeze([
   ['approval.', '승인 처리(허가)는 콘솔에서 하지 않습니다(조회만 가능).'],
   ['plugin.approval.', '승인 처리(허가)는 콘솔에서 하지 않습니다(조회만 가능).'],
   ['terminal.', '터미널은 영구 잠금입니다.'],
+  ['board.', '작업 보드·대시보드 위젯 동작은 위젯 코드 실행 표면이라 잠금입니다(세션 목록은 세션 화면에서).'],
+  ['plugin.surface.', '플러그인 사용자 지정 화면은 플러그인 코드를 로그인 권한으로 실행하므로 잠금입니다.'],
   ['secrets.', '비밀은 K8s Secret + SecretRef로만 관리합니다(LLM 키: AI 에이전트 → LLM · API 키).'],
   ['device.', '기기 페어링·권한 상승은 원격 실행 대상 추가라 영구 잠금입니다.'],
   ['node.', '노드 페어링·원격 호출은 영구 잠금입니다.'],

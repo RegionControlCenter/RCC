@@ -6,6 +6,8 @@ import { AdminLayout } from './pages/admin-layout';
 import { ManualPage } from './pages/manual';
 import { authenticatedGuard } from './core/authenticated.guard';
 import { AGENT_ADMIN_SECTIONS, agentAdminGuard } from './core/agent-nav';
+import { OC_SCREENS } from './pages/openclaw/oc-catalog';
+import { loadView } from './pages/openclaw/oc-views';
 import { KubernetesConsolePage } from './features/kubernetes/kubernetes-console-page';
 
 function kubernetesConsoleMatcher(segments: UrlSegment[]): UrlMatchResult | null {
@@ -95,13 +97,23 @@ export const routes: Routes = [
   // (/api/manual/*)를 ManualService로 직접 소비. 딥링크 `/manual?doc=<sourceId>`.
   { path: 'manual', component: ManualPage, canActivate: [authenticatedGuard] },
   // 1단 'AI 에이전트' = OpenClaw 관리 메뉴. 대화는 헤더 'AI 에이전트' 버튼의 오른쪽 패널에서만 연다
-  // (전체 화면 대화 페이지 없음). 첫 화면은 네이티브 OpenClaw 콘솔(Control UI, 기본 settings/agents).
+  // (전체 화면 대화 페이지 없음). 첫 화면은 네이티브 OpenClaw 대시보드(/agent/oc/dashboard).
   {
     path: 'agent',
     canActivate: [authenticatedGuard, agentAdminGuard],
     children: [
-      { path: '', redirectTo: 'console', pathMatch: 'full' },
-      // 네이티브 OpenClaw Control UI(인증 프록시 + same-origin iframe).
+      { path: '', redirectTo: 'oc/dashboard', pathMatch: 'full' },
+      // OpenClaw Control UI 화면 전체를 RCC 네이티브로 다시 만든 화면(oc-catalog.ts OC_SCREENS가 단일 원본).
+      {
+        path: 'oc',
+        loadComponent: () => import('./pages/openclaw/oc-shell').then((module) => module.OcShell),
+        children: [
+          { path: '', redirectTo: 'dashboard', pathMatch: 'full' },
+          ...OC_SCREENS.map((screen) => ({ path: screen.rcc, loadComponent: loadView(screen.view), data: { screen: screen.id } })),
+          { path: '**', redirectTo: 'dashboard' },
+        ],
+      },
+      // 예전 iframe 콘솔: 메뉴에 없는 관리자용 숨은 비상 경로(네이티브 화면으로 대체됨).
       {
         path: 'console',
         loadComponent: () => import('./pages/admin-openclaw-console').then((module) => module.AdminOpenClawConsole),
@@ -112,7 +124,7 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/admin-agent').then((module) => module.AdminAgent),
         data: { section },
       })),
-      { path: '**', redirectTo: 'console' },
+      { path: '**', redirectTo: 'oc/dashboard' },
     ],
   },
   // Containers 섹션은 DUPA subShell(shell-template)로 이전됨 → 네이티브 라우트 제거. /p/shell-template 로 진입.
@@ -195,7 +207,7 @@ export const routes: Routes = [
       { path: 'backbone', redirectTo: 'data-identity', pathMatch: 'full' },
       // 이전 주소 호환: '콘솔 관리 → OpenClaw 관리'는 1단 'AI 에이전트'(/agent/*)로 이동했다.
       { path: 'openclaw', redirectTo: '/agent/overview', pathMatch: 'full' },
-      { path: 'openclaw/console', redirectTo: '/agent/console', pathMatch: 'full' },
+      { path: 'openclaw/console', redirectTo: '/agent/oc/dashboard', pathMatch: 'full' },
       ...AGENT_ADMIN_SECTIONS.filter((section) => section !== 'overview').map((section) => ({
         path: `openclaw/${section}`, redirectTo: `/agent/${section}`, pathMatch: 'full' as const,
       })),

@@ -381,7 +381,7 @@ test('chat UX: header AI 에이전트 button toggles the right panel (only entry
   const search = read('src/app/core/search.service.ts');
   assert.match(search, /export const AGENT_PANEL_PATH = 'rcc:agent-panel'/);
   assert.match(search, /label: 'AI 에이전트 대화'[^}]*path: AGENT_PANEL_PATH/, 'search opens the panel, not a page');
-  assert.match(search, /label: 'AI 에이전트 · OpenClaw 관리'[^}]*path: '\/agent\/console'/);
+  assert.match(search, /label: 'AI 에이전트 · OpenClaw 관리'[^}]*path: '\/agent\/oc\/dashboard'/);
   assert.doesNotMatch(search, /'\/manage\/agent'|'\/manage\/openclaw/, 'search no longer points at retired admin paths');
   assert.match(read('src/app/os/os-search.ts'), /if \(path === AGENT_PANEL_PATH\) \{ this\.agentChat\.openPanel\(\); return; \}/);
   const detail = read('src/app/features/kubernetes/shared/resource-detail.component.ts');
@@ -646,9 +646,9 @@ test('OpenClaw 콘솔: nginx WS upgrade + no frame-ancestors none on the console
   assert.ok(!agentDocs.some((d) => d.kind === 'Ingress' || (d.kind === 'Service' && ['NodePort', 'LoadBalancer'].includes(d.spec?.type))), 'no external exposure of gateways');
 });
 
-test('OpenClaw 콘솔 화면: menu entry, fixed iframe paths for system/me only, ticket refresh, no other gateway selectable', () => {
-  assert.match(read('src/app/core/agent-nav.ts'), /AGENT_NAV[^=]*= \[\s*\{ label: 'OpenClaw 콘솔', route: '\/agent\/console' \},\s*\{ label: '개요', route: '\/agent\/overview' \}/, 'console is the first item of the AI 에이전트 menu');
-  assert.match(read('src/app/app.routes.ts'), /\{ path: '', redirectTo: 'console', pathMatch: 'full' \},[\s\S]*?path: 'console',\s*loadComponent: \(\) => import\('\.\/pages\/admin-openclaw-console'\)/);
+test('OpenClaw 콘솔(iframe, 숨은 비상 경로): not in menu, fixed iframe paths for system/me only, ticket refresh, no other gateway selectable', () => {
+  assert.doesNotMatch(read('src/app/core/agent-nav.ts'), /route: '\/agent\/console'/, 'iframe console is a hidden admin fallback, not a menu item');
+  assert.match(read('src/app/app.routes.ts'), /\{ path: '', redirectTo: 'oc\/dashboard', pathMatch: 'full' \},[\s\S]*?path: 'console',\s*loadComponent: \(\) => import\('\.\/pages\/admin-openclaw-console'\)/);
   const page = read('src/app/pages/admin-openclaw-console.ts');
   assert.match(page, /system: '\/api\/agent\/console\/system\/',\s*me: '\/api\/agent\/console\/me\/',/);
   assert.match(page, /bypassSecurityTrustResourceUrl\(CONSOLE_PATHS\[gw\] \+ viewPath\(this\.view\(\)\)\)/, 'iframe URL is a fixed gateway path + an allowlisted view');

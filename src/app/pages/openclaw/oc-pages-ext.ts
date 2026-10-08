@@ -310,7 +310,7 @@ export class OcSkillsPage extends OcPage {
 /* ───────────────────────── 스킬 워크숍 ───────────────────────── */
 @Component({
   selector: 'oc-skill-workshop',
-  imports: [ClarityModule, OcState, OcMsg, OcTable],
+  imports: [ClarityModule, OcState, OcMsg],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <p class="oc-note">에이전트가 대화에서 배운 재사용 스킬 제안을 검토합니다. 적용하면 작업 공간 스킬로 저장되고(PVC) 감사 기록에 남습니다. 제안 본문은 스킬 정의(SKILL.md)이며 대화 내용이 아닙니다.</p>
