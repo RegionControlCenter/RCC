@@ -717,7 +717,7 @@ function enforceConfig(persisted, generated, rules) {
 }
 
 module.exports = {
-  ADMIN_ALLOWED, DYNAMIC_ALLOWED, DENIED, PERSONA_FILES, CONFIG_RULES, ROSTER, MUTATING, PLUGIN_LOCKED,
+  ADMIN_ALLOWED, DYNAMIC_ALLOWED, DENIED, PERSONA_FILES, CONFIG_RULES, ROSTER, MUTATING, PLUGIN_LOCKED, METHOD_REASONS,
   isMethodAllowed, methodReason, pluginInstallVerdict, pluginLockError, pluginEgressIds, isEditablePath, cronJobErrors, modelRefError, leafDiff, patchPaths, mergePatch, parseConfigText, validateRequest,
   filterHello, redact, configDiff, enforceConfig, deepEqual,
 };

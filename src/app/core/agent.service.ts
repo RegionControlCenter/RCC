@@ -159,7 +159,14 @@ export interface AgentConsoleCoveragePage {
   policy: AgentConsoleCoverageRow[];
   locked: AgentConsoleCoverageRow[];
 }
-export interface AgentConsoleCoverage { version: string; pages: AgentConsoleCoveragePage[]; egressProviders: string[]; mcpTargets: number }
+export interface AgentConsoleCoverageRule { path: string; cls: 'A' | 'B' | 'C'; page: string; why: string; check?: string | null; mirror?: string | null }
+export interface AgentConsoleCoverage {
+  version: string; pages: AgentConsoleCoveragePage[]; egressProviders: string[]; mcpTargets: number;
+  /** 설정 키 분류 규칙(백엔드 단일 원본) — 네이티브 OpenClaw 설정 편집기가 키마다 A/B/C와 사유를 표시 */
+  rules?: AgentConsoleCoverageRule[]; sensitiveKey?: string;
+  /** 잠긴 게이트웨이 메서드의 한국어 사유 [접두사, 사유] */
+  methodReasons?: Array<[string, string]>;
+}
 
 export interface AgentLlmView {
   configured: boolean;

@@ -37,6 +37,7 @@ const {
 const { createVerifier } = require('./agent-internal-signature');
 const { createConsoleProxy, parseConsolePath } = require('./agent-console');
 const consoleCoverage = require('./agent-console-coverage');
+const consolePolicy = require('./agent-console-policy');
 
 const ROUTE_PREFIX = '/api/agent';
 const INTERNAL_PREFIX = '/internal/agent';
@@ -1347,7 +1348,17 @@ function createAgentApi({
       if (p === `${ROUTE_PREFIX}/console/session` && m === 'POST') return (await consoleSession(req, res, actor)), true;
       if (p === `${ROUTE_PREFIX}/console/coverage` && m === 'GET') {
         need(actor, PERM_ADMIN);
-        return send(res, 200, { version: agentOpenClaw.OPENCLAW_VERSION, pages: consoleCoverage.pageSummary(), egressProviders: settings.consoleEgressProviders, mcpTargets: settings.consoleMcpTargets.length }), true;
+        // rules/sensitiveKey/methodReasons: the native RCC OpenClaw pages classify every config key
+        // (A/B/C, Korean reason) and explain locked gateway methods with the same data the proxy enforces.
+        return send(res, 200, {
+          version: agentOpenClaw.OPENCLAW_VERSION,
+          pages: consoleCoverage.pageSummary(),
+          rules: consoleCoverage.RULES.map((r) => ({ path: r.path, cls: r.cls, page: r.page, why: r.why, check: r.check || null, mirror: r.mirror || null })),
+          sensitiveKey: consoleCoverage.SENSITIVE_KEY,
+          methodReasons: consolePolicy.METHOD_REASONS,
+          egressProviders: settings.consoleEgressProviders,
+          mcpTargets: settings.consoleMcpTargets.length,
+        }), true;
       }
       if (p === `${ROUTE_PREFIX}/chat` && m === 'POST') return (await chat(req, res, actor)), true;
       if (p === `${ROUTE_PREFIX}/runtime` && m === 'GET') {
