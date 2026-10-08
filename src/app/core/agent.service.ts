@@ -427,7 +427,8 @@ export class AgentService {
     return this.call('/api/agent/console/coverage');
   }
   consoleInfo(): Promise<AgentConsoleInfo> {
-    return this.call('/api/agent/console');
+    // Not the bare /api/agent/console: browsers may hold a cached 301 for it (old nginx trailing-slash redirect).
+    return this.call('/api/agent/console/info');
   }
   /** Control UI iframe용 HttpOnly 쿠키 티켓 발급(관리자 + AAL2). refresh=true는 감사 기록을 남기지 않는 연장. */
   consoleSession(gateway: AgentConsoleGatewayId, refresh = false): Promise<AgentConsoleSession> {

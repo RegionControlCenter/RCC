@@ -611,6 +611,13 @@ test('OpenClaw 콘솔: nginx WS upgrade + no frame-ancestors none on the console
   assert.match(loc[1], /add_header X-Content-Type-Options nosniff always;/, 'own add_header set => server CSP not inherited');
   assert.doesNotMatch(loc[1], /Content-Security-Policy|X-Frame-Options|frame-ancestors/);
   assert.ok(nginx.indexOf('location ^~ /api/agent/console/') < nginx.indexOf('location ^~ /api/agent/ {'));
+  // no automatic trailing-slash 301 to http://host:8080 (browser: "Failed to fetch")
+  assert.match(nginx, /^    absolute_redirect off;/m);
+  assert.match(nginx, /^    port_in_redirect off;/m);
+  const exact = nginx.match(/location = \/api\/agent\/console \{([\s\S]*?)\n    \}/);
+  assert.ok(exact, 'exact /api/agent/console location');
+  assert.match(exact[1], /proxy_pass http:\/\/\$backend:8080\$request_uri;/);
+  assert.match(read('src/app/core/agent.service.ts'), /'\/api\/agent\/console\/info'/);
   // every other location keeps frame-ancestors 'none'
   assert.match(nginx, /^    add_header Content-Security-Policy "[^"]*frame-ancestors 'none'/m);
   const server = read('backend/opensphere-console-backend/server.js');

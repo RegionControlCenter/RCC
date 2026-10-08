@@ -1335,7 +1335,9 @@ function createAgentApi({
         return send(res, result.status === 'unavailable' ? 503 : 200, result), true;
       }
       if (!configured) throw httpError(503, 'agent plane is not configured on this control center');
-      if (p === `${ROUTE_PREFIX}/console` && m === 'GET') return send(res, 200, await consoleInfo(actor)), true;
+      // /console/info is what the web app calls: browsers cache nginx's old trailing-slash
+      // 301 for the bare /console URL (to an http://…:8080 origin), so it must not be reused.
+      if ((p === `${ROUTE_PREFIX}/console` || p === `${ROUTE_PREFIX}/console/info`) && m === 'GET') return send(res, 200, await consoleInfo(actor)), true;
       if (p === `${ROUTE_PREFIX}/console/session` && m === 'POST') return (await consoleSession(req, res, actor)), true;
       if (p === `${ROUTE_PREFIX}/console/coverage` && m === 'GET') {
         need(actor, PERM_ADMIN);

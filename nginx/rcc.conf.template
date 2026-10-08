@@ -19,6 +19,13 @@ access_log /var/log/nginx/access.log rcc_json;
 server {
     listen 8080;
     server_name _;
+    # nginx answers a prefix location requested without its trailing slash
+    # (e.g. /api/agent/console for `location ^~ /api/agent/console/`) with a
+    # 301. Absolute redirects would point at http://<host>:8080/... (the pod
+    # port behind TLS ingress): mixed content + cross-origin, which a browser
+    # fetch() reports only as "Failed to fetch". Keep every redirect relative.
+    absolute_redirect off;
+    port_in_redirect off;
     root /usr/share/nginx/html;
     index index.html;
     resolver 10.43.0.10 valid=10s;
@@ -197,6 +204,19 @@ server {
     # frame-ancestors 'self'. This location therefore defines its own headers
     # WITHOUT the server-level CSP (frame-ancestors 'none' would block the
     # iframe); X-Frame-Options is never added here.
+    # The console info endpoint itself (no trailing slash) goes straight to the
+    # backend; it must never become nginx's automatic trailing-slash 301.
+    location = /api/agent/console {
+        set $backend polyon-rcc-backend.polyon-rcc.svc.cluster.local;
+        proxy_pass http://$backend:8080$request_uri;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-OS-Correlation-ID $rcc_correlation_id;
+    }
+
     location ^~ /api/agent/console/ {
         set $backend polyon-rcc-backend.polyon-rcc.svc.cluster.local;
         proxy_pass http://$backend:8080$request_uri;

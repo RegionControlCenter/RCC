@@ -68,10 +68,22 @@ function viewPath(view: string | null | undefined): string {
         <p>OpenClaw 게이트웨이에 내장된 설정 앱(Control UI)을 RCC 안에서 그대로 열고 편집합니다. RCC 백엔드가 세션·권한·MFA를 확인한 뒤 프록시하고, 저장 요청마다 RCC 정책을 적용합니다. 설정 항목은 A(바로 편집) · B(RCC 정책 검사 후 저장, 모델은 LLM 정책과 동기화) · C(보안상 잠금)로 나뉘며, 아래 띠에 현재 화면의 분류와 잠금 사유가 표시됩니다.</p>
       </os-page-header>
 
-      @if (auth.assurance() !== 'aal2' && (info()?.aal2Required ?? true)) {
-        <clr-alert clrAlertType="warning" [clrAlertClosable]="false">
-          <clr-alert-item><span class="alert-text">OpenClaw 콘솔은 MFA(AAL2) 추가 인증이 필요합니다. <a routerLink="/me" [queryParams]="{ tab: 'security' }">내 정보 · 보안</a>에서 인증하세요.</span></clr-alert-item>
-        </clr-alert>
+      @if (needsStepUp()) {
+        <section class="oc-stepup" aria-label="OpenClaw 콘솔 추가 인증">
+          <strong>OpenClaw 콘솔은 MFA(AAL2) 추가 인증이 필요합니다.</strong>
+          @if (totpState() === 'none') {
+            <span>등록된 인증 앱(TOTP)이 없습니다. 먼저 인증 앱을 등록한 뒤 이 화면으로 돌아오세요.</span>
+            <a class="btn btn-sm btn-primary" routerLink="/me" [queryParams]="{ tab: 'security' }">내 정보 · 보안에서 인증 앱 등록</a>
+          } @else {
+            <span>인증 앱의 6자리 코드를 입력하면 현재 세션을 승격하고 콘솔을 바로 엽니다.</span>
+            <form class="oc-stepup-form" (submit)="$event.preventDefault(); stepUp()">
+              <input class="clr-input" type="text" inputmode="numeric" autocomplete="one-time-code" name="mfa-code" maxlength="6" pattern="[0-9]{6}"
+                aria-label="인증 앱 6자리 코드" placeholder="000000" [value]="mfaCode()" (input)="onMfaInput($any($event.target).value)" />
+              <button class="btn btn-sm btn-primary" type="submit" [disabled]="stepUpBusy() || mfaCode().length !== 6">{{ stepUpBusy() ? '인증 중…' : '추가 인증 후 콘솔 열기' }}</button>
+            </form>
+          }
+          @if (stepUpError(); as se) { <span class="oc-stepup-error">{{ se }}</span> }
+        </section>
       }
       @if (error(); as e) {
         <clr-alert clrAlertType="danger" [clrAlertClosable]="false">
@@ -170,6 +182,11 @@ function viewPath(view: string | null | undefined): string {
       .oc-cov-body { padding: 0.2rem 0.75rem 0.5rem; max-height: 14rem; overflow: auto; display: grid; gap: 0.35rem; }
       .oc-cov-body ul { margin: 0.15rem 0 0 1rem; padding: 0; }
       .oc-cov-body code { font-size: 0.68rem; }
+      .oc-stepup { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0 0 0.6rem; padding: 0.55rem 0.75rem; border: 1px solid var(--clr-alert-warning-border-color, #ffdc0b); background: var(--clr-alert-warning-bg-color, #fff8d6); font-size: 0.75rem; }
+      .oc-stepup-form { display: inline-flex; gap: 0.4rem; align-items: center; }
+      .oc-stepup-form input { width: 6.5rem; letter-spacing: 0.15em; }
+      .oc-stepup-form .btn { margin: 0; }
+      .oc-stepup-error { color: var(--clr-color-danger-700, #c21d00); width: 100%; }
       .oc-view-label { font-size: 0.7rem; color: var(--os-ink-muted); }
       .oc-view-select { height: 1.5rem; font-size: 0.72rem; border: 1px solid var(--os-hairline); background: var(--os-canvas, #fff); color: var(--os-ink); padding: 0 0.3rem; }
     `,
@@ -195,11 +212,17 @@ export class AdminOpenClawConsole {
     { id: 'me' as const, label: '내 게이트웨이', name: '', state: 'unknown', scopes: [], path: CONSOLE_PATHS.me },
   ]);
   readonly current = computed(() => this.gateways().find((g) => g.id === this.selected()) ?? null);
+  readonly needsStepUp = computed(() => this.auth.assurance() !== 'aal2' && (this.info()?.aal2Required ?? true));
+  readonly mfaCode = signal('');
+  readonly stepUpBusy = signal(false);
+  readonly stepUpError = signal('');
+  readonly totpState = signal<'unknown' | 'verified' | 'none'>('unknown');
   readonly statusText = computed(() => {
     if (this.opening()) return '연결 준비 중';
     const s = this.session();
     if (s) return `연결됨 · 티켓 만료 ${new Date(s.expiresAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} (자동 연장)`;
-    return this.current()?.state === 'ready' ? '실행 중' : '대기';
+    const state = gatewayStateLabel(this.info() ? this.current()?.state : null);
+    return this.needsStepUp() ? `${state} · 추가 인증 후 연결` : state;
   });
   private timer: ReturnType<typeof setInterval> | null = null;
   private routeTimer: ReturnType<typeof setInterval> | null = null;
@@ -236,7 +259,30 @@ export class AdminOpenClawConsole {
       this.error.set(this.explain(e));
       return;
     }
+    if (this.needsStepUp()) {
+      // 세션 요청은 AAL2가 없으면 403이므로 보내지 않고, 화면에서 바로 추가 인증을 받는다.
+      this.auth.hasVerifiedTotp().then((ok) => this.totpState.set(ok ? 'verified' : 'none')).catch(() => this.totpState.set('unknown'));
+      return;
+    }
     await this.open(gw);
+  }
+
+  onMfaInput(value: string): void { this.mfaCode.set(String(value || '').replace(/\D/g, '').slice(0, 6)); }
+
+  /** RCC 기존 TOTP 추가 인증(AuthService.stepUpWithTotp, 내 정보 · 보안과 동일)으로 세션을 AAL2로 올리고 콘솔을 연다. */
+  async stepUp(): Promise<void> {
+    if (this.stepUpBusy() || !/^\d{6}$/.test(this.mfaCode())) return;
+    this.stepUpBusy.set(true);
+    this.stepUpError.set('');
+    try {
+      await this.auth.stepUpWithTotp(this.mfaCode());
+      this.mfaCode.set('');
+      await this.load(this.selected());
+    } catch (e) {
+      this.stepUpError.set(`추가 인증 실패: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      this.stepUpBusy.set(false);
+    }
   }
 
   select(gw: AgentConsoleGatewayId): void {
@@ -301,12 +347,30 @@ export class AdminOpenClawConsole {
 
   private explain(e: unknown): string {
     if (e instanceof AgentApiError) {
-      if (e.status === 403 && /aal2|MFA/i.test(e.message)) return 'MFA(AAL2) 추가 인증 후 다시 여세요.';
+      if (e.status === 401) return '로그인 세션이 만료되었습니다. 다시 로그인하세요.';
+      if (e.status === 403 && /aal2|MFA|step.?up|assurance/i.test(e.message)) return 'MFA(AAL2) 추가 인증이 필요합니다. 위의 입력란에 인증 앱 코드를 넣으세요.';
       if (e.status === 403) return 'AI 에이전트 관리 권한(console.agent.admin)이 필요합니다.';
       if (e.status === 409) return e.message;
       if (e.status === 503) return e.message || 'Agent plane이 구성되지 않았습니다.';
       return `${e.message} (HTTP ${e.status})`;
     }
+    // fetch() 자체가 실패(TypeError: Failed to fetch)한 경우 원문 대신 원인과 조치를 보여준다.
+    if (e instanceof TypeError || (e instanceof Error && /failed to fetch|networkerror|load failed|aborted/i.test(e.message))) {
+      return 'RCC 서버에 연결하지 못했습니다(네트워크 끊김 또는 브라우저가 요청을 차단). 페이지를 새로고침한 뒤 다시 시도하세요.';
+    }
     return e instanceof Error ? e.message : String(e);
+  }
+}
+
+/** runtime.status() 상태 → 한국어. 정보를 못 받았으면(null) '확인 불가'. */
+export function gatewayStateLabel(state: string | null | undefined): string {
+  switch (state) {
+    case 'ready': return '실행 중';
+    case 'starting': case 'restarting': return '시작 중';
+    case 'degraded': return '준비 안 됨';
+    case 'stopped': return '중지됨';
+    case 'absent': return '아직 시작 안 됨(열면 시작)';
+    case null: case undefined: return '상태 확인 불가';
+    default: return '상태 알 수 없음';
   }
 }

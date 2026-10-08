@@ -645,6 +645,11 @@ test('OpenClaw 콘솔: session ticket needs admin + AAL2, only system or own gat
   assert.equal(info.status, 200);
   assert.deepEqual(info.json.gateways.map((g) => g.id), ['system', 'me']);
   assert.equal((await call(api, ALICE, 'GET', '/api/agent/console')).status, 403);
+  // the web app uses /console/info (a browser may hold a cached 301 for the bare URL)
+  const info2 = await call(api, ADMIN, 'GET', '/api/agent/console/info');
+  assert.equal(info2.status, 200);
+  assert.deepEqual(info2.json.gateways.map((g) => g.id), ['system', 'me']);
+  assert.equal((await call(api, ALICE, 'GET', '/api/agent/console/info')).status, 403);
   // proxied console paths never fall back to Bearer auth
   const proxied = await call(api, ADMIN, 'GET', '/api/agent/console/me/');
   assert.equal(proxied.status, 401);
