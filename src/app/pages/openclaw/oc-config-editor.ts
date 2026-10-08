@@ -468,13 +468,21 @@ export class OcConfigEditor {
       const edits = [...this.drafts().values()].map((d) => ({ path: d.path, value: d.value }));
       const patch = buildMergePatch(this.config(), edits);
       const note = this.note().trim() || `RCC 네이티브 설정(${this.title()}) ${edits.length}건`;
-      await this.gw.request('config.patch', { raw: JSON.stringify(patch), note }, 90000);
+      // 게이트웨이는 불러온 시점의 설정 해시(baseHash)를 요구한다 — 그사이 다른 변경이 있으면 거부(충돌)된다.
+      const baseHash = this.hash();
+      await this.gw.request('config.patch', { raw: JSON.stringify(patch), note, ...(baseHash ? { baseHash } : {}) }, 90000);
       this.drafts.set(new Map());
       this.note.set('');
       this.saveMsg.set({ ok: true, text: `저장했습니다(${edits.length}건). RCC 감사 기록(agent_config_revision)에 남았습니다. 게이트웨이가 다시 시작되면 자동으로 다시 연결합니다.` });
       await this.reload().catch(() => undefined);
     } catch (e) {
-      this.saveMsg.set({ ok: false, text: `저장하지 못했습니다: ${this.gw.explain(e)}` });
+      const why = this.gw.explain(e);
+      if (/changed since last load|base hash/i.test(why)) {
+        await this.reload().catch(() => undefined);
+        this.saveMsg.set({ ok: false, text: '그사이 다른 곳에서 설정이 바뀌어 저장하지 않았습니다. 최신 설정을 다시 불러왔으니 확인 후 다시 저장하세요(입력한 값은 유지됩니다).' });
+      } else {
+        this.saveMsg.set({ ok: false, text: `저장하지 못했습니다: ${why}` });
+      }
     } finally {
       this.saving.set(false);
     }
