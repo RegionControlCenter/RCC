@@ -536,9 +536,15 @@ test('OpenClaw 콘솔 편집: frame policy on the admin WebSocket, PVC home merg
   const proxy = read('backend/opensphere-console-backend/agent-console.js');
   assert.match(proxy, /admin console requires the RCC frame policy/);
   assert.match(proxy, /delete headers\['sec-websocket-extensions'\]/);
-  for (const m of ['plugins.install', 'update.run', 'channels.start', 'exec.approvals.set', 'terminal.open', 'secrets.store.set', 'device.pair.approve', 'gateway.restart.request']) {
+  for (const m of ['plugins.credentials.inspect', 'update.run', 'channels.start', 'exec.approvals.set', 'terminal.open', 'secrets.store.set', 'device.pair.approve', 'gateway.restart.request']) {
     assert.equal(pol.isMethodAllowed(m), false, m);
   }
+  // 플러그인 / Skills / 스킬 워크숍: lifecycle allowed behind the frame policy, but only from the ClawHub catalog
+  for (const m of ['plugins.install', 'plugins.uninstall', 'plugins.setEnabled', 'skills.install', 'skills.proposals.apply']) assert.equal(pol.isMethodAllowed(m), true, m);
+  assert.equal(pol.validateRequest('plugins.install', { source: 'npm', spec: 'evil' }).ok, false);
+  assert.match(read('backend/opensphere-console-backend/agent-console-ws.js'), /pluginInstallVerdict/);
+  assert.match(read('src/app/pages/admin-openclaw-console.ts'), /id: 'plugins', label: '플러그인/);
+  assert.match(read('src/app/pages/admin-openclaw-console.ts'), /id: 'skills\/workshop', label: '스킬 워크숍'/);
   for (const p of ['gateway.auth.mode', 'gateway.auth.trustedProxy.allowUsers', 'mcp.servers.rccops.url', 'tools.deny', 'plugins.installs', 'channels.telegram', 'update.auto.enabled', 'models.providers.rcc.apiKey', 'models.providers.rcc.baseUrl', 'cron.triggers.enabled', 'tools.exec.host']) {
     assert.equal(pol.isEditablePath(p), false, p);
   }
@@ -574,7 +580,7 @@ test('OpenClaw 설정 커버리지: 모든 스키마 키·설정 화면이 A/B/C
   const keys = JSON.parse(read('docs/design/openclaw-2026.9.8-config-keys.json'));
   assert.ok(keys.topLevel.length >= 40);
   for (const k of keys.topLevel) assert.ok(cov.ruleFor(k), `top-level ${k} has a rule`);
-  assert.equal(cov.pageSummary().length, 28);
+  assert.equal(cov.pageSummary().length, 31);
   const gen = require('child_process').spawnSync(process.execPath, [path.join(__dirname, '../opensphere-console-backend/scripts/gen-config-coverage.js'), '--check'], { encoding: 'utf8' });
   assert.equal(gen.status, 0, `coverage doc up to date: ${gen.stderr}`);
   const doc = read('docs/design/OPENCLAW-CONFIG-COVERAGE.md');

@@ -50,6 +50,7 @@ function cookieName(gateway) { return `rcc_oc_console_${gateway}`; }
 function cookiePath(gateway) { return `${PREFIX}/${gateway}`; }
 function uiPath(gateway) { return `${PREFIX}/${gateway}/`; }
 
+const CATALOG_ICON_RE = /^\/__openclaw__\/catalog-icon\/(https%3A%2F%2F[A-Za-z0-9%._~!$&'()*+,;=:@-]{1,2000})$/i;
 /** Parse "/api/agent/console/<gw>[/rest]" -> { gateway, path } or null. */
 function parseConsolePath(rawUrl) {
   let url;
@@ -61,6 +62,16 @@ function parseConsolePath(rawUrl) {
   const base = `${PREFIX}/${seg}`;
   if (p !== base && !p.startsWith(`${base}/`)) return null;
   // Normalized path only: no dot segments or encoded separators reach upstream.
+  // One exception: the marketplace icon route carries an encoded https URL as its
+  // single last segment (the gateway only serves icons it registered from ClawHub).
+  const icon = p.slice(base.length).match(CATALOG_ICON_RE);
+  if (icon) {
+    let target = null;
+    let decoded = '';
+    try { decoded = decodeURIComponent(icon[1]); target = new URL(decoded); } catch { target = null; }
+    if (!target || target.protocol !== 'https:' || /(^|\/)\.\.?(\/|$|\?)|\\/.test(decoded)) return { gateway: seg, invalid: true };
+    return { gateway: seg, path: p + url.search };
+  }
   if (/(^|\/)\.\.?(\/|$)|%2f|%5c|\\/i.test(p)) return { gateway: seg, invalid: true };
   return { gateway: seg, path: p + url.search };
 }

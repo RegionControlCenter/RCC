@@ -16,7 +16,8 @@ const REFRESH_MS = 10 * 60 * 1000;
  * Control UI 바로 가기(고정 허용 목록). 경로는 Control UI basePath 아래 상대 경로다.
  * 시스템 게이트웨이는 네이티브 설정 앱 전체(왼쪽 설정 메뉴 포함)를 편집 가능 상태로 연다:
  * WebSocket에 operator.admin이 붙지만 모든 요청 프레임이 RCC 정책(agent-console-policy.js)을
- * 통과해야 하며, 잠긴 항목(모델·도구·게이트웨이 인증·MCP·플러그인·채널·업데이트 등)은 거부된다.
+ * 통과해야 하며, 잠긴 항목(도구·게이트웨이 인증·RCC MCP·채널·업데이트·카탈로그 밖 플러그인 등)은 거부된다.
+ * 플러그인(마켓플레이스)·Skills·스킬 워크숍은 네이티브 페이지 그대로 열리고, 설치는 RCC 공급망 검사를 거친다.
  */
 export const CONSOLE_VIEWS: ReadonlyArray<{ id: string; label: string }> = [
   { id: 'settings/agents', label: '설정 → 에이전트' },
@@ -24,7 +25,9 @@ export const CONSOLE_VIEWS: ReadonlyArray<{ id: string; label: string }> = [
   { id: 'sessions', label: '세션' },
   { id: 'usage', label: '사용량' },
   { id: 'activity', label: '활동' },
+  { id: 'plugins', label: '플러그인(마켓플레이스)' },
   { id: 'skills', label: 'Skills' },
+  { id: 'skills/workshop', label: '스킬 워크숍' },
   { id: 'settings/model-providers', label: '설정 → 모델' },
   { id: 'settings/mcp', label: '설정 → MCP' },
   { id: 'logs', label: '로그' },
@@ -35,7 +38,9 @@ const ROUTE_POLL_MS = 1000;
 /** Control UI 경로(/api/agent/console/system/settings/mcp → /settings/mcp)를 커버리지 페이지로 대응시킨다. */
 export function coveragePageFor(pathname: string, pages: ReadonlyArray<AgentConsoleCoveragePage>): AgentConsoleCoveragePage | null {
   const rel = '/' + String(pathname || '').replace(/^\/api\/agent\/console\/(system|me)\/?/, '').replace(/\/+$/, '');
-  return pages.find((p) => rel === p.route || rel.startsWith(p.route + '/')) ?? null;
+  // Longest route wins (/skills/workshop before /skills).
+  return [...pages].sort((a, b) => b.route.length - a.route.length)
+    .find((p) => rel === p.route || rel.startsWith(p.route + '/')) ?? null;
 }
 /** Control UI는 localStorage 'openclaw.i18n.locale'로 언어를 고른다(same-origin이라 RCC가 기본값을 둘 수 있다). */
 const CONTROL_UI_LOCALE_KEY = 'openclaw.i18n.locale';
@@ -156,11 +161,12 @@ function viewPath(view: string | null | undefined): string {
         } @else {
           <div class="oc-console-empty">
             @if (opening()) { <span class="spinner spinner-sm"></span> <span>게이트웨이를 준비하는 중입니다. 처음 시작하면 1분 정도 걸릴 수 있습니다.</span> }
+            @else if (needsStepUp()) { <span>위에서 MFA 추가 인증을 마치면 OpenClaw Control UI가 여기에 표시됩니다.</span> }
             @else { <span>게이트웨이를 선택하면 OpenClaw Control UI가 여기에 표시됩니다.</span> }
           </div>
         }
       </div>
-      <p class="oc-console-note">RCC 시스템 에이전트는 편집 가능(설정 저장 포함)으로, 내 게이트웨이는 대화 가능(operator.read · operator.write)으로 열립니다. 다른 사용자의 게이트웨이는 선택할 수 없습니다. A 항목(에이전트 이름·페르소나·생각 수준, 메시지·대화 기록, UI, 세션, 메모리 인용, 도구 검색 등)은 바로 저장되고, B 항목(모델·대체 모델·모델 카탈로그, TTS·음성 대화, 웹 검색·미디어, 메모리 검색, 자동화(cron), 승인된 내부 MCP 서버)은 RCC 정책 검사(모델 허용 목록·외부 송신 허용 공급자·승인된 MCP 대상)를 통과해야 저장되며 모델 변경은 <a routerLink="/agent/llm">LLM · API 키</a> 화면의 agent_policy에 동기화됩니다. 저장한 값은 시스템 게이트웨이 볼륨(PVC)에 남고 변경마다 Supabase 감사(agent_config_revision, 비밀값 가림)에 기록됩니다. C 항목(실행·터미널, 플러그인 설치·업데이트, 외부 채널, 게이트웨이 인증·trusted-proxy, 비밀 정보, 클러스터에 직접 쓰는 도구)은 사유와 함께 거부되고 시작할 때마다 RCC 값으로 되돌립니다. 키는 Kubernetes Secret에만 있고, 클러스터 변경은 여전히 propose_change PR과 2인 승인으로만 가능합니다.</p>
+      <p class="oc-console-note">RCC 시스템 에이전트는 편집 가능(설정 저장 포함)으로, 내 게이트웨이는 대화 가능(operator.read · operator.write)으로 열립니다. 다른 사용자의 게이트웨이는 선택할 수 없습니다. A 항목(에이전트 이름·페르소나·생각 수준, 메시지·대화 기록, UI, 세션, 메모리 인용, 도구 검색 등)은 바로 저장되고, B 항목(모델·대체 모델·모델 카탈로그, TTS·음성 대화, 웹 검색·미디어, 메모리 검색, 자동화(cron), 승인된 내부 MCP 서버)은 RCC 정책 검사(모델 허용 목록·외부 송신 허용 공급자·승인된 MCP 대상)를 통과해야 저장되며 모델 변경은 <a routerLink="/agent/llm">LLM · API 키</a> 화면의 agent_policy에 동기화됩니다. 저장한 값은 시스템 게이트웨이 볼륨(PVC)에 남고 변경마다 Supabase 감사(agent_config_revision, 비밀값 가림)에 기록됩니다. 플러그인(마켓플레이스)·Skills·스킬 워크숍 페이지에서는 ClawHub 카탈로그(공식·ClawHub) 플러그인을 설치·삭제·켜기/끄기 할 수 있습니다. 설치 때 RCC가 정확한 버전을 고정하고 이름·버전·게시자를 감사에 기록하며, 외부 서비스 연결(egress 허용 목록 밖)·외부 채널·MCP 서버가 필요하거나 보안 검사 위험·RCC 잠금 기능(브라우저·컴퓨터 제어·코드 실행 등)인 플러그인은 한국어 사유와 함께 거부합니다. 설치한 플러그인은 시스템 게이트웨이 볼륨(PVC)에 남습니다. C 항목(실행·터미널, 카탈로그 밖(npm·git·로컬) 플러그인 설치, 업데이트, 외부 채널, 게이트웨이 인증·trusted-proxy, 비밀 정보, 클러스터에 직접 쓰는 도구)은 사유와 함께 거부되고 시작할 때마다 RCC 값으로 되돌립니다. 키는 Kubernetes Secret에만 있고, 클러스터 변경은 여전히 propose_change PR과 2인 승인으로만 가능합니다.</p>
     </div>
   `,
   styles: [

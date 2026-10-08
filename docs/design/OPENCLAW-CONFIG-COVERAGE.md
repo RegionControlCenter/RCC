@@ -19,10 +19,10 @@
 
 ## 요약
 
-- 설정 규칙 158개: **A 27 · B 33 · C 98**
-- 게이트웨이 메서드(설정 키가 아닌 화면 기능) 28개: A 6 · B 1 · C 17 · 읽기 전용 4
+- 설정 규칙 160개: **A 27 · B 35 · C 98**
+- 게이트웨이 메서드(설정 키가 아닌 화면 기능) 35개: A 9 · B 4 · C 18 · 읽기 전용 4
 - 스키마 키 경로 1553개의 실효 분류: A 134 · B 98 · C 1321
-- 이전(이번 변경 전) 상태: 편집 가능 22 · 잠김 134 · 깨짐 7
+- 이전(이번 변경 전) 상태: 편집 가능 22 · 잠김 136 · 깨짐 9
 
 ### 화면별
 
@@ -41,8 +41,11 @@
 | 에이전트 기본 설정 (`ai-agents`) | `/settings/ai-agents` | 4 | 11 | 24 | 0 | 
 | 모델 (`model-providers`) | `/settings/model-providers` | 0 | 1 | 3 | 0 | 
 | 검색 (`search`) | `/settings/search` | 0 | 1 | 3 | 0 | 
-| 플러그인 (`plugins`) | `/settings/plugins` | 0 | 0 | 2 | 0 | 
-| Skills (`skills`) | `/settings/skills` | 4 | 0 | 2 | 0 | 
+| 플러그인 (`plugins`) | `/plugins` | 1 | 2 | 2 | 0 | 
+| 플러그인 설정 (`plugin-settings`) | `/settings/plugins` | 0 | 2 | 1 | 0 | 
+| Skills (`skills-hub`) | `/skills` | 1 | 1 | 1 | 0 | 
+| 스킬 워크숍 (`skill-workshop`) | `/skills/workshop` | 1 | 0 | 0 | 0 | 
+| Skills 설정 (`skills`) | `/settings/skills` | 4 | 0 | 1 | 0 | 
 | MCP (`mcp`) | `/settings/mcp` | 1 | 1 | 4 | 0 | 
 | 메모리 (`memory`) | `/settings/memory` | 1 | 2 | 3 | 0 | 
 | 자동화 (`automation`) | `/settings/automation` | 5 | 2 | 14 | 0 | 
@@ -100,8 +103,8 @@
 | `desktop` | 실험실 | C 잠금 | 0 / 0 / 6 | 데스크톱 공유·원격 제어 |
 | `memory` | 메모리 | A 편집 | 1 / 16 / 4 | 메모리 인용 표시 |
 | `mcp` | MCP | C 잠금 | 1 / 1 / 6 | MCP 설정은 RCC가 관리 |
-| `skills` | Skills | C 잠금 | 7 / 0 / 16 | 스킬 설치·외부 디렉터리·워크숍(스킬 생성) = 공급망·코드 작성 |
-| `plugins` | 플러그인 | C 잠금 | 0 / 0 / 76 | 플러그인 설치·활성화·슬롯 = 공급망/임의 코드 |
+| `skills` | Skills 설정 | C 잠금 | 7 / 0 / 16 | 스킬 외부 디렉터리·설치 관리자(패키지 관리자 실행)·워처는 RCC가 관리(스킬 설치·워크숍은 Skills 페이지 RPC로 허용) |
+| `plugins` | 플러그인 설정 | C 잠금 | 0 / 0 / 76 | 플러그인 전역 켜기·로드 경로·슬롯·전역 허용/거부 목록은 RCC가 관리(설치·켜기/끄기는 플러그인 페이지) |
 | `surfaces` | 채널 | C 잠금 | 0 / 0 / 3 | 전송 표면(채널)별 정책 — 외부 채널은 잠금 |
 | `proxy` | 고급 | C 잠금 | 0 / 0 / 6 | egress 프록시 = 네트워크 경로 변경 |
 
@@ -283,23 +286,47 @@
 | `tools.web.fetch.useTrustedEnvProxy` | 잠김 | C 잠금 | — | egress 프록시 경로 변경 |
 | `rpc:webSearch.test` | 잠김 | C 잠금 | — | 외부 검색 제공자 호출 |
 
-### 플러그인 — `/settings/plugins`
+### 플러그인 — `/plugins`
 
 | 키 / 기능 | 이전 상태 | 분류 | 검사 | 사유 |
 |---|---|---|---|---|
-| `plugins` | 잠김 | C 잠금 | — | 플러그인 설치·활성화·슬롯 = 공급망/임의 코드 |
-| `rpc:plugins.install / uninstall / setEnabled` | 잠김 | C 잠금 | — | 플러그인 설치·활성화 |
+| `rpc:plugins.catalog.* / plugins.list / search / inspect` | 편집 가능 | A 편집 | — | 마켓플레이스 검색·카테고리·추천/인기·상세(읽기) |
+| `rpc:plugins.install` | 잠김 | B RCC 정책 | — | ClawHub 카탈로그(공식·ClawHub)만, 정확한 버전 고정, 이름·버전·게시자·검증 등급을 감사 기록. 외부 제공자(egress 허용 목록 밖)·외부 채널·MCP 서버를 추가하거나 보안 검사 위험·RCC 잠금 플러그인이면 한국어 사유로 거부 |
+| `rpc:plugins.uninstall / setEnabled / reload / refresh` | 잠김 | B RCC 정책 | — | 삭제·켜기/끄기·재로드(감사 기록). RCC 잠금 플러그인은 켤 수 없음 |
+| `rpc:plugins.install (npm·git·로컬·아카이브·마켓플레이스)` | 잠김 | C 잠금 | — | 카탈로그 밖 설치 소스 = 공급망 위험 |
+| `rpc:plugins.credentials.inspect / controlUi.reload / sessionAction` | 잠김 | C 잠금 | — | 플러그인 자격 증명 조회·사용자 지정 UI·세션 동작 |
 
-### Skills — `/settings/skills`
+### 플러그인 설정 — `/settings/plugins`
 
 | 키 / 기능 | 이전 상태 | 분류 | 검사 | 사유 |
 |---|---|---|---|---|
-| `skills` | 잠김 | C 잠금 | — | 스킬 설치·외부 디렉터리·워크숍(스킬 생성) = 공급망·코드 작성 |
+| `plugins` | 잠김 | C 잠금 | — | 플러그인 전역 켜기·로드 경로·슬롯·전역 허용/거부 목록은 RCC가 관리(설치·켜기/끄기는 플러그인 페이지) |
+| `plugins.entries.*.enabled` | 잠김 | B RCC 정책 | — | 플러그인 켜기/끄기: RCC 잠금 플러그인(브라우저·컴퓨터 제어·코드 실행·외부 채널·비밀 저장소 등)은 켤 수 없음 |
+| `plugins.entries.*.config` | 잠김 | B RCC 정책 | egress 허용 공급자 | 플러그인 설정: 외부 제공자 = egress: AGENT_CONSOLE_EGRESS_PROVIDERS 허용 목록만, 키는 SecretRef |
+
+### Skills — `/skills`
+
+| 키 / 기능 | 이전 상태 | 분류 | 검사 | 사유 |
+|---|---|---|---|---|
+| `rpc:skills.install (ClawHub·업로드) / skills.upload.*` | 깨짐(오류) | B RCC 정책 | — | 스킬 설치: ClawHub 슬러그·버전 또는 업로드(sha256)를 감사 기록. 의존 바이너리 설치(패키지 관리자 실행)는 불가 |
+| `rpc:skills.library.* (쓰기)` | 깨짐(오류) | A 편집 | — | 스킬 라이브러리 저장·수정·활성화(PVC 작업 공간, 감사 기록) |
+| `rpc:skills.bins` | 잠김 | C 잠금 | — | 스킬 의존 바이너리 = 노드 실행 |
+
+### 스킬 워크숍 — `/skills/workshop`
+
+| 키 / 기능 | 이전 상태 | 분류 | 검사 | 사유 |
+|---|---|---|---|---|
+| `rpc:skills.proposals.* / skills.curator.*` | 깨짐(오류) | A 편집 | — | 스킬 워크숍 제안 생성·검토·적용·격리, 큐레이터 고정(감사 기록). exec 등 도구 표면은 RCC 거부 목록 유지 |
+
+### Skills 설정 — `/settings/skills`
+
+| 키 / 기능 | 이전 상태 | 분류 | 검사 | 사유 |
+|---|---|---|---|---|
+| `skills` | 잠김 | C 잠금 | — | 스킬 외부 디렉터리·설치 관리자(패키지 관리자 실행)·워처는 RCC가 관리(스킬 설치·워크숍은 Skills 페이지 RPC로 허용) |
 | `skills.allowBundled` | 잠김 | A 편집 | — | 번들 스킬 허용 목록 |
 | `skills.limits` | 잠김 | A 편집 | — | 스킬 프롬프트 한도 |
 | `skills.entries.*.enabled` | 편집 가능 | A 편집 | — | 스킬 켜기/끄기 |
 | `rpc:skills.update (enabled)` | 편집 가능 | A 편집 | — | 스킬 켜기/끄기(API 키·env는 불가) |
-| `rpc:skills.install / skills.library.* (쓰기) / skills.proposals.*` | 깨짐(오류) | C 잠금 | — | 스킬 설치·생성 |
 
 ### MCP — `/settings/mcp`
 

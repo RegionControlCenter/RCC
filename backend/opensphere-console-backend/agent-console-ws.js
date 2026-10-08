@@ -17,6 +17,12 @@
  * gateway for the new config itself (its own config.get, never shown to the
  * browser) and reports { method, diff, config } through onEvent so the backend
  * can write the Supabase revision/audit rows.
+ *
+ * plugins.install is held until the relay has the gateway's own ClawHub catalog
+ * entry for the package (remembered from plugins.catalog.browse/get responses,
+ * or fetched with an internal plugins.catalog.get): the policy reviews egress,
+ * channels, MCP servers and the security verdict, pins the exact version in the
+ * forwarded request and the name+version go into the audit row.
  */
 const { randomBytes, createHash } = require('node:crypto');
 const policy = require('./agent-console-policy');
@@ -84,8 +90,49 @@ function createMessageParser({ onControl, onMessage, onError }) {
 
 function parseJson(buf) { try { return JSON.parse(buf.toString('utf8')); } catch { return null; } }
 
+const CATALOG_TTL_MS = 10 * 60 * 1000;
+const CATALOG_READS = new Set(['plugins.catalog.browse', 'plugins.catalog.get', 'plugins.inspect']);
+
+/** Keep audit params small: long strings are cut, large payloads summarized by hash. */
+function compactParams(value, depth = 0) {
+  if (typeof value === 'string') return value.length > 4000 ? `${value.slice(0, 4000)}…(${value.length}자)` : value;
+  if (Array.isArray(value)) return depth > 4 ? `[${value.length}]` : value.slice(0, 50).map((v) => compactParams(v, depth + 1));
+  if (value && typeof value === 'object') {
+    if (depth > 4) return '{…}';
+    return Object.fromEntries(Object.entries(value).slice(0, 60).map(([k, v]) => [k, compactParams(v, depth + 1)]));
+  }
+  return value;
+}
+
+/** What a successful plugin/skill mutation reports back (installed id + version), for the audit row. */
+function summarizeResult(method, payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  if (/^plugins\./.test(method)) {
+    const pl = payload.plugin && typeof payload.plugin === 'object' ? payload.plugin : null;
+    return compactParams({
+      pluginId: payload.pluginId || pl?.id || null,
+      pluginIds: payload.pluginIds || null,
+      version: pl?.version || pl?.installedVersion || null,
+      plugin: pl ? { id: pl.id, name: pl.name, version: pl.version, packageName: pl.packageName, enabled: pl.enabled, origin: pl.origin } : null,
+      removed: payload.removed || null,
+      restartRequired: payload.restartRequired === true,
+      warnings: payload.warnings || null,
+    });
+  }
+  if (/^skills\./.test(method)) {
+    const out = {};
+    for (const k of ['ok', 'slug', 'name', 'version', 'skillKey', 'path', 'proposalId', 'id', 'status', 'sha256']) if (payload[k] !== undefined) out[k] = payload[k];
+    return compactParams(out);
+  }
+  return null;
+}
+
 function summarizeParams(method, params) {
   const p = params && typeof params === 'object' ? params : {};
+  if (method === 'skills.install') {
+    return policy.redact({ source: p.source || null, slug: p.slug || p.name || null, version: p.version || null, sha256: p.sha256 || null, uploadId: p.uploadId || null, agentId: p.agentId || null, force: p.force === true });
+  }
+  if (/^(plugins|skills)\./.test(method)) return compactParams(policy.redact(p));
   if (method === 'agents.files.set') {
     const content = String(p.content ?? '');
     return { agentId: p.agentId ?? null, name: p.name ?? null, bytes: Buffer.byteLength(content), sha256: createHash('sha256').update(content).digest('hex'), content: content.slice(0, 65536) };
@@ -110,6 +157,54 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
   const configGets = new Set(); // client config.get ids
   let bases = []; // [sourceConfig, config] of the latest snapshot
   let current = null; // latest full (redacted by gateway) config, audit "before"
+  // ClawHub catalog facts seen in gateway responses (plugin install review)
+  const reads = new Map(); // client request id -> method (catalog reads)
+  const byPackage = new Map(); // packageName -> catalog id
+  const byPluginId = new Map(); // installed/official plugin id -> catalog id
+  const details = new Map(); // catalog id -> { at, plugin, detail }
+  function learnEntry(e) {
+    if (!e || typeof e !== 'object' || typeof e.id !== 'string') return;
+    if (e.catalog?.packageName) byPackage.set(e.catalog.packageName, e.id);
+    if (e.local?.install?.packageName) byPackage.set(e.local.install.packageName, e.id);
+    if (e.local?.install?.pluginId) byPluginId.set(e.local.install.pluginId, e.id);
+    if (e.local?.pluginId) byPluginId.set(e.local.pluginId, e.id);
+  }
+  function learnDetail(result) {
+    if (!result || typeof result !== 'object' || !result.plugin || !result.detail) return;
+    learnEntry(result.plugin);
+    if (result.detail.packageName) byPackage.set(result.detail.packageName, result.plugin.id);
+    details.set(result.plugin.id, { at: Date.now(), plugin: result.plugin, detail: result.detail });
+  }
+  function learn(method, payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (method === 'plugins.catalog.browse') (Array.isArray(payload.items) ? payload.items : []).forEach(learnEntry);
+    else if (method === 'plugins.catalog.get') learnDetail(payload);
+    else if (method === 'plugins.inspect' && payload.catalog) learnDetail(payload.catalog);
+  }
+  function deny(msg, message) {
+    toClient({ type: 'res', id: msg.id, ok: false, error: { code: 'INVALID_REQUEST', message } });
+    onEvent({ kind: 'denied', method: msg.method, message, params: summarizeParams(msg.method, msg.params) });
+  }
+  /** Review a held plugins.install with the catalog facts, then forward it (version pinned) or deny it. */
+  function finishInstall(msg, facts) {
+    let pctx = {};
+    try { pctx = context() || {}; } catch { pctx = {}; }
+    const v = policy.pluginInstallVerdict(msg.params, facts, pctx);
+    if (!v.ok) { deny(msg, v.message); return; }
+    pending.set(msg.id, { method: msg.method, params: { ...summarizeParams(msg.method, msg.params), plugin: v.audit }, changed: null, mirror: null });
+    toUpstream({ ...msg, params: v.params });
+  }
+  function preflightInstall(msg) {
+    const p = msg.params && typeof msg.params === 'object' ? msg.params : {};
+    const id = p.source === 'official' ? (byPluginId.get(p.pluginId) || p.pluginId) : byPackage.get(p.packageName);
+    const cached = id ? details.get(id) : null;
+    if (cached && Date.now() - cached.at < CATALOG_TTL_MS) { finishInstall(msg, cached); return; }
+    if (!id || !/^[A-Za-z0-9_-]{1,512}$/.test(String(id))) { finishInstall(msg, null); return; }
+    internalSeq += 1;
+    const rid = `${INTERNAL_PREFIX}${internalSeq}`;
+    internal.set(rid, { preflight: msg });
+    toUpstream({ type: 'req', id: rid, method: 'plugins.catalog.get', params: { id } });
+  }
 
   const toClient = (obj) => { if (!client.destroyed) client.write(encodeFrame(1, JSON.stringify(obj), false)); };
   const toUpstream = (obj) => { if (!upstream.destroyed) upstream.write(encodeFrame(1, JSON.stringify(obj), true)); };
@@ -137,11 +232,9 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
         let pctx = {};
         try { pctx = context() || {}; } catch { pctx = {}; }
         const verdict = policy.validateRequest(msg.method, msg.params, { bases, context: pctx });
-        if (!verdict.ok) {
-          toClient({ type: 'res', id, ok: false, error: { code: 'INVALID_REQUEST', message: verdict.message } });
-          onEvent({ kind: 'denied', method: msg.method, message: verdict.message, params: summarizeParams(msg.method, msg.params) });
-          return;
-        }
+        if (!verdict.ok) { deny(msg, verdict.message); return; }
+        if (verdict.preflight === 'plugin-catalog') { preflightInstall(msg); return; }
+        if (CATALOG_READS.has(msg.method) && (typeof id === 'string' || typeof id === 'number')) reads.set(id, msg.method);
         if (policy.MUTATING.includes(msg.method)) pending.set(id, { method: msg.method, params: summarizeParams(msg.method, msg.params), changed: verdict.changed || null, mirror: verdict.mirror || null });
         if (msg.method === 'config.get') configGets.add(id);
       }
@@ -154,11 +247,16 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
     onError: fail,
     onMessage: ({ opcode, data, raws }) => {
       const text = opcode === 1 ? data.toString('utf8') : '';
-      const interesting = opcode === 1 && (internal.size || pending.size || configGets.size || text.includes('hello-ok'));
+      const interesting = opcode === 1 && (internal.size || pending.size || configGets.size || reads.size || text.includes('hello-ok'));
       const msg = interesting ? parseJson(data) : null;
       if (msg && msg.type === 'res' && typeof msg.id === 'string' && internal.has(msg.id)) {
         const job = internal.get(msg.id);
         internal.delete(msg.id);
+        if (job.preflight) {
+          if (msg.ok) { learnDetail(msg.payload); finishInstall(job.preflight, msg.payload && msg.payload.detail ? msg.payload : null); }
+          else deny(job.preflight, `RCC 정책: 플러그인 카탈로그 정보를 가져오지 못해 설치를 보류했습니다(${String(msg.error?.message || 'ClawHub 응답 없음').slice(0, 160)}). 잠시 후 다시 시도하세요.`);
+          return;
+        }
         const before = current;
         if (msg.ok) remember(msg.payload);
         if (job.audit) {
@@ -172,10 +270,12 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
         requestConfig();
       }
       if (msg && msg.type === 'res' && configGets.has(msg.id)) { configGets.delete(msg.id); if (msg.ok) remember(msg.payload); }
+      if (msg && msg.type === 'res' && reads.has(msg.id)) { const m = reads.get(msg.id); reads.delete(msg.id); if (msg.ok) learn(m, msg.payload); }
       if (msg && msg.type === 'res' && pending.has(msg.id)) {
         const req = pending.get(msg.id);
         pending.delete(msg.id);
-        if (msg.ok) requestConfig({ method: req.method, params: req.params, changed: msg.payload?.changedPaths || req.changed, mirror: req.mirror });
+        const result = msg.ok ? summarizeResult(req.method, msg.payload) : null;
+        if (msg.ok) requestConfig({ method: req.method, params: result ? { ...req.params, result } : req.params, changed: msg.payload?.changedPaths || req.changed, mirror: req.mirror });
         else if (/^config\./.test(req.method) && /\bpersisted\b/i.test(String(msg.error?.message || ''))) {
           // The gateway saved the change but restarts to apply it (e.g. cron): audit it as a change now,
           // the follow-up config.get may not be answered before the restart.
@@ -201,4 +301,4 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
   upstream.on('error', () => client.destroy());
 }
 
-module.exports = { relayWithPolicy, encodeFrame, createMessageParser, INTERNAL_PREFIX };
+module.exports = { relayWithPolicy, encodeFrame, createMessageParser, summarizeParams, summarizeResult, INTERNAL_PREFIX };

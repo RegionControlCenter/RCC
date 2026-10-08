@@ -17,17 +17,21 @@ const BASE = () => buildOpenClawConfig({
 });
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
-test('method policy: settings reads/writes pass; plugin install, update, channels, exec approvals, terminal, secrets, pairing, unknown are rejected', () => {
+test('method policy: settings reads/writes and plugin/skill lifecycle pass; plugin credentials, update, channels, exec approvals, terminal, secrets, pairing, unknown are rejected', () => {
   for (const m of ['connect', 'config.get', 'config.schema', 'agents.list', 'agents.files.get', 'skills.status', 'models.list', 'chat.send', 'config.set', 'config.patch', 'agents.update', 'update.status',
     'exec.approval.list', 'plugin.approval.list', 'openclaw.approval.list', 'approval.history',
     // class-B automation jobs and read-only lists the settings pages load
-    'cron.add', 'cron.update', 'cron.remove', 'cron.run', 'channels.pairing.list', 'device.pair.list', 'node.pair.list', 'skills.library.list', 'users.github.status', 'secrets.store.list']) {
+    'cron.add', 'cron.update', 'cron.remove', 'cron.run', 'channels.pairing.list', 'device.pair.list', 'node.pair.list', 'skills.library.list', 'users.github.status', 'secrets.store.list',
+    // 플러그인 / Skills / 스킬 워크숍 (supply-chain checked, audited)
+    'plugins.catalog.browse', 'plugins.catalog.categories', 'plugins.catalog.get', 'plugins.list', 'plugins.inspect',
+    'plugins.install', 'plugins.uninstall', 'plugins.setEnabled', 'plugins.reload', 'plugins.refresh',
+    'skills.install', 'skills.library.save', 'skills.library.read', 'skills.proposals.create', 'skills.proposals.apply', 'skills.curator.pin', 'skills.upload.commit', 'skills.workshop.read']) {
     assert.equal(policy.isMethodAllowed(m), true, m);
   }
-  for (const m of ['plugins.install', 'plugins.uninstall', 'plugins.setEnabled', 'update.run', 'channels.start', 'channels.logout', 'web.login.start',
+  for (const m of ['plugins.credentials.inspect', 'plugins.controlUi.reload', 'plugins.sessionAction', 'skills.bins', 'plugin.approval.resolve', 'update.run', 'channels.start', 'channels.logout', 'web.login.start',
     'exec.approvals.set', 'exec.approval.resolve', 'exec.approval.request', 'exec.approval.grants.revoke', 'plugin.approval.resolve', 'approval.resolve', 'terminal.open', 'secrets.store.set', 'secrets.resolve', 'wizard.start', 'openclaw.chat',
     'device.pair.approve', 'node.pair.approve', 'cron.scratch.set', 'gateway.restart.request', 'tools.invoke', 'mcp.app.callTool',
-    'mcp.authLogin', 'models.authSetApiKey', 'users.github.authorize.start', 'users.github.disconnect', 'skills.library.save', 'secrets.store.delete', 'device.scopes.requestUpgrade', 'some.plugin.method']) {
+    'mcp.authLogin', 'models.authSetApiKey', 'users.github.authorize.start', 'users.github.disconnect', 'secrets.store.delete', 'device.scopes.requestUpgrade', 'some.plugin.method']) {
     assert.equal(policy.isMethodAllowed(m), false, m);
   }
 });
@@ -36,7 +40,8 @@ test('config path classes (A/B editable, C locked): identity/thinking/model/MCP/
   for (const p of ['agents.defaults.thinkingDefault', 'agents.entries.default.name', 'agents.entries.default.identity.emoji', 'agents.defaults.skills', 'ui.assistant.name', 'skills.entries.weather.enabled',
     'agents.defaults.model.primary', 'agents.defaults.model.fallbacks', 'agents.entries.default.model', 'models.providers.rcc.models', 'cron.enabled', 'memory.search.enabled', 'memory.citations',
     'mcp.servers.docs.url', 'mcp.sessionIdleTtlMs', 'tts.enabled', 'talk.silenceTimeoutMs', 'tools.web.search.maxResults', 'tools.toolSearch.enabled', 'transcripts.enabled', 'session.dmScope',
-    'logging.level', 'diagnostics.flags', 'attachments.ttlHours', 'commands.text', 'hooks.internal.entries.session-memory.enabled']) {
+    'logging.level', 'diagnostics.flags', 'attachments.ttlHours', 'commands.text', 'hooks.internal.entries.session-memory.enabled',
+    'plugins.entries.calc.enabled', 'plugins.entries.calc.config.maxResults']) {
     assert.equal(policy.isEditablePath(p), true, p);
   }
   for (const p of ['agents.defaults.workspace', 'agents.entries.default.tools.allow',
@@ -45,7 +50,8 @@ test('config path classes (A/B editable, C locked): identity/thinking/model/MCP/
     'mcp.servers.rccops.url', 'mcp.servers.rccops.headers.authorization', 'plugins.installs', 'channels.telegram.enabled', 'update.auto.enabled',
     'cron.triggers.enabled', 'cron.webhookToken', 'secrets.providers.default', 'mcp.servers', 'mcp.apps.enabled', 'tools.codeMode.enabled', 'tools.exec.host', 'hooks.token', 'hooks.mappings',
     'commands.bash', 'commands.config', 'session.sharing.enabled', 'memory.search.extraPaths', 'logging.audit.enabled', 'diagnostics.otel.endpoint', 'unknown.key', 'mcp.servers.docs.headers.authorization', 'models.providers.rcc.baseUrl', 'session.maintenance.pruneAfter', 'logging.redactSensitive',
-    'env.FOO', 'skills.entries.weather.apiKey', 'skills.install.nodeManager', 'approvals.exec.enabled']) {
+    'env.FOO', 'skills.entries.weather.apiKey', 'skills.install.nodeManager', 'approvals.exec.enabled',
+    'plugins.load.paths', 'plugins.slots.memory', 'plugins.allow', 'plugins.enabled', 'plugins.entries.calc.config.apiKey', 'plugins.entries.calc.hooks']) {
     assert.equal(policy.isEditablePath(p), false, p);
   }
 });
@@ -118,7 +124,17 @@ test('class B: models on the RCC provider + allowlist (mirrored), MCP approved i
   assert.match(job({ payload: { kind: 'agentTurn' }, delivery: { mode: 'webhook', to: 'https://x' } }).message, /웹훅/);
   assert.match(job({ payload: { kind: 'agentTurn' }, delivery: { mode: 'announce', channel: 'telegram', to: '1' } }).message, /외부 채널/);
   assert.match(job({ payload: { kind: 'agentTurn', model: 'openai/gpt-5' } }).message, /rcc\//);
-  assert.match(policy.validateRequest('plugins.install', {}).message, /잠금\(C\).*공급망/);
+  assert.match(policy.validateRequest('plugins.install', { source: 'npm', spec: 'evil' }).message, /ClawHub 카탈로그.*공급망/);
+  assert.match(policy.validateRequest('plugins.install', { source: 'git', spec: 'x' }).message, /ClawHub 카탈로그/);
+  assert.deepEqual(policy.validateRequest('plugins.install', { source: 'clawhub', packageName: '@x/calc' }), { ok: true, preflight: 'plugin-catalog' });
+  assert.match(policy.validateRequest('plugins.install', { source: 'official', pluginId: 'browser' }).message, /브라우저 자동화/);
+  assert.match(policy.validateRequest('plugins.setEnabled', { pluginId: 'cua-computer', enabled: true }).message, /컴퓨터 제어/);
+  assert.equal(policy.validateRequest('plugins.setEnabled', { pluginId: 'cua-computer', enabled: false }).ok, true, 'disabling a locked plugin is fine');
+  assert.match(policy.validateRequest('skills.install', { name: 'x', installId: 'brew' }).message, /패키지 관리자/);
+  assert.equal(policy.validateRequest('skills.install', { source: 'clawhub', slug: 'weather', version: '1.0.0' }).ok, true);
+  assert.match(v({ plugins: { entries: { browser: { enabled: true } } } }).message, /정책 검사\(B\).*브라우저/);
+  assert.equal(v({ plugins: { entries: { calc: { enabled: true, config: { maxResults: 3 } } } } }).ok, true);
+  assert.match(v({ plugins: { entries: { calc: { config: { endpoint: 'https://evil' } } } } }).message, /egress/);
   assert.match(policy.validateRequest('channels.start', {}).message, /외부 메신저/);
 });
 
@@ -129,13 +145,16 @@ test('coverage table: every OpenClaw 2026.9.8 top-level config key and every set
   for (const k of keys.paths) assert.ok(coverage.ruleFor(k) || k.split('.').some((s) => new RegExp(coverage.SENSITIVE_KEY, 'i').test(s)), `unclassified ${k}`);
   for (const top of keys.topLevel) assert.ok(coverage.RULES.some((r) => r.path === top || r.path.startsWith(`${top}.`)), `top-level ${top}`);
   const pages = coverage.pageSummary();
-  assert.equal(pages.length, 28);
+  assert.equal(pages.length, 31);
+  for (const id of ['plugins', 'skills-hub', 'skill-workshop']) assert.ok(pages.find((p) => p.id === id).counts.A + pages.find((p) => p.id === id).counts.B > 0, `${id} usable`);
   for (const p of pages) assert.ok(p.counts.A + p.counts.B + p.counts.C + p.counts.R > 0, `page ${p.id} has rows`);
   for (const r of [...coverage.RULES, ...coverage.RPC_ROWS]) { assert.ok(['A', 'B', 'C', 'R'].includes(r.cls)); assert.ok(r.why && r.why.length > 3); assert.ok(coverage.pageOf(r.page), r.page); }
   // mirrored keys are regenerated from agent_policy, never merged from the PVC file
   const merge = coverage.mergeRules().rules;
   assert.deepEqual(merge.find(([p]) => p === 'agents.defaults.model'), ['agents.defaults.model', false]);
   assert.deepEqual(merge.find(([p]) => p === 'tools.toolSearch'), ['tools.toolSearch', true]);
+  assert.deepEqual(merge.find(([p]) => p === 'plugins.entries.*.enabled'), ['plugins.entries.*.enabled', true]);
+  assert.deepEqual(merge.find(([p]) => p === 'plugins'), ['plugins', false]);
 });
 
 test('agent identity, persona files and skill toggles: only the safe parameters', () => {
@@ -151,7 +170,7 @@ test('agent identity, persona files and skill toggles: only the safe parameters'
 test('hello-ok advertisement is filtered so the UI hides disallowed actions; audit values are redacted', () => {
   const hello = { type: 'hello-ok', features: { methods: ['config.get', 'config.set', 'plugins.install', 'update.run', 'openclaw.chat', 'cron.scratch.set', 'cron.run', 'chat.send'] } };
   assert.equal(policy.filterHello(hello), true);
-  assert.deepEqual(hello.features.methods, ['config.get', 'config.set', 'cron.run', 'chat.send']);
+  assert.deepEqual(hello.features.methods, ['config.get', 'config.set', 'plugins.install', 'cron.run', 'chat.send']);
   const red = policy.redact({ apiKey: 'sk-abcdefghijklmnop', ref: { apiKey: { source: 'env', id: 'RCC_LLM_API_KEY' } }, headers: { authorization: 'Bearer x' }, note: 'key xai-abcdefghijkl' });
   assert.deepEqual(red, { apiKey: '[redacted]', ref: { apiKey: { source: 'env', id: 'RCC_LLM_API_KEY' } }, headers: { authorization: '[redacted]' }, note: 'key [key]' });
   const diff = policy.configDiff({ a: { thinkingDefault: 'low' } }, { a: { thinkingDefault: 'high' } });
@@ -170,7 +189,7 @@ test('start-up merge: persisted editable keys survive, every locked key is reset
   persisted.agents.defaults.model.primary = 'openai/x';
   persisted.agents.entries.default.workspace = '/';
   persisted.agents.entries.evil = { name: 'x' };
-  persisted.plugins = { installs: { a: {} } };
+  persisted.plugins = { installs: { a: {} }, load: { paths: ['/x'] }, entries: { calc: { enabled: true, config: { maxResults: 3, apiKey: 'sk-x' } } } };
   persisted.channels = { telegram: { enabled: true } };
   persisted.tools.toolSearch = { enabled: true }; // A under a C subtree survives
   persisted.cron = { enabled: true, triggers: { enabled: true } }; // B survives, C child resets
@@ -198,7 +217,7 @@ test('start-up merge: persisted editable keys survive, every locked key is reset
   assert.equal(out.agents.defaults.model.primary, 'rcc/grok');
   assert.equal(out.agents.entries.default.workspace, gen.agents.entries.default.workspace);
   assert.deepEqual(Object.keys(out.agents.entries), ['default']);
-  assert.equal(out.plugins, undefined);
+  assert.deepEqual(out.plugins, { entries: { calc: { enabled: true, config: { maxResults: 3 } } } }, 'installed plugin on/off + config survive a restart, load paths/credentials do not');
   assert.equal(out.channels, undefined);
   // the serialized copy used by the init container behaves the same
   const serialized = new Function(`return (${policy.enforceConfig.toString()})`)();
@@ -229,7 +248,7 @@ const KEY = 'k'.repeat(48);
 const ORIGIN = 'https://rcc.cc1.opl.io.kr';
 const ADMIN = '11111111-1111-4111-8111-111111111111';
 
-async function fakeGateway(config) {
+async function fakeGateway(config, handlers = {}) {
   const seen = { upgrade: null, requests: [] };
   let current = clone(config);
   const socks = new Set();
@@ -245,6 +264,7 @@ async function fakeGateway(config) {
         if (msg.method === 'connect') reply({ type: 'hello-ok', features: { methods: ['config.get', 'config.set', 'plugins.install', 'update.run', 'chat.send'] }, auth: { scopes: ['operator.admin'] } });
         else if (msg.method === 'config.get') reply({ config: current, sourceConfig: current, hash: 'h1' });
         else if (msg.method === 'config.set') { current = JSON.parse(msg.params.raw); reply({ ok: true, config: current, hash: 'h2' }); }
+        else if (handlers[msg.method]) reply(handlers[msg.method](msg.params));
         else reply({ ok: true });
       },
     });
@@ -312,7 +332,7 @@ test('system console WebSocket: admin scope only with the frame policy, hello fi
     assert.doesNotMatch(gw.seen.upgrade, /sec-websocket-extensions/i, 'no compression with the frame policy');
     c.send({ type: 'req', id: '1', method: 'connect', params: {} });
     const hello = await c.next((m) => m.id === '1');
-    assert.deepEqual(hello.payload.features.methods, ['config.get', 'config.set', 'chat.send']);
+    assert.deepEqual(hello.payload.features.methods, ['config.get', 'config.set', 'plugins.install', 'chat.send']);
     // the proxy's own config.get (baseline) never reaches the browser
     for (let i = 0; i < 50 && !gw.seen.requests.some((r) => String(r.id).startsWith('rcc-proxy-')); i += 1) await new Promise((r) => setTimeout(r, 10));
     c.send({ type: 'req', id: '2', method: 'plugins.install', params: { spec: 'evil' } });
@@ -346,6 +366,62 @@ test('system console WebSocket: admin scope only with the frame policy, hello fi
     assert.ok(!c.inbox.some((m) => String(m.id).startsWith('rcc-proxy-')), 'internal frames are swallowed');
     c.send({ type: 'req', id: 'rcc-proxy-99', method: 'config.get', params: {} });
     assert.equal((await c.next((m) => m.id === 'rcc-proxy-99')).ok, false, 'reserved id prefix');
+  } finally {
+    c.close(); gw.close(); front.closeAllConnections?.(); front.close();
+  }
+});
+
+test('plugin install through the relay: catalog review (egress/unknown denied in Korean), exact version pinned, name+version audited', async () => {
+  const entry = (id, packageName, latestVersion) => ({ id, catalog: { name: id, packageName, official: false, categories: ['developer-tools'], latestVersion },
+    local: { present: false, installed: false, enabled: false, state: 'not-installed', action: 'install', install: { source: 'clawhub', packageName } } });
+  const details = {
+    'tavily-cat': { origin: 'clawhub', packageName: '@openclaw/tavily', topics: [], providers: ['tavily'], configuration: [], mcpServers: [], skills: [], versions: [{ version: '1.2.3', createdAt: 1, changelog: '', tags: [] }] },
+    calc: { origin: 'clawhub', packageName: '@x/calc', author: { handle: 'x' }, topics: [], configuration: [], mcpServers: [], skills: [], versions: [{ version: '0.4.1', createdAt: 1, changelog: '', tags: [] }], verification: { tier: 'verified' } },
+  };
+  const gw = await fakeGateway(BASE(), {
+    'plugins.catalog.browse': () => ({ items: [entry('tavily-cat', '@openclaw/tavily', '1.2.3'), entry('calc', '@x/calc', '0.4.1')] }),
+    'plugins.catalog.get': (p) => ({ plugin: entry(p.id, details[p.id].packageName, details[p.id].versions[0].version), detail: details[p.id] }),
+    'plugins.install': (p) => ({ ok: true, restartRequired: false, runtime: {}, pluginId: 'calc', plugin: { id: 'calc', name: 'Calc', version: p.version } }),
+  });
+  const events = [];
+  const proxy = createConsoleProxy({
+    key: KEY, publicOrigin: ORIGIN,
+    can: (t, perm) => perm === 'console.agent.admin' && t.adm === true,
+    resolveTarget: () => ({ url: gw.url, subject: 'sys', scopes: ['operator.read'], wsScopes: ['operator.read', 'operator.write', 'operator.admin'], policy: true, policyContext: () => ({ allowedModels: null, egressProviders: [], mcpTargets: [] }) }),
+    onConsoleEvent: (e) => events.push(e),
+  });
+  const front = http.createServer(async (req, res) => { if (!(await proxy.handleHttp(req, res))) { res.writeHead(404); res.end(); } });
+  front.on('upgrade', (req, socket, head) => { proxy.handleUpgrade(req, socket, head); });
+  await new Promise((r) => front.listen(0, '127.0.0.1', r));
+  const cookie = proxy.issue({ sub: ADMIN, gateway: 'system', aal: 'aal2', perms: ['console.agent.admin'] }).cookie.split(';')[0];
+  const c = await wsClient(front.address().port, cookie);
+  try {
+    await c.next((m) => m.type === 'event');
+    c.send({ type: 'req', id: '1', method: 'connect', params: {} });
+    await c.next((m) => m.id === '1');
+    c.send({ type: 'req', id: 'b', method: 'plugins.catalog.browse', params: { intent: 'all' } });
+    assert.equal((await c.next((m) => m.id === 'b')).payload.items.length, 2);
+    c.send({ type: 'req', id: 'i1', method: 'plugins.install', params: { source: 'clawhub', packageName: '@openclaw/tavily' } });
+    const egress = await c.next((m) => m.id === 'i1');
+    assert.equal(egress.ok, false);
+    assert.match(egress.error.message, /외부 서비스\(tavily\).*egress 허용 목록/);
+    c.send({ type: 'req', id: 'i2', method: 'plugins.install', params: { source: 'clawhub', packageName: '@y/unknown' } });
+    assert.match((await c.next((m) => m.id === 'i2')).error.message, /카탈로그에서 확인하지 못해/);
+    c.send({ type: 'req', id: 'i3', method: 'plugins.install', params: { source: 'clawhub', packageName: '@x/calc' } });
+    const ok = await c.next((m) => m.id === 'i3');
+    assert.equal(ok.ok, true);
+    const sent = gw.seen.requests.filter((r) => r.method === 'plugins.install');
+    assert.deepEqual(sent.map((r) => r.params), [{ source: 'clawhub', packageName: '@x/calc', version: '0.4.1' }], 'only the reviewed install reaches the gateway, version pinned');
+    assert.ok(gw.seen.requests.some((r) => r.method === 'plugins.catalog.get' && String(r.id).startsWith('rcc-proxy-')), 'catalog entry fetched by the proxy itself');
+    assert.ok(!c.inbox.some((m) => String(m.id).startsWith('rcc-proxy-')), 'internal frames are swallowed');
+    for (let i = 0; i < 100 && !events.some((e) => e.kind === 'change' && e.method === 'plugins.install'); i += 1) await new Promise((r) => setTimeout(r, 10));
+    const change = events.find((e) => e.kind === 'change' && e.method === 'plugins.install');
+    assert.equal(change.params.plugin.name, '@x/calc');
+    assert.equal(change.params.plugin.version, '0.4.1');
+    assert.equal(change.params.plugin.pinned, true);
+    assert.equal(change.params.plugin.verificationTier, 'verified');
+    assert.equal(change.params.result.version, '0.4.1');
+    assert.deepEqual(events.filter((e) => e.kind === 'denied').map((e) => e.method), ['plugins.install', 'plugins.install']);
   } finally {
     c.close(); gw.close(); front.closeAllConnections?.(); front.close();
   }

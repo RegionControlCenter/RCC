@@ -96,6 +96,13 @@ test('only /api/agent/console/system and /me are console paths; no other gateway
   // ...and a normalized path is authorized for the gateway it resolves to (needs that gateway's ticket)
   assert.equal(parseConsolePath('/api/agent/console/me/../system/').gateway, 'system');
   assert.equal(parseConsolePath('/api/agent/console/me/a%2Fb').invalid, true);
+  // marketplace icons: one encoded https URL as the last segment of the catalog-icon route only
+  const icon = '/api/agent/console/system/__openclaw__/catalog-icon/https%3A%2F%2Fclawhub.ai%2Fapi%2Fv1%2Fpackages%2Fcalc%2Ficon.png';
+  assert.equal(parseConsolePath(icon).path, icon);
+  assert.equal(parseConsolePath('/api/agent/console/system/__openclaw__/catalog-icon/http%3A%2F%2F10.0.0.1%2Fx').invalid, true);
+  assert.equal(parseConsolePath('/api/agent/console/system/__openclaw__/catalog-icon/https%3A%2F%2Fx%2F..%2F..%2Fy').invalid, true);
+  assert.equal(parseConsolePath('/api/agent/console/system/__openclaw__/catalog-icon/https%3A%2F%2Fx/y').invalid, true);
+  assert.equal(parseConsolePath('/api/agent/console/system/other/https%3A%2F%2Fx').invalid, true);
 });
 
 test('CSP frame-ancestors is rewritten to self', () => {

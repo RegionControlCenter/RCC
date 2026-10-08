@@ -343,8 +343,14 @@ function createAgentApi({
     };
     await restRequest('agent_config_revision', { method: 'POST', body: [row], prefer: 'return=minimal' })
       .catch((error) => log({ level: 'warn', msg: 'agent config revision write failed', error: error?.msg || String(error) }));
+    // Plugin/skill supply chain: pinned name+version (+ what the gateway reports as installed) in the audit event too.
+    const pin = row.params.plugin && typeof row.params.plugin === 'object'
+      ? { name: row.params.plugin.name, version: row.params.plugin.version, source: row.params.plugin.source, publisher: row.params.plugin.publisher, verificationTier: row.params.plugin.verificationTier }
+      : (row.method === 'skills.install' ? { name: row.params.slug, version: row.params.version, source: row.params.source, sha256: row.params.sha256 } : null);
+    const installed = row.params.result && typeof row.params.result === 'object' ? { pluginId: row.params.result.pluginId ?? null, version: row.params.result.version ?? null } : null;
     await audit(actorId ? { sub: actorId } : null, `agent.console.config.${result}`, `console:${ev.gateway}`, result, {
       method: row.method, changedPaths: changed.slice(0, 50), message: row.message,
+      ...(pin ? { package: pin } : {}), ...(installed ? { installed } : {}),
     });
     if (result === 'ok' && ev.gateway === 'system') inheritedCache = null;
     if (result === 'ok' && ev.gateway === 'system' && Array.isArray(ev.mirror) && ev.mirror.length) {

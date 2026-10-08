@@ -9,9 +9,12 @@
  *   1. Method allowlist. Read/write gateway methods pass, a short list of admin
  *      methods passes with parameter validation (config writes, agent identity,
  *      persona files, skill on/off, automation jobs), a few read-only lists the
- *      settings pages need pass, and everything else is rejected with a Korean
- *      reason: plugin install, update.run, channel start/login, exec approvals,
- *      terminal, secret writes, wizard/setup, device pairing, unknown methods.
+ *      settings pages need pass, plugin install/uninstall/enable and skill
+ *      install/workshop pass with supply-chain checks (ClawHub catalog only,
+ *      version pinned, egress/channel/MCP review, RCC-locked plugin ids), and
+ *      everything else is rejected with a Korean reason: update.run, channel
+ *      start/login, exec approvals, terminal, secret writes, wizard/setup,
+ *      device pairing, plugin credentials, unknown methods.
  *      The hello-ok method list the browser receives is filtered the same way,
  *      so the Control UI shows those actions as unavailable instead of failing.
  *   2. Config path classes (agent-console-coverage.js, OpenClaw 2026.9.8):
@@ -49,6 +52,13 @@ const ADMIN_ALLOWED = Object.freeze([
   'channels.pairing.list', 'device.pair.list', 'node.pair.list', 'skills.library.list', 'users.github.status', 'secrets.store.list',
   // chat question cards (read-only; answering stays with the operator.write chat flow)
   'question.list', 'question.get',
+  // 플러그인 page: ClawHub/official installs (pinned + egress-reviewed, see pluginInstallVerdict), enable/disable, uninstall, reload
+  'plugins.install', 'plugins.uninstall', 'plugins.setEnabled', 'plugins.refresh', 'plugins.reload',
+  // Skills / 스킬 워크숍: ClawHub skill installs and uploads, proposals (create/review/apply), curator pins
+  'skills.install', 'skills.upload.begin', 'skills.upload.chunk', 'skills.upload.commit',
+  'skills.proposals.create', 'skills.proposals.apply', 'skills.proposals.evaluate', 'skills.proposals.historyScan',
+  'skills.proposals.quarantine', 'skills.proposals.reject', 'skills.proposals.requestRevision', 'skills.proposals.revise',
+  'skills.proposals.update', 'skills.curator.pin', 'skills.curator.unpin', 'skills.curator.restore',
 ]);
 const DYNAMIC_ALLOWED = Object.freeze([
   'agent', 'sessions.create', 'sessions.patch', 'sessions.delete', 'sessions.dispatch',
@@ -64,11 +74,11 @@ const DENIED = Object.freeze([
   'sessions.github.confirm', 'portal.open', 'portal.close', 'projects.add', 'themes.import',
 ]);
 const DENIED_PREFIXES = Object.freeze([
-  'users.github.', 'users.authConnect.', 'worktrees.', 'push.', 'skills.library.',
+  'users.github.', 'users.authConnect.', 'worktrees.', 'push.',
   'portal.session.', 'node.pending.', 'talk.client.', 'talk.session.', 'environments.session.',
 ]);
 // Explicit read-only exceptions to DENIED_PREFIXES.
-const READ_EXCEPTIONS = new Set(['users.github.status', 'skills.library.list']);
+const READ_EXCEPTIONS = new Set(['users.github.status']);
 const ALLOWED = new Set([...METHODS.read, ...METHODS.write, ...ADMIN_ALLOWED, ...DYNAMIC_ALLOWED]);
 const DENIED_SET = new Set(DENIED);
 
@@ -81,7 +91,8 @@ function isMethodAllowed(method) {
 
 // Korean reasons for denied methods (first matching prefix wins).
 const METHOD_REASONS = Object.freeze([
-  ['plugins.', '플러그인 설치·활성화는 공급망/임의 코드 위험으로 영구 잠금입니다.'],
+  ['plugins.credentials.', '플러그인 자격 증명 조회는 허용되지 않습니다(비밀은 K8s Secret + SecretRef로만).'],
+  ['plugins.', '이 플러그인 동작(사용자 지정 UI 재로드·세션 동작)은 허용되지 않습니다. 설치·삭제·켜기/끄기는 플러그인 페이지에서 할 수 있습니다.'],
   ['update.', '업데이트는 digest 고정 이미지와 RCC 배포 파이프라인으로만 합니다.'],
   ['channels.', '외부 메신저 채널은 대화가 밖으로 나가는 경로라 영구 잠금입니다.'],
   ['web.login.', '외부 메신저 채널 로그인은 영구 잠금입니다.'],
@@ -99,7 +110,8 @@ const METHOD_REASONS = Object.freeze([
   ['models.probe', '모델 제공자 직접 호출은 허용되지 않습니다.'],
   ['mcp.', 'MCP 인증·직접 도구 호출은 허용되지 않습니다.'],
   ['tools.', '직접 도구 호출·GitHub 연결은 허용되지 않습니다(클러스터 변경은 propose_change PR만).'],
-  ['skills.', '스킬 설치·생성·라이브러리 변경은 공급망 위험으로 영구 잠금입니다(켜기/끄기만 가능).'],
+  ['skills.bins', '스킬 의존 바이너리 조회·설치는 노드 실행이라 허용되지 않습니다.'],
+  ['skills.', '이 스킬 동작은 RCC가 허용하지 않습니다.'],
   ['agents.', '에이전트 추가·삭제는 RCC가 관리합니다.'],
   ['users.', '외부 계정 연결·사용자 권한 변경은 허용되지 않습니다.'],
   ['environments.', '원격 환경(클라우드 워커) 생성은 영구 잠금입니다.'],
@@ -339,6 +351,12 @@ const CHECKS = {
     }
     return errors;
   },
+  plugin(value, path) {
+    // plugins.entries.<id>.enabled: RCC-locked plugins cannot be switched on
+    if (value !== true) return [];
+    const e = pluginLockError(path[2]);
+    return e ? [e] : [];
+  },
   cron(value) {
     const fa = isObj(value) && isObj(value.failureAlert) ? value.failureAlert : null;
     const errors = [];
@@ -375,6 +393,117 @@ function cronJobErrors(params, ctx) {
   };
   walk(isObj(params) ? params : {}, '');
   return [...new Set(errors)];
+}
+
+
+// ── Plugins / skills (supply chain) ─────────────────────────────────────────
+// Plugin ids that would reopen a surface RCC locks as class C. Install and enable
+// are refused with the reason; already-installed copies may still be disabled,
+// reloaded or uninstalled.
+const PLUGIN_LOCKED = Object.freeze({
+  browser: '브라우저 자동화 = 임의 웹 접근·코드 실행(SSRF)',
+  'cua-computer': '컴퓨터 제어(화면·입력 원격 조작)',
+  'code-mode-quickjs': '코드 실행 런타임',
+  crabbox: '원격 환경(클라우드 워커) 생성',
+  'linux-node': '노드 호스트 = 원격 실행 대상 추가',
+  'device-pair': '기기 페어링 = 원격 실행 대상 추가',
+  'file-transfer': '파일 전송 = 파일시스템·데이터 반출',
+  'diagnostics-otel': '외부 OTel 수집기로 대화·도구 내용 반출(egress)',
+  onepassword: '외부 비밀 저장소 연결(비밀은 K8s Secret + SecretRef로만)',
+  vault: '외부 비밀 저장소 연결(비밀은 K8s Secret + SecretRef로만)',
+  'admin-http-rpc': '관리 HTTP RPC 엔드포인트 노출(RCC 프록시 우회)',
+  bonjour: 'mDNS 광고 = 게이트웨이 노출',
+  'session-share': '공개 공유 링크 = 대화 외부 노출',
+  github: 'GitHub 직접 쓰기 = PR·2인 승인 우회',
+  telegram: '외부 메신저 채널 = 대화 외부 반출 경로',
+});
+const PLUGIN_SOURCES = Object.freeze(['clawhub', 'official']);
+const BAD_SECURITY = /malicious|blocked|block|danger|quarantin|reject|fail/i;
+
+function pluginLockError(id) {
+  const key = String(id || '').trim().toLowerCase();
+  const why = key && Object.prototype.hasOwnProperty.call(PLUGIN_LOCKED, key) ? PLUGIN_LOCKED[key] : null;
+  return why ? `플러그인 ${key}은(는) RCC에서 잠긴 기능을 엽니다 — ${why}.` : null;
+}
+
+/** Network services a catalog entry declares (providers + provider-type contract ids). */
+function pluginEgressIds(detail) {
+  const out = new Set();
+  for (const p of Array.isArray(detail?.providers) ? detail.providers : []) out.add(String(p));
+  const contracts = isObj(detail?.contracts) ? detail.contracts : {};
+  for (const [family, ids] of Object.entries(contracts)) {
+    if (!/provider/i.test(family) || !Array.isArray(ids)) continue;
+    for (const id of ids) out.add(String(id));
+  }
+  return [...out].filter(Boolean);
+}
+
+/**
+ * plugins.install supply-chain review. facts = { plugin, detail } from the
+ * gateway's own plugins.catalog.get (null when the catalog entry is unknown).
+ * Returns { ok, message } or { ok:true, params, audit } where params pins the
+ * exact version and audit records name+version+provenance for the revision row.
+ */
+function pluginInstallVerdict(params, facts, ctx = {}) {
+  const p = isObj(params) ? params : {};
+  if (!PLUGIN_SOURCES.includes(p.source)) {
+    return reject('플러그인은 ClawHub 카탈로그(공식·ClawHub 패키지)에서만 설치할 수 있습니다. npm·git·로컬 경로·아카이브·외부 마켓플레이스 설치는 공급망 위험으로 잠겨 있습니다.');
+  }
+  const name = p.source === 'official' ? String(p.pluginId || '') : String(p.packageName || '');
+  if (!name.trim()) return reject('설치할 플러그인 이름이 없습니다.');
+  for (const id of [p.pluginId, p.expectedPluginId, facts?.plugin?.local?.pluginId, facts?.plugin?.local?.install?.pluginId]) {
+    const e = pluginLockError(id); if (e) return reject(e);
+  }
+  if (!facts || !isObj(facts.detail)) {
+    return reject(`플러그인 ${name.slice(0, 80)}을(를) ClawHub 카탈로그에서 확인하지 못해 설치를 보류했습니다. 플러그인 목록을 새로고침한 뒤 다시 설치하세요(RCC는 카탈로그로 확인된 플러그인만 설치합니다).`);
+  }
+  const detail = facts.detail;
+  const cat = isObj(facts.plugin?.catalog) ? facts.plugin.catalog : {};
+  const errors = [];
+  const channels = (Array.isArray(detail.channels) ? detail.channels : []).map(String);
+  if (channels.length) errors.push(`외부 메신저 채널(${channels.slice(0, 4).join(', ')})을 추가하는 플러그인입니다 — 채널은 대화가 밖으로 나가는 경로라 RCC에서 잠겨 있습니다.`);
+  const allowed = new Set([...BASE_PROVIDERS, ...((ctx && ctx.egressProviders) || [])].map((x) => String(x).toLowerCase()));
+  const egress = pluginEgressIds(detail).filter((id) => !allowed.has(id.toLowerCase()));
+  if (egress.length) {
+    errors.push(`이 플러그인은 외부 서비스(${egress.slice(0, 6).join(', ')})에 네트워크로 연결(egress)해야 하지만 RCC egress 허용 목록에 없어 설치하지 않았습니다. 필요하면 RCC 운영자가 허용 목록(AGENT_CONSOLE_EGRESS_PROVIDERS)에 추가한 뒤 다시 설치하세요.`);
+  }
+  const mcp = (Array.isArray(detail.mcpServers) ? detail.mcpServers : []).map(String);
+  if (mcp.length) errors.push(`플러그인이 MCP 서버(${mcp.slice(0, 4).join(', ')})를 함께 등록합니다 — RCC는 승인된 내부 MCP 대상만 허용합니다.`);
+  const sec = isObj(detail.security) ? detail.security : null;
+  if (sec && (BAD_SECURITY.test(String(sec.verdict || '')) || BAD_SECURITY.test(String(sec.status || '')))) {
+    errors.push(`ClawHub 보안 검사 결과(${String(sec.verdict || sec.status).slice(0, 40)})가 위험으로 표시된 플러그인입니다.`);
+  }
+  if (errors.length) return reject(`플러그인 ${name.slice(0, 80)} 설치 거부: ${errors.join(' / ')}`);
+  const versions = (Array.isArray(detail.versions) ? detail.versions : []).map((v) => v && v.version).filter(Boolean);
+  const next = { ...p };
+  let version = null;
+  if (p.source === 'clawhub') {
+    version = p.version || cat.latestVersion || versions[0] || null;
+    if (!version) return reject(`플러그인 ${name.slice(0, 80)}의 설치 버전을 확인하지 못해 설치를 보류했습니다(버전 고정 필요).`);
+    next.version = String(version);
+  } else {
+    next.pin = true; // official: the install record pins the exact resolved version
+    version = cat.latestVersion || versions[0] || 'latest';
+  }
+  return {
+    ok: true,
+    params: next,
+    audit: {
+      source: p.source,
+      name,
+      version: String(version),
+      pinned: true,
+      catalogId: facts.plugin?.id || null,
+      official: Boolean(cat.official || detail.author?.official),
+      publisher: detail.author?.handle || cat.author || null,
+      verificationTier: cat.verificationTier || detail.verification?.tier || null,
+      security: sec ? (sec.verdict || sec.status || null) : null,
+      integrity: p.expectedIntegrity || null,
+      providers: pluginEgressIds(detail),
+      capabilitiesAcknowledged: Boolean(p.acknowledgeCapabilities),
+      installPolicyWarningAcknowledged: p.acknowledgeInstallPolicyWarning === true,
+    },
+  };
 }
 
 /**
@@ -438,12 +567,34 @@ function validateRequest(method, params, ctx = {}) {
     if (errors.length) return reject(`정책 검사(B) 실패: ${errors.slice(0, 4).join(' / ')}`);
     return { ok: true };
   }
+  if (method === 'plugins.install') {
+    // Source check here; the catalog review (egress, channels, pin) needs the gateway's
+    // catalog entry and runs in the relay via pluginInstallVerdict.
+    if (!PLUGIN_SOURCES.includes(p.source)) return pluginInstallVerdict(p, null, ctx.context || {});
+    for (const id of [p.pluginId, p.expectedPluginId]) { const e = pluginLockError(id); if (e) return reject(e); }
+    return { ok: true, preflight: 'plugin-catalog' };
+  }
+  if (method === 'plugins.setEnabled' && p.enabled === true) {
+    const e = pluginLockError(p.pluginId); if (e) return reject(e);
+    return { ok: true };
+  }
+  if (method === 'skills.install') {
+    if (p.source !== 'clawhub' && p.source !== 'upload') {
+      return reject('스킬 의존 바이너리 설치(brew·npm·go·uv 등 패키지 관리자 실행)는 허용되지 않습니다. ClawHub 스킬 설치와 업로드만 가능합니다.');
+    }
+    return { ok: true };
+  }
   return { ok: true };
 }
 
 /** Methods whose success changes persisted gateway configuration, workspace files or automation jobs (audited). */
 const MUTATING = Object.freeze(['config.set', 'config.apply', 'config.patch', 'agents.update', 'agents.files.set', 'skills.update',
-  'cron.add', 'cron.update', 'cron.remove', 'cron.run', 'users.setDisplayName', 'users.setAvatar', 'themes.set']);
+  'cron.add', 'cron.update', 'cron.remove', 'cron.run', 'users.setDisplayName', 'users.setAvatar', 'themes.set',
+  'plugins.install', 'plugins.uninstall', 'plugins.setEnabled', 'plugins.refresh', 'plugins.reload',
+  'skills.install', 'skills.upload.commit', 'skills.curator.pin', 'skills.curator.unpin', 'skills.curator.restore',
+  'skills.proposals.create', 'skills.proposals.apply', 'skills.proposals.quarantine', 'skills.proposals.reject',
+  'skills.proposals.requestRevision', 'skills.proposals.revise', 'skills.proposals.update',
+  'skills.library.save', 'skills.library.mutate', 'skills.library.activate', 'skills.library.import', 'skills.library.upload']);
 
 /** Filter the hello-ok method advertisement so the UI hides disallowed actions. */
 function filterHello(hello) {
@@ -532,7 +683,7 @@ function enforceConfig(persisted, generated, rules) {
 }
 
 module.exports = {
-  ADMIN_ALLOWED, DYNAMIC_ALLOWED, DENIED, PERSONA_FILES, CONFIG_RULES, ROSTER, MUTATING,
-  isMethodAllowed, methodReason, isEditablePath, cronJobErrors, modelRefError, leafDiff, patchPaths, mergePatch, parseConfigText, validateRequest,
+  ADMIN_ALLOWED, DYNAMIC_ALLOWED, DENIED, PERSONA_FILES, CONFIG_RULES, ROSTER, MUTATING, PLUGIN_LOCKED,
+  isMethodAllowed, methodReason, pluginInstallVerdict, pluginLockError, pluginEgressIds, isEditablePath, cronJobErrors, modelRefError, leafDiff, patchPaths, mergePatch, parseConfigText, validateRequest,
   filterHello, redact, configDiff, enforceConfig, deepEqual,
 };
