@@ -522,7 +522,9 @@ function pluginInstallVerdict(params, facts, ctx = {}) {
       source: p.source,
       name,
       version: String(version),
-      pinned: true,
+      // clawhub: exact version sent to the gateway; official: release-cohort build
+      // (the installed version is recorded from the gateway result).
+      pinned: p.source === 'clawhub',
       catalogId: facts.plugin?.id || null,
       official: Boolean(cat.official || detail.author?.official),
       publisher: detail.author?.handle || cat.author || null,

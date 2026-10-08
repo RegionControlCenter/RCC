@@ -436,6 +436,7 @@ test('plugin install through the relay: catalog review (egress/unknown denied in
     assert.deepEqual(pass.audit.categories, ['developer-tools']);
     const official = policy.pluginInstallVerdict({ source: 'official', pluginId: 'diffs' }, facts(['developer-tools'], { pkg: '@openclaw/diffs' }), { egressProviders: [] });
     assert.deepEqual(official.params, { source: 'official', pluginId: 'diffs' }, 'official installs keep the catalog selection (no npm-only pin)');
+    assert.equal(official.audit.pinned, false, 'official installs are not reported as version-pinned');
     assert.equal(official.audit.version, '1.0.0');
   } finally {
     c.close(); gw.close(); front.closeAllConnections?.(); front.close();
