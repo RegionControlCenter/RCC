@@ -510,7 +510,9 @@ function pluginInstallVerdict(params, facts, ctx = {}) {
     if (!version) return reject(`플러그인 ${name.slice(0, 80)}의 설치 버전을 확인하지 못해 설치를 보류했습니다(버전 고정 필요).`);
     next.version = String(version);
   } else {
-    next.pin = true; // official: the install record pins the exact resolved version
+    // official: the gateway installs the OpenClaw release-cohort build from ClawHub and its
+    // install record pins the artifact integrity. (pin:true would force npm-only sources,
+    // which official ClawHub entries do not always declare: "no declared remote install source".)
     version = cat.latestVersion || versions[0] || 'latest';
   }
   return {
