@@ -23,9 +23,15 @@
  * or fetched with an internal plugins.catalog.get): the policy reviews egress,
  * channels, MCP servers and the security verdict, pins the exact version in the
  * forwarded request and the name+version go into the audit row.
+ *
+ * Device identity (both gateways): the browser's `connect` device proof is replaced
+ * by the RCC-held per-user identity (agent-console-device.js) and device tokens are
+ * stripped from hello-ok. `policy: false` (내 게이트웨이) relays everything else
+ * unchanged; only connect/hello are touched there.
  */
 const { randomBytes, createHash } = require('node:crypto');
 const policy = require('./agent-console-policy');
+const consoleDevice = require('./agent-console-device');
 
 const MAX_FRAME = 32 * 1024 * 1024;
 const INTERNAL_PREFIX = 'rcc-proxy-';
@@ -150,8 +156,10 @@ function summarizeParams(method, params) {
  * Relay frames between an upgraded browser socket and the gateway socket.
  * Both sockets are already past the HTTP handshake.
  */
-function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffered = [], onEvent = () => undefined, log = () => undefined, context = () => ({}) }) {
+function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffered = [], onEvent = () => undefined, log = () => undefined, context = () => ({}), device = null, policy: policyMode = true, manageDevices = policyMode }) {
   let internalSeq = 0;
+  let challengeNonce = '';
+  let helloSeen = false;
   const internal = new Map(); // id -> { kind, audit }
   const pending = new Map(); // client request id -> { method, params }
   const configGets = new Set(); // client config.get ids
@@ -219,6 +227,20 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
     internal.set(id, { audit });
     toUpstream({ type: 'req', id, method: 'config.get', params: {} });
   }
+  function internalRequest(method, params, job) {
+    internalSeq += 1;
+    const id = `${INTERNAL_PREFIX}${internalSeq}`;
+    internal.set(id, job);
+    toUpstream({ type: 'req', id, method, params });
+  }
+  /** After hello (system gateway, admin): audit a fresh auto-approval of the RCC identity and retire stale console identities. */
+  function onDeviceList(payload) {
+    const plan = consoleDevice.planDeviceCleanup(payload, device);
+    const base = { deviceId: consoleDevice.fingerprint(device.deviceId), displayName: device.displayName };
+    if (plan.newlyApproved) onEvent({ kind: 'device', action: 'approved', ...base, message: 'RCC 세션(console.agent.admin + AAL2) 확인 후 RCC 보유 기기 신원을 게이트웨이가 자동 승인(trusted-proxy deviceAutoApprove)' });
+    for (const r of plan.remove) internalRequest('device.pair.remove', { deviceId: r.deviceId }, { deviceOp: { action: 'revoked', reason: r.reason, deviceId: r.deviceId } });
+    for (const r of plan.reject) internalRequest('device.pair.reject', { requestId: r.requestId }, { deviceOp: { action: 'revoked', reason: `${r.reason} (대기 요청 거절)`, deviceId: r.deviceId } });
+  }
   const fail = (why) => { log({ level: 'warn', msg: 'console ws relay closed', why }); client.destroy(); upstream.destroy(); };
 
   const fromClient = createMessageParser({
@@ -229,6 +251,14 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
       if (msg && msg.type === 'req' && typeof msg.method === 'string') {
         const id = msg.id;
         if (typeof id === 'string' && id.startsWith(INTERNAL_PREFIX)) { toClient({ type: 'res', id, ok: false, error: { code: 'INVALID_REQUEST', message: 'reserved request id' } }); return; }
+        if (msg.method === 'connect' && device) {
+          // RCC is the trust anchor: the session was verified before the upgrade, so the backend signs
+          // with the per-user RCC identity (stable key + metadata → paired once, never re-asked).
+          const nonce = challengeNonce || (msg.params && msg.params.device && typeof msg.params.device.nonce === 'string' ? msg.params.device.nonce : '');
+          toUpstream({ ...msg, params: consoleDevice.signConnectParams(device, msg.params, nonce) });
+          return;
+        }
+        if (!policyMode) { for (const raw of raws) upstream.write(raw); return; }
         let pctx = {};
         try { pctx = context() || {}; } catch { pctx = {}; }
         const verdict = policy.validateRequest(msg.method, msg.params, { bases, context: pctx });
@@ -247,11 +277,18 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
     onError: fail,
     onMessage: ({ opcode, data, raws }) => {
       const text = opcode === 1 ? data.toString('utf8') : '';
-      const interesting = opcode === 1 && (internal.size || pending.size || configGets.size || reads.size || text.includes('hello-ok'));
+      const interesting = opcode === 1 && (internal.size || pending.size || configGets.size || reads.size || text.includes('hello-ok') || (!helloSeen && text.includes('connect.challenge')));
       const msg = interesting ? parseJson(data) : null;
+      if (msg && msg.type === 'event' && msg.event === 'connect.challenge' && msg.payload && typeof msg.payload.nonce === 'string') challengeNonce = msg.payload.nonce;
       if (msg && msg.type === 'res' && typeof msg.id === 'string' && internal.has(msg.id)) {
         const job = internal.get(msg.id);
         internal.delete(msg.id);
+        if (job.devices) { if (msg.ok) onDeviceList(msg.payload); else log({ level: 'warn', msg: 'console device list failed', error: String(msg.error?.message || '').slice(0, 200) }); return; }
+        if (job.deviceOp) {
+          const op = job.deviceOp;
+          onEvent({ kind: 'device', action: msg.ok ? op.action : 'revoke-failed', deviceId: consoleDevice.fingerprint(op.deviceId), reason: op.reason, message: msg.ok ? null : String(msg.error?.message || '').slice(0, 200) });
+          return;
+        }
         if (job.preflight) {
           if (msg.ok) { learnDetail(msg.payload); finishInstall(job.preflight, msg.payload && msg.payload.detail ? msg.payload : null); }
           else deny(job.preflight, `RCC 정책: 플러그인 카탈로그 정보를 가져오지 못해 설치를 보류했습니다(${String(msg.error?.message || 'ClawHub 응답 없음').slice(0, 160)}). 잠시 후 다시 시도하세요.`);
@@ -266,9 +303,14 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
       }
       let out = null;
       if (msg && msg.payload && msg.payload.type === 'hello-ok') {
+        helloSeen = true;
+        if (device) { consoleDevice.stripHelloCredentials(msg.payload); out = msg; }
+        if (!policyMode) { if (out) { client.write(encodeFrame(1, JSON.stringify(out), false)); return; } for (const raw of raws) client.write(raw); return; }
         if (policy.filterHello(msg.payload)) out = msg;
         requestConfig();
+        if (device && manageDevices) internalRequest('device.pair.list', {}, { devices: true });
       }
+      if (!policyMode) { for (const raw of raws) client.write(raw); return; }
       if (msg && msg.type === 'res' && configGets.has(msg.id)) { configGets.delete(msg.id); if (msg.ok) remember(msg.payload); }
       if (msg && msg.type === 'res' && reads.has(msg.id)) { const m = reads.get(msg.id); reads.delete(msg.id); if (msg.ok) learn(m, msg.payload); }
       if (msg && msg.type === 'res' && pending.has(msg.id)) {

@@ -19,11 +19,16 @@
  * RCC -> gateway: every client-supplied identity/forwarding header is dropped
  * and the trusted-proxy identity (x-rcc-user, x-rcc-proxy, x-forwarded-*) plus
  * the x-openclaw-scopes ceiling are injected by the backend only.
+ *
+ * Device identity: every WebSocket (system and me) goes through the frame relay,
+ * which signs the gateway `connect` with an RCC-held per-user Ed25519 identity
+ * (derived from `key`) instead of the browser key — see agent-console-device.js.
  */
 const http = require('node:http');
 const net = require('node:net');
 const { createHmac, timingSafeEqual } = require('node:crypto');
 const { relayWithPolicy } = require('./agent-console-ws');
+const { deriveConsoleDevice } = require('./agent-console-device');
 
 const PREFIX = '/api/agent/console';
 const GATEWAYS = Object.freeze(['system', 'me']);
@@ -121,6 +126,8 @@ function createConsoleProxy({
   onConsoleEvent = () => undefined, // ({ gateway, ticket, kind, method, ... }) policy/audit events
   can = () => false, // (ticket, perm) -> boolean, re-evaluated per request
   requireAal2 = true,
+  // RCC-held per-user device identity for gateway connects (false only in tests of the raw pipe)
+  deviceIdentity = true,
   forwardedFor = '192.0.2.1',
   now = () => Date.now(),
   httpRequest = http.request,
@@ -277,11 +284,14 @@ function createConsoleProxy({
       const headers = upstreamHeaders(req, t, wsScopes);
       headers.connection = 'Upgrade';
       headers.upgrade = 'websocket';
-      // The policy relay parses frames, so no compression extension may be negotiated.
-      if (t.policy) delete headers['sec-websocket-extensions'];
+      // RCC is the trust anchor for the gateway device identity: derived only after verify() above.
+      const device = deviceIdentity ? deriveConsoleDevice(key, parsed.gateway, ticket.sub) : null;
+      const relay = Boolean(t.policy || device);
+      // The relay parses frames, so no compression extension may be negotiated.
+      if (relay) delete headers['sec-websocket-extensions'];
       const clientBuffered = [];
       const bufferClient = (chunk) => clientBuffered.push(chunk);
-      if (t.policy) socket.on('data', bufferClient);
+      if (relay) socket.on('data', bufferClient);
       const up = netConnect({ host: u.hostname, port: Number(u.port || 80) });
       up.on('error', (error) => {
         log({ level: 'warn', msg: 'console ws upstream error', gateway: parsed.gateway, error: error?.code || String(error) });
@@ -291,15 +301,15 @@ function createConsoleProxy({
         let raw = `GET ${parsed.path} HTTP/1.1\r\n`;
         for (const [k, v] of Object.entries(headers)) raw += `${k}: ${Array.isArray(v) ? v.join(', ') : v}\r\n`;
         up.write(`${raw}\r\n`);
-        if (head && head.length) (t.policy ? clientBuffered.unshift(Buffer.from(head)) : up.write(head));
-        if (!t.policy) {
+        if (head && head.length) (relay ? clientBuffered.unshift(Buffer.from(head)) : up.write(head));
+        if (!relay) {
           up.pipe(socket);
           socket.pipe(up);
           socket.on('close', () => up.destroy());
           up.on('close', () => socket.destroy());
           return;
         }
-        // Policy mode: forward the HTTP 101 response, then relay frames.
+        // Relay mode: forward the HTTP 101 response, then relay frames (policy and/or device identity).
         let pre = Buffer.alloc(0);
         const onHead = (chunk) => {
           pre = Buffer.concat([pre, chunk]);
@@ -324,6 +334,10 @@ function createConsoleProxy({
             log,
             // B-policy context (model allowlist, MCP targets, egress providers); a getter keeps it current.
             context: typeof t.policyContext === 'function' ? t.policyContext : () => t.policyContext || {},
+            policy: Boolean(t.policy),
+            device,
+            // stale-identity cleanup needs operator.admin (pairing) — only the policy-relayed system console has it
+            manageDevices: Boolean(t.policy && wsScopes.includes('operator.admin')),
             onEvent: (event) => {
               try { onConsoleEvent({ gateway: parsed.gateway, ticket, ...event }); } catch { /* audit is best effort */ }
             },

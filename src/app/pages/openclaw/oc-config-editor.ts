@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { ClarityModule } from '@clr/angular';
-import { OcGatewayService } from './oc-gateway.service';
+import { OcGatewayService, OcRpcError } from './oc-gateway.service';
 import { OcVerdict } from './oc-classify';
 import { FieldKind, JsonSchema, OcSchema, buildMergePatch, displayValue, getAt, kindOf, parseInput } from './oc-schema';
 import { OC_STYLES, OcClassBadge } from './oc-ui';
@@ -477,7 +477,7 @@ export class OcConfigEditor {
       await this.reload().catch(() => undefined);
     } catch (e) {
       const why = this.gw.explain(e);
-      if (/changed since last load|base hash/i.test(why)) {
+      if (e instanceof OcRpcError && e.code === 'CONFLICT') {
         await this.reload().catch(() => undefined);
         this.saveMsg.set({ ok: false, text: '그사이 다른 곳에서 설정이 바뀌어 저장하지 않았습니다. 최신 설정을 다시 불러왔으니 확인 후 다시 저장하세요(입력한 값은 유지됩니다).' });
       } else {

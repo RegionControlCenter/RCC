@@ -76,7 +76,12 @@ import { OcClassBadge } from './oc-ui';
       </div>
 
       @if (gw.state() === 'ready' || gw.state() === 'closed') {
-        @if (gw.state() === 'closed') { <p class="oc-note oc-reconnect"><span class="spinner spinner-inline"></span> 게이트웨이가 다시 시작되는 중입니다. 자동으로 다시 연결합니다…</p> }
+        @if (gw.state() === 'closed') {
+          <p class="oc-note oc-reconnect"><span class="spinner spinner-inline"></span>
+            @if (gw.restarting()) { 게이트웨이가 다시 시작되는 중입니다. 자동으로 다시 연결합니다… }
+            @else { 게이트웨이 연결이 끊겨 다시 연결하는 중입니다({{ gw.retry() }}/{{ gw.retryMax }})… }
+          </p>
+        }
         <router-outlet />
       } @else if (gw.state() === 'opening' || gw.state() === 'connecting') {
         <div class="oc-empty"><span class="spinner spinner-sm"></span> 게이트웨이에 연결하는 중입니다. 처음 시작하면 1분 정도 걸릴 수 있습니다.</div>
@@ -140,7 +145,7 @@ export class OcShell {
       }
       case 'opening': case 'connecting': return '연결 중';
       case 'stepup': return '추가 인증 필요';
-      case 'closed': return '다시 연결 중';
+      case 'closed': return this.gw.restarting() ? '게이트웨이 재시작 대기 중' : `다시 연결 중(${this.gw.retry()}/${this.gw.retryMax})`;
       case 'error': return '연결 실패';
       default: return gatewayStateLabel(this.currentGateway()?.state);
     }

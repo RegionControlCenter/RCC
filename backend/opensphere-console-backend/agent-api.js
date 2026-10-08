@@ -328,6 +328,17 @@ function createAgentApi({
   /** Persist one console policy/audit event (Supabase revision + agent audit). */
   async function recordConsoleEvent(ev) {
     const actorId = ev.ticket?.sub && UUID.test(ev.ticket.sub) ? ev.ticket.sub : null;
+    if (ev.kind === 'device') {
+      // Gateway device identity lifecycle (RCC-held per-user identity): audit only, never a config revision.
+      const action = /^[a-z-]{1,24}$/.test(String(ev.action || '')) ? ev.action : 'event';
+      await audit(actorId ? { sub: actorId } : null, `agent.console.device.${action}`, `console:${ev.gateway}`, action === 'revoke-failed' ? 'failed' : 'ok', {
+        deviceFingerprint: ev.deviceId ? String(ev.deviceId).slice(0, 16) : null,
+        displayName: ev.displayName ? String(ev.displayName).slice(0, 80) : null,
+        reason: ev.reason ? String(ev.reason).slice(0, 120) : null,
+        message: ev.message ? String(ev.message).slice(0, 300) : null,
+      });
+      return;
+    }
     const result = ev.kind === 'change' ? 'ok' : ev.kind === 'denied' ? 'denied' : 'failed';
     const diff = Array.isArray(ev.diff) ? ev.diff : [];
     const changed = (Array.isArray(ev.changed) && ev.changed.length ? ev.changed : diff.map((d) => d.path)).map(String).slice(0, 200);

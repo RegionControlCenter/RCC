@@ -4,6 +4,7 @@ import {
   AgentApiError, AgentConsoleCoverage, AgentConsoleGatewayId, AgentConsoleInfo, AgentConsoleSession, AgentService,
 } from '../../core/agent.service';
 import { OcClassifier } from './oc-classify';
+import { gatewayErrorKo } from './oc-errors';
 
 /**
  * RCC 네이티브 OpenClaw 화면의 게이트웨이 클라이언트.
@@ -18,9 +19,14 @@ import { OcClassifier } from './oc-classify';
  *   3. OpenClaw 프로토콜 v4: connect.challenge → connect(기기 서명) → hello-ok →
  *      {type:'req'} / {type:'res'} / {type:'event'}.
  *
- * 기기 신원: Ed25519(WebCrypto). Control UI와 같은 localStorage 형식
- * (openclaw-device-identity-v1)이라 같은 브라우저의 기존 기기 등록을 재사용한다.
- * 게이트웨이의 deviceAutoApprove는 RCC 프록시 뒤에서만, RCC가 정한 범위 상한까지만 허용한다.
+ * 기기 신원: RCC가 신뢰의 기준이다. 백엔드가 RCC 세션(console.agent.admin + AAL2)을 확인한 뒤
+ * 사용자별로 RCC가 보유한 Ed25519 신원으로 connect에 서명한다(agent-console-device.js).
+ * 브라우저 키·브라우저 프로필이 바뀌어도 게이트웨이 기기 승인이 다시 요구되지 않는다.
+ * 브라우저가 보내는 기기 서명은 형식상 남겨 두지만 프록시가 교체한다.
+ *
+ * 재연결: 연결돼 있던 게이트웨이가 끊기면 점점 늘어나는 간격으로 최대 6번 다시 연결한다.
+ * '다시 시작되는 중'은 게이트웨이가 shutdown 이벤트(재시작 예고)를 보냈을 때만 표시한다.
+ * 기기 승인·인증 오류(fatal)는 재시도해도 풀리지 않으므로 루프를 돌지 않고 한국어 사유를 보인다.
  */
 export type OcGatewayState = 'idle' | 'stepup' | 'opening' | 'connecting' | 'ready' | 'closed' | 'error';
 export interface OcHello {
@@ -31,7 +37,7 @@ export interface OcHello {
   policy?: Record<string, unknown>;
 }
 export class OcRpcError extends Error {
-  constructor(message: string, readonly code: string = 'ERROR', readonly details: unknown = null) { super(message); this.name = 'OcRpcError'; }
+  constructor(message: string, readonly code: string = 'ERROR', readonly details: unknown = null, readonly fatal = false) { super(message); this.name = 'OcRpcError'; }
   /** RCC 프록시 정책이 거부한 요청(한국어 사유) */
   get policy(): boolean { return /^RCC 정책/.test(this.message); }
 }
@@ -39,6 +45,7 @@ export class OcRpcError extends Error {
 const IDENTITY_KEY = 'openclaw-device-identity-v1';
 const REQUEST_TIMEOUT_MS = 45000;
 const REFRESH_MS = 10 * 60 * 1000;
+const RETRY_MS = [3000, 5000, 10000, 20000, 30000, 30000];
 const SCOPES: Record<AgentConsoleGatewayId, string[]> = {
   system: ['operator.admin', 'operator.read', 'operator.write', 'operator.approvals'],
   me: ['operator.read', 'operator.write'],
@@ -102,6 +109,11 @@ export class OcGatewayService {
   readonly coverage = signal<AgentConsoleCoverage | null>(null);
   /** 게이트웨이 상태가 바뀌면 화면이 다시 읽도록 올리는 세대 번호 */
   readonly generation = signal(0);
+  /** 게이트웨이가 재시작을 예고(shutdown 이벤트)한 뒤 끊긴 경우에만 true */
+  readonly restarting = signal(false);
+  /** 자동 재연결 시도 횟수(0 = 시도 중 아님) */
+  readonly retry = signal(0);
+  readonly retryMax = RETRY_MS.length;
   readonly methods = computed(() => new Set(this.hello()?.features?.methods ?? []));
   readonly scopes = computed(() => this.hello()?.auth?.scopes ?? []);
   readonly admin = computed(() => this.scopes().includes('operator.admin'));
@@ -129,10 +141,11 @@ export class OcGatewayService {
     return this.open(gw);
   }
 
-  async open(gw: AgentConsoleGatewayId): Promise<void> {
+  async open(gw: AgentConsoleGatewayId, auto = false): Promise<void> {
     if (this.gateway() !== gw) this.schemaCache.clear();
     this.gateway.set(gw);
     this.disconnect();
+    if (!auto) { this.retry.set(0); this.restarting.set(false); }
     this.error.set('');
     const run = (async () => {
       try {
@@ -146,7 +159,14 @@ export class OcGatewayService {
         this.session.set(s);
         this.refreshTimer = setInterval(() => void this.refreshTicket(), REFRESH_MS);
         await this.connect();
+        this.retry.set(0);
+        this.restarting.set(false);
       } catch (e) {
+        // 자동 재연결 중의 일시적 실패(게이트웨이 재시작·네트워크)는 다음 시도로, 그 밖은 멈추고 사유를 보인다.
+        const fatal = (e instanceof OcRpcError && e.fatal) || (e instanceof AgentApiError && (e.status === 401 || e.status === 403));
+        if (auto && !fatal && this.retry() < RETRY_MS.length) { this.scheduleReconnect(); return; }
+        this.restarting.set(false);
+        this.retry.set(0);
         this.state.set('error');
         this.error.set(this.explain(e));
       } finally {
@@ -155,6 +175,22 @@ export class OcGatewayService {
     })();
     this.openPromise = run;
     return run;
+  }
+
+  /** 연결돼 있던 게이트웨이가 끊겼을 때: 간격을 늘리며 최대 RETRY_MS.length번 */
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer) return;
+    const n = this.retry();
+    if (n >= RETRY_MS.length) {
+      this.restarting.set(false);
+      this.retry.set(0);
+      this.state.set('error');
+      this.error.set('게이트웨이 연결이 끊긴 뒤 다시 연결하지 못했습니다. 잠시 후 ‘다시 연결’을 누르세요.');
+      return;
+    }
+    this.retry.set(n + 1);
+    this.state.set('closed');
+    this.reconnectTimer = setTimeout(() => { this.reconnectTimer = null; void this.open(this.gateway(), true); }, RETRY_MS[n]);
   }
 
   /** 다른 게이트웨이로 전환하거나 화면을 떠날 때 */
@@ -200,6 +236,9 @@ export class OcGatewayService {
                 return;
               }
               clearTimeout(timer);
+              // 연결 핸드셰이크 거부(기기 승인·인증 등): 게이트웨이가 곧 1008로 닫는다 — 재연결 루프를 돌지 않는다.
+              this.closedByUs = true;
+              try { ws.close(); } catch { /* */ }
               done(e);
             });
           return;
@@ -209,9 +248,16 @@ export class OcGatewayService {
           this.pending.delete(m.id);
           clearTimeout(pd.timer);
           if (m.ok) pd.resolve(m.payload);
-          else pd.reject(new OcRpcError(String(m.error?.message || '요청이 실패했습니다.'), String(m.error?.code || 'ERROR'), m.error?.details ?? null));
+          else {
+            const raw = String(m.error?.message || '');
+            const ko = gatewayErrorKo(raw, String(m.error?.code || 'ERROR'), m.error?.details ?? null);
+            if (raw && ko.message !== raw) console.warn(`[openclaw] ${pd.method}: ${raw}`);
+            const details = m.error?.details && typeof m.error.details === 'object' ? { ...(m.error.details as object), raw } : { raw };
+            pd.reject(new OcRpcError(ko.message, ko.code, details, ko.fatal));
+          }
           return;
         }
+        if (m.type === 'event' && m.event === 'shutdown') this.restarting.set(true);
         if (m.type === 'event' && m.event) this.emit(m.event, m.payload);
       };
       ws.onclose = (ev) => {
@@ -219,11 +265,14 @@ export class OcGatewayService {
         if (this.ws !== ws) return;
         this.ws = null;
         this.failPending(new OcRpcError('게이트웨이 연결이 끊겼습니다.'));
-        if (!settled) { done(new OcRpcError(ev.code === 1006 ? '게이트웨이 연결이 거부되었습니다(세션 만료 또는 권한 부족). 새로고침하세요.' : `게이트웨이 연결이 닫혔습니다(${ev.code}).`)); return; }
+        if (!settled) {
+          // 핸드셰이크 전에 닫힘: 1006은 RCC 백엔드가 업그레이드를 거부했거나(세션·권한) 게이트웨이가 아직 떠 있지 않은 경우
+          done(new OcRpcError(ev.code === 1006 ? '게이트웨이 연결이 거부되었거나 게이트웨이가 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.' : `게이트웨이 연결이 닫혔습니다(코드 ${ev.code}).`));
+          return;
+        }
         if (this.closedByUs) return;
-        this.state.set('closed');
-        // 게이트웨이 재시작(설정 적용 등) 뒤 자동으로 다시 연결한다.
-        this.reconnectTimer = setTimeout(() => { this.reconnectTimer = null; void this.open(this.gateway()); }, 3000);
+        // 연결돼 있던 게이트웨이가 끊김(재시작·네트워크): 자동으로 다시 연결한다.
+        this.scheduleReconnect();
       };
       ws.onerror = () => { /* onclose가 처리 */ };
     });
