@@ -422,6 +422,18 @@ test('plugin install through the relay: catalog review (egress/unknown denied in
     assert.equal(change.params.plugin.verificationTier, 'verified');
     assert.equal(change.params.result.version, '0.4.1');
     assert.deepEqual(events.filter((e) => e.kind === 'denied').map((e) => e.method), ['plugins.install', 'plugins.install']);
+    // conservative category/name screen: locked surfaces and third-party-service categories get a Korean reason
+    const facts = (cats, extra = {}) => ({ plugin: { id: 'x', catalog: { name: extra.name || 'X', categories: cats, latestVersion: '1.0.0' } }, detail: { packageName: extra.pkg || '@x/x', versions: [{ version: '1.0.0' }], configuration: [], mcpServers: [], skills: [], topics: [] } });
+    const verdict = (cats, extra, ctx) => policy.pluginInstallVerdict({ source: 'clawhub', packageName: (extra && extra.pkg) || '@x/x' }, facts(cats, extra), ctx || { egressProviders: [] });
+    assert.match(verdict(['computer-use']).message, /잠긴 기능 범주.*브라우저/);
+    assert.match(verdict(['security'], { name: 'OpenShell Sandbox', pkg: 'openshell' }).message, /셸·코드 실행/);
+    assert.match(verdict(['web']).message, /외부 서비스에 연결하는 범주\(웹 검색·크롤링\).*AGENT_CONSOLE_EGRESS_PROVIDERS/);
+    assert.equal(verdict(['web'], { pkg: '@apify/apify' }, { egressProviders: ['@apify/apify'] }).ok, true, 'operator allowlisted package');
+    assert.match(verdict(['infrastructure'], { pkg: '@openclaw/diagnostics-otel' }).message, /OTel/);
+    const pass = verdict(['developer-tools'], { pkg: '@openclaw/diffs' });
+    assert.equal(pass.ok, true);
+    assert.equal(pass.params.version, '1.0.0');
+    assert.deepEqual(pass.audit.categories, ['developer-tools']);
   } finally {
     c.close(); gw.close(); front.closeAllConnections?.(); front.close();
   }

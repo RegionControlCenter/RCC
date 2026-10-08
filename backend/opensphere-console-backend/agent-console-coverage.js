@@ -244,7 +244,7 @@ const RPC_ROWS = Object.freeze([
   R('rpc:models.authSetApiKey / authLogin / probe', 'C', 'model-providers', '모델 키·로그인 = 자격 증명(K8s Secret만)', { prev: 'locked' }),
   R('rpc:webSearch.test', 'C', 'search', '외부 검색 제공자 호출', { prev: 'locked' }),
   R('rpc:plugins.catalog.* / plugins.list / search / inspect', 'A', 'plugins', '마켓플레이스 검색·카테고리·추천/인기·상세(읽기)', { prev: 'editable' }),
-  R('rpc:plugins.install', 'B', 'plugins', 'ClawHub 카탈로그(공식·ClawHub)만, 정확한 버전 고정, 이름·버전·게시자·검증 등급을 감사 기록. 외부 제공자(egress 허용 목록 밖)·외부 채널·MCP 서버를 추가하거나 보안 검사 위험·RCC 잠금 플러그인이면 한국어 사유로 거부', { prev: 'locked', check: 'plugin' }),
+  R('rpc:plugins.install', 'B', 'plugins', 'ClawHub 카탈로그(공식·ClawHub)만, 정확한 버전 고정, 이름·버전·게시자·검증 등급을 감사 기록. 외부 제공자·외부 서비스 범주(웹·메일·연동·음성 등, egress 허용 목록 밖)·외부 채널·MCP 서버를 추가하거나 보안 검사 위험·RCC 잠금 기능(브라우저·컴퓨터 제어·셸 샌드박스 등)이면 한국어 사유로 거부. 운영자는 패키지 이름을 AGENT_CONSOLE_EGRESS_PROVIDERS에 추가해 개별 허용', { prev: 'locked', check: 'plugin' }),
   R('rpc:plugins.uninstall / setEnabled / reload / refresh', 'B', 'plugins', '삭제·켜기/끄기·재로드(감사 기록). RCC 잠금 플러그인은 켤 수 없음', { prev: 'locked', check: 'plugin' }),
   R('rpc:plugins.install (npm·git·로컬·아카이브·마켓플레이스)', 'C', 'plugins', '카탈로그 밖 설치 소스 = 공급망 위험', { prev: 'locked' }),
   R('rpc:plugins.credentials.inspect / controlUi.reload / sessionAction', 'C', 'plugins', '플러그인 자격 증명 조회·사용자 지정 UI·세션 동작', { prev: 'locked' }),

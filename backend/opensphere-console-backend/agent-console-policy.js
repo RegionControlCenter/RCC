@@ -417,6 +417,23 @@ const PLUGIN_LOCKED = Object.freeze({
   github: 'GitHub 직접 쓰기 = PR·2인 승인 우회',
   telegram: '외부 메신저 채널 = 대화 외부 반출 경로',
 });
+// Catalog categories that are locked surfaces, and categories whose plugins work by
+// calling third-party services (egress). ClawHub metadata is advisory, so this is a
+// conservative screen on top of the declared providers/channels/MCP servers.
+const PLUGIN_LOCKED_CATEGORIES = Object.freeze({
+  'computer-use': '브라우저·컴퓨터 제어 = 임의 웹 접근·화면 조작(SSRF)',
+  channels: '외부 메신저 채널 = 대화 외부 반출 경로',
+  'agent-runtimes': '외부 에이전트 런타임(코딩 하네스) 실행',
+});
+const PLUGIN_LOCKED_NAME = [
+  [/\b(sandbox|openshell|mxc)\b|code[- ]?exec|shell[- ]?exec/i, '셸·코드 실행 샌드박스'],
+  [/\bbrowser\b|\bcdp\b|computer[- ]?use/i, '브라우저·컴퓨터 제어 = 임의 웹 접근(SSRF)'],
+];
+const PLUGIN_EGRESS_CATEGORIES = Object.freeze({
+  web: '웹 검색·크롤링', voice: '음성·회의', 'inbox-collaboration': '메일·협업', integrations: '외부 서비스 연동',
+  productivity: '생산성 SaaS', scheduling: '일정·예약', 'finance-payments': '금융·결제', research: '웹 리서치',
+  media: '미디어 생성 API', models: '모델 제공자', 'sales-marketing': '영업·마케팅 SaaS', 'data-analytics': '외부 데이터·분석',
+});
 const PLUGIN_SOURCES = Object.freeze(['clawhub', 'official']);
 const BAD_SECURITY = /malicious|blocked|block|danger|quarantin|reject|fail/i;
 
@@ -451,7 +468,8 @@ function pluginInstallVerdict(params, facts, ctx = {}) {
   }
   const name = p.source === 'official' ? String(p.pluginId || '') : String(p.packageName || '');
   if (!name.trim()) return reject('설치할 플러그인 이름이 없습니다.');
-  for (const id of [p.pluginId, p.expectedPluginId, facts?.plugin?.local?.pluginId, facts?.plugin?.local?.install?.pluginId]) {
+  const base = (x) => String(x || '').split('/').pop();
+  for (const id of [p.pluginId, p.expectedPluginId, facts?.plugin?.local?.pluginId, facts?.plugin?.local?.install?.pluginId, base(p.packageName), base(facts?.detail?.packageName)]) {
     const e = pluginLockError(id); if (e) return reject(e);
   }
   if (!facts || !isObj(facts.detail)) {
@@ -460,10 +478,20 @@ function pluginInstallVerdict(params, facts, ctx = {}) {
   const detail = facts.detail;
   const cat = isObj(facts.plugin?.catalog) ? facts.plugin.catalog : {};
   const errors = [];
+  const allowed = new Set([...BASE_PROVIDERS, ...((ctx && ctx.egressProviders) || [])].map((x) => String(x).toLowerCase()));
+  // An operator can allow one package explicitly by listing its package name / catalog id in the egress allowlist.
+  const packageAllowed = [name, detail.packageName, cat.packageName, facts.plugin?.id].some((x) => x && allowed.has(String(x).toLowerCase()));
+  const categories = (Array.isArray(cat.categories) ? cat.categories : []).map(String);
+  for (const c of categories) if (PLUGIN_LOCKED_CATEGORIES[c]) errors.push(`RCC에서 잠긴 기능 범주입니다 — ${PLUGIN_LOCKED_CATEGORIES[c]}.`);
+  const label = `${cat.name || ''} ${name} ${detail.packageName || ''}`;
+  for (const [re, why] of PLUGIN_LOCKED_NAME) if (re.test(label)) errors.push(`RCC에서 잠긴 기능입니다 — ${why}.`);
   const channels = (Array.isArray(detail.channels) ? detail.channels : []).map(String);
   if (channels.length) errors.push(`외부 메신저 채널(${channels.slice(0, 4).join(', ')})을 추가하는 플러그인입니다 — 채널은 대화가 밖으로 나가는 경로라 RCC에서 잠겨 있습니다.`);
-  const allowed = new Set([...BASE_PROVIDERS, ...((ctx && ctx.egressProviders) || [])].map((x) => String(x).toLowerCase()));
-  const egress = pluginEgressIds(detail).filter((id) => !allowed.has(id.toLowerCase()));
+  const egress = packageAllowed ? [] : pluginEgressIds(detail).filter((id) => !allowed.has(id.toLowerCase()));
+  const egressCats = packageAllowed ? [] : categories.filter((c) => PLUGIN_EGRESS_CATEGORIES[c]).map((c) => PLUGIN_EGRESS_CATEGORIES[c]);
+  if (!egress.length && egressCats.length) {
+    errors.push(`이 플러그인은 외부 서비스에 연결하는 범주(${egressCats.join(', ')})라 네트워크 연결(egress)이 필요하지만 RCC egress 허용 목록에 없어 설치하지 않았습니다. 필요하면 RCC 운영자가 허용 목록(AGENT_CONSOLE_EGRESS_PROVIDERS)에 패키지 이름(${String(detail.packageName || name).slice(0, 80)})을 추가한 뒤 다시 설치하세요.`);
+  }
   if (egress.length) {
     errors.push(`이 플러그인은 외부 서비스(${egress.slice(0, 6).join(', ')})에 네트워크로 연결(egress)해야 하지만 RCC egress 허용 목록에 없어 설치하지 않았습니다. 필요하면 RCC 운영자가 허용 목록(AGENT_CONSOLE_EGRESS_PROVIDERS)에 추가한 뒤 다시 설치하세요.`);
   }
@@ -473,7 +501,7 @@ function pluginInstallVerdict(params, facts, ctx = {}) {
   if (sec && (BAD_SECURITY.test(String(sec.verdict || '')) || BAD_SECURITY.test(String(sec.status || '')))) {
     errors.push(`ClawHub 보안 검사 결과(${String(sec.verdict || sec.status).slice(0, 40)})가 위험으로 표시된 플러그인입니다.`);
   }
-  if (errors.length) return reject(`플러그인 ${name.slice(0, 80)} 설치 거부: ${errors.join(' / ')}`);
+  if (errors.length) return reject(`플러그인 ${name.slice(0, 80)} 설치 거부: ${[...new Set(errors)].join(' / ')}`);
   const versions = (Array.isArray(detail.versions) ? detail.versions : []).map((v) => v && v.version).filter(Boolean);
   const next = { ...p };
   let version = null;
@@ -500,6 +528,8 @@ function pluginInstallVerdict(params, facts, ctx = {}) {
       security: sec ? (sec.verdict || sec.status || null) : null,
       integrity: p.expectedIntegrity || null,
       providers: pluginEgressIds(detail),
+      categories,
+      egressAllowedByOperator: packageAllowed,
       capabilitiesAcknowledged: Boolean(p.acknowledgeCapabilities),
       installPolicyWarningAcknowledged: p.acknowledgeInstallPolicyWarning === true,
     },
