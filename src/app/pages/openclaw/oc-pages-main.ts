@@ -370,6 +370,33 @@ export class OcUsagePage extends OcPage {
 }
 
 /* ───────────────────────────── 로그 ───────────────────────────── */
+/** 게이트웨이 JSON 로그 한 줄 → "시:분:초 수준 [서브시스템] 메시지"(JSON이 아니면 원문). 비밀 값은 게이트웨이가 이미 마스킹한다. */
+export function formatLogLine(raw: string): { text: string; lv: string } {
+  const guess = (t: string) => (/\b(error|fatal|err)\b/i.test(t) ? 'error' : /\bwarn(ing)?\b/i.test(t) ? 'warn' : /\binfo\b/i.test(t) ? 'info' : 'debug');
+  let o: Record<string, unknown> | null = null;
+  try { const v = JSON.parse(raw); if (v && typeof v === 'object' && !Array.isArray(v)) o = v as Record<string, unknown>; } catch { o = null; }
+  if (!o) return { text: raw, lv: guess(raw) };
+  const meta = (o['_meta'] && typeof o['_meta'] === 'object' ? o['_meta'] : {}) as Record<string, unknown>;
+  const level = String(meta['logLevelName'] ?? o['level'] ?? '').toLowerCase();
+  const when = String(o['time'] ?? meta['date'] ?? '');
+  const d = when ? new Date(when) : null;
+  const hhmmss = d && !Number.isNaN(d.getTime()) ? [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':') : '';
+  let sub = '';
+  const parts: string[] = [];
+  for (const k of Object.keys(o).filter((x) => /^\d+$/.test(x)).sort((a, b) => Number(a) - Number(b))) {
+    const v = o[k];
+    if (typeof v === 'string' && v.startsWith('{')) {
+      try { const j = JSON.parse(v) as Record<string, unknown>; if (j && typeof j['subsystem'] === 'string' && Object.keys(j).length <= 2) { sub = j['subsystem'] as string; continue; } } catch { /* plain text */ }
+    }
+    parts.push(typeof v === 'string' ? v : JSON.stringify(v).slice(0, 400));
+  }
+  if (!parts.length && typeof o['msg'] === 'string') parts.push(o['msg'] as string);
+  if (!parts.length && typeof o['message'] === 'string') parts.push(o['message'] as string);
+  const lv = level === 'fatal' ? 'error' : ['error', 'warn', 'info', 'debug'].includes(level) ? level : guess(raw);
+  const lvKo: Record<string, string> = { error: '오류', warn: '경고', info: '정보', debug: '디버그', trace: '추적' };
+  return { text: `${hhmmss ? hhmmss + ' ' : ''}${(lvKo[level] ?? level ?? '').padEnd(3)} ${sub ? '[' + sub + '] ' : ''}${parts.join(' ') || raw}`, lv };
+}
+
 @Component({
   selector: 'oc-logs',
   imports: [ClarityModule],
@@ -423,7 +450,7 @@ export class OcLogsPage extends OcPage {
     this.busy.set(true);
     try {
       const r = await this.gw.request<O>('logs.tail', { ...(reset || this.cursor === null ? {} : { cursor: this.cursor }), limit: 500, maxBytes: 250000 });
-      const lines = asArr<string>(r['lines']).map((t) => ({ text: String(t), lv: /\b(error|fatal|err)\b|"level":"?(error|fatal)/i.test(String(t)) ? 'error' : /\bwarn(ing)?\b|"level":"?warn/i.test(String(t)) ? 'warn' : /\binfo\b/i.test(String(t)) ? 'info' : 'debug' }));
+      const lines = asArr<string>(r['lines']).map((t) => formatLogLine(String(t)));
       const fileChanged = this.file() && r['file'] && r['file'] !== this.file();
       this.file.set(str(r['file']));
       this.cursor = typeof r['cursor'] === 'number' ? (r['cursor'] as number) : this.cursor;
