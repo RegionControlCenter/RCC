@@ -530,26 +530,25 @@ test('skills pack: repo skills listed, admin-only toggle within the pack, gatewa
   assert.equal((await call(api, ALICE, 'POST', '/api/agent/chat', { message: 'hi' })).status, 200);
   const ensured = runtime.state.ensured.at(-1);
   assert.deepEqual(ensured.skills, ['rcc-health-check', 'rcc-architecture']);
-  // Skills reach the model via AGENTS.md; OpenClaw's loader (needs fs read) stays off.
-  assert.deepEqual(ensured.config.agents.defaults.skills, []);
-  assert.equal(ensured.config.skills, undefined);
-  assert.ok(!ensured.config.tools.allow.some((t) => /^skills_/.test(t)));
+  // Native discovery sees only the enabled common mount, and can read skills.
+  assert.equal(ensured.config.agents.defaults.skills, undefined);
+  assert.deepEqual(ensured.config.skills, { allowBundled: [], load: { extraDirs: ['/rcc-skills'] } });
+  assert.ok(ensured.config.tools.allow.includes('read'));
+  assert.deepEqual(ensured.config.tools.fs, { workspaceOnly: true });
   const { buildRuntimeManifests, buildAgentsMd } = require('./agent-openclaw');
   const pack = ensured.skillsPack;
   const docs = pack.skills.filter((sk) => ensured.skills.includes(sk.name));
   const md = buildAgentsMd(docs);
-  assert.match(md, /### 스킬: rcc-health-check \(v\d+\.\d+\.\d+\)/);
-  assert.match(md, /### 스킬: rcc-architecture/);
-  assert.match(md, /## 응답 언어 \(최우선 규칙\)\n- 사용자가 쓴 언어로 답합니다\. 기본값은 \*\*한국어\*\*/);
+  assert.match(md, /스킬 목록에서 요청에 가장 적합한 스킬/);
+  assert.match(md, /## 응답 언어/);
   assert.match(md, /도구를 호출하기 전의 진행 안내/);
-  assert.ok(md.indexOf('## 응답 언어') < md.indexOf('## 할 수 있는 일'), 'language rule comes first');
-  assert.doesNotMatch(md, /rcc-rollback-proposal \(v/, 'disabled skills are not inlined');
-  assert.doesNotMatch(md, /^---\nname:/m, 'frontmatter stripped');
-  assert.doesNotMatch(md.split('## RCC 운영 스킬')[1], /^#{1,2} /m, 'skill headings are nested under the skills section');
+  assert.doesNotMatch(md, /### 스킬:|전체 헬스체크 절차|토폴로지/, 'skill bodies are not bootstrap context');
   const objs = buildRuntimeManifests({ namespace: 'polyon-rcc-agent', subject: ALICE.sub, hash: 'a'.repeat(20), image: `x@sha256:${'0'.repeat(64)}`, config: ensured.config, mcpToken: 't', skillsMount: { configMap: 'polyon-agent-skills', items: ensured.skills, digest: pack.digest }, skillDocs: docs });
-  const cm = (Array.isArray(objs) ? objs : Object.values(objs)).find((o) => o && o.kind === 'ConfigMap');
+  const cm = Object.values(objs).find((o) => o && o.kind === 'ConfigMap');
   assert.equal(cm.data['AGENTS.md'], md);
-  for (const denied of ['read', 'write', 'exec', 'group:fs']) assert.ok(ensured.config.tools.deny.includes(denied), denied);
+  for (const denied of ['write', 'exec', 'edit', 'apply_patch', 'ls', 'group:memory', 'group:sessions']) assert.ok(ensured.config.tools.deny.includes(denied), denied);
+  for (const denied of ['read', 'group:fs']) assert.ok(!ensured.config.tools.deny.includes(denied), denied);
+
 });
 
 test('system agent: read-only gateway, scheduled/manual check stores a report and raises a notification on WARN', async () => {

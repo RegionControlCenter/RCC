@@ -1,9 +1,24 @@
-# RCC 운영 스킬 팩 (OpenClaw skills)
+# PolyON 운영 스킬 팩 (OpenClaw native skills)
 
-RCC 내장 AI 에이전트가 쓰는 운영 지식/절차. 저장소에서 버전 관리하고, 백엔드가
-`polyon-rcc-agent/polyon-agent-skills` ConfigMap으로 게시해 게이트웨이에 **읽기 전용**으로
-마운트하고, 켠 스킬의 본문을 게이트웨이 `AGENTS.md`(부트스트랩 컨텍스트)에 넣어 모델에 전달한다.
-OpenClaw 스킬 로더는 fs `read` 도구가 필요해 쓰지 않는다(`read`/`group:fs` 거부 유지, `agents.defaults.skills=[]`). 관리 → AI 에이전트 → 스킬·도구에서 켜고 끈다(허용 목록 안에서만).
+PolyON 내부 에이전트의 공통 운영 절차다. 저장소에서 버전 관리하고 백엔드가
+`polyon-rcc-agent/polyon-agent-skills` ConfigMap으로 게시한다. 관리자 활성화 목록의
+스킬만 각 게이트웨이에 읽기 전용 `/rcc-skills`로 마운트한다.
 
-규칙: 비밀값·접속정보를 넣지 않는다. 사용하는 도구는 rccops 읽기 도구와 `propose_change`뿐이다.
-내용을 바꾸면 frontmatter `version`을 올린다(게이트웨이 롤링 기준).
+OpenClaw 기본 로더가 `skills.load.extraDirs`에서 이름·설명을 발견하고 모델이
+작업에 맞는 `SKILL.md`를 `read`로 읽는다. 본문 전체를 AGENTS.md에 넣지 않는다.
+`tools.fs.workspaceOnly=true`를 적용하며, 설치된 2026.9.8은 발견된 스킬 경로를
+추가 읽기 전용 루트로 취급한다. 셸·쓰기·편집·메모리 검색·하위 에이전트는 여전히 금지다.
+기본 번들 스킬은 `allowBundled=[]`로 자동 활성화하지 않는다.
+
+개인 스킬은 기존 OpenClaw Skills 설치/라이브러리 경로 및 각 사용자의 영속 홈에만
+저장된다. 다른 사용자나 시스템 게이트웨이에 배포하지 않는다. 사용자 스킬의
+`enabled` 및 에이전트 스킬 선택 목록만 재기동 시 보존하고, 스킬 env/API 키·외부
+로드 경로·도구 권한은 개인 설정에서 가져오지 않는다. 시스템의 스킬 파일이나 개인
+활성화 설정은 다른 사용자에게 상속하지 않는다(기존 공통 에이전트 기본 선택은 유지).
+
+네이티브 스킬 선택 목록을 빈 배열로 명시하면 해당 에이전트의 스킬이 모두 비활성화된다.
+이전 구현이 강제로 기록한 빈 배열만 최초 업그레이드 때 제거한다. 스킬 설치는 도구
+권한을 추가하지 않으므로 현재 도구로 수행할 수 없는 절차는 미지원/미확인으로 보고한다.
+
+규칙: 비밀값·접속정보를 넣지 않는다. 운영 변경은 `propose_change`와 기존 승인 경계로만
+진행한다. 내용을 바꾸면 frontmatter `version`을 올린다(게이트웨이 롤링 기준).

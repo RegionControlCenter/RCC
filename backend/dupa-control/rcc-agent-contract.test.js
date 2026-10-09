@@ -33,11 +33,12 @@ function config(llm = { provider: 'openai', api: 'openai-responses', baseUrl: 'h
   return buildOpenClawConfig({ subject: SUB, trustedProxyCidrs: '10.42.0.0/16', llm, mcpUrl: 'http://rcc-ops-mcp.polyon-rcc-agent.svc.cluster.local:8090/mcp' });
 }
 
-test('OpenClaw config exposes only rccops MCP tools and denies every exec/fs/web/browser/cron group', () => {
+test('OpenClaw config exposes rccops MCP plus contained skill read; exec/write/web/browser/cron stay denied', () => {
   const c = config();
   assert.equal(c.tools.profile, undefined, 'a profile is a separate filter layer; the allow list is the whole surface');
-  assert.deepEqual(c.tools.allow, AGENT_TOOL_IDS.map((id) => `rccops__${id}`));
-  for (const denied of ['group:runtime', 'group:fs', 'group:web', 'group:ui', 'group:automation', 'group:messaging', 'group:nodes', 'exec', 'process', 'browser', 'web_fetch', 'web_search', 'cron', 'gateway', 'apply_patch', 'write', 'edit']) {
+  assert.deepEqual(c.tools.allow, ['read', ...AGENT_TOOL_IDS.map((id) => `rccops__${id}`)]);
+  assert.deepEqual(c.tools.fs, { workspaceOnly: true });
+  for (const denied of ['group:runtime', 'group:web', 'group:ui', 'group:automation', 'group:messaging', 'group:nodes', 'exec', 'process', 'browser', 'web_fetch', 'web_search', 'cron', 'gateway', 'apply_patch', 'write', 'edit']) {
     assert.ok(c.tools.deny.includes(denied), `deny must include ${denied}`);
   }
   for (const allowed of c.tools.allow) assert.doesNotMatch(allowed, /exec|shell|browser|web|cron|write/);

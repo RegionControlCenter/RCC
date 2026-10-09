@@ -5,9 +5,8 @@
  * Skills are versioned in the repository (backend/agent-skills/<name>/SKILL.md),
  * copied into the backend image, published by the backend as one ConfigMap in
  * the agent namespace and mounted read-only into every gateway
- * (versioned artifact + rollout digest). The enabled skills' bodies are
- * inlined into the gateway AGENTS.md (bootstrap context): OpenClaw's own skill
- * loader needs the fs `read` tool, which stays denied.
+ * (versioned artifact + rollout digest). OpenClaw discovers this extra root
+ * and reads selected SKILL.md files with its workspace-contained read tool.
  */
 const fs = require('node:fs');
 const path = require('node:path');

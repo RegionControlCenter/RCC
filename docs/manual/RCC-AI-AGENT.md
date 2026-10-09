@@ -138,8 +138,11 @@ CLI 대안(비상 시): `kubectl -n polyon-rcc-agent create secret generic polyo
 
 ### RCC 운영 스킬
 `backend/agent-skills/<이름>/SKILL.md`(버전 관리)에서 백엔드가 `polyon-rcc-agent/polyon-agent-skills` ConfigMap으로 게시하고,
-게이트웨이는 켠 스킬만 `/rcc-skills`에 읽기 전용으로 마운트하고, 그 본문을 에이전트 지침(AGENTS.md)에 포함해 모델이 바로 따르게 한다
-(파일 읽기 도구는 계속 거부). 스킬: rcc-architecture, rcc-health-check, rcc-pod-failure,
+게이트웨이는 켠 공통 스킬만 `/rcc-skills`에 읽기 전용으로 마운트한다. OpenClaw 기본 로더가
+스킬 이름·설명을 발견하고, 요청에 맞는 `SKILL.md`를 `read`로 읽어 실행 절차에 사용한다.
+본문을 AGENTS.md에 일괄 주입하지 않는다. 읽기는 자신의 작업 공간과 발견된 스킬 경로로 제한하며
+셸·파일 변경·기억 검색·하위 에이전트 권한은 이번 단계에서 활성화하지 않는다. 개인 스킬은
+해당 사용자 영속 홈에만 저장하고 활성화/선택 설정만 재기동 시 보존한다. 스킬: rcc-architecture, rcc-health-check, rcc-pod-failure,
 rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
 
 ### 시스템 에이전트
