@@ -26,6 +26,8 @@ Migration 0039 adds `agent_turn`, native bootstrap metadata, atomic claim/finish
 - Actual PostgreSQL/backend-role transaction verified claim, duplicate/conflicting payload, live-user lock, expired recovery, ownership, cleanup outbox, and rollback of test data.
 - Actual Angular store/browser fixture verified saved session restoration, pending display, polling, identity switch, stale-response rejection and logout reset.
 - Isolated CC1 gateway using installed OpenClaw 2026.9.8 retained a test marker across gateway restart. Read/write-only lifecycle cleanup was tested against that gateway.
+- Deployed-code integration with a controlled pre-authenticated test actor exercised actual backend-role PostgREST, runtime controller, native inference, atomic completion, fresh-backend-instance deduplication, continuation, UI projections and native deletion. This does not bypass or claim real-browser login verification. Isolated test data/runtime/PVC were removed.
+- CC1 backend `continuity-ready-20261009`, web `80a2001-continuity-20261009`: rollout passed; public main chunk SHA-256 matches the build.
 - Production web build passed (existing initial bundle budget warning). Two older broad RCC source contracts still assert pre-existing obsolete route/menu structure; the backend suite above passes independently. Real end-user login/browser flows are not inferred from controlled fixtures.
 
 ## Scope boundaries
