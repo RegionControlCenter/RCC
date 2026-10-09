@@ -4,18 +4,16 @@ import { ClarityModule } from '@clr/angular';
 import { AGENT_NAV } from '../core/agent-nav';
 import { AgentChatStore } from '../core/agent-chat.store';
 import { OcMenuIconComponent } from './openclaw/oc-menu-icon';
-import { OcProductLogo } from './openclaw/oc-product-logo';
 import { OC_NAVIGATION } from './openclaw/oc-navigation';
 
 /** Original OpenClaw menu appearance; RCC's native content frame remains unchanged. */
 @Component({
   selector: 'os-agent-layout',
-  imports: [ClarityModule, RouterLink, RouterLinkActive, RouterOutlet, OcMenuIconComponent, OcProductLogo],
+  imports: [ClarityModule, RouterLink, RouterLinkActive, RouterOutlet, OcMenuIconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="agent-frame">
-      <clr-vertical-nav class="agent-nav" [clrVerticalNavCollapsible]="false" aria-label="AI 에이전트 관리 메뉴">
-        <div class="agent-brand"><oc-product-logo product="openclaw" />OpenClaw</div>
+      <clr-vertical-nav class="agent-nav" [clrVerticalNavCollapsible]="false" aria-label="OpenClaw 관리 메뉴">
         <button type="button" class="oc-nav-link oc-ask" (click)="chat.openPanel()">
           <oc-menu-icon name="lobster" /><span>OpenClaw에 질문하기</span>
         </button>
@@ -48,7 +46,6 @@ import { OC_NAVIGATION } from './openclaw/oc-navigation';
     .agent-frame { display: grid; grid-template-columns: 13rem minmax(0, 1fr); margin: -1.5rem; min-height: calc(100% + 3rem); }
     .agent-nav { width: 100%; min-width: 0; position: sticky; top: 0; height: calc(100dvh - 3rem); overflow-y: auto; background: #fafaf7; border-right: 1px solid #e9e9e3; }
     :host ::ng-deep .agent-nav .nav-content { padding: .4rem .35rem .75rem; background: #fafaf7; }
-    .agent-brand { display:flex; align-items:center; padding: .4rem 9px .6rem; font-size: 13px; font-weight: 650; color: #555752; }
     .oc-nav-group { display: flex; flex-direction: column; gap: 2px; margin-top: 20px; }
     .oc-nav-group:first-of-type { margin-top: 2px; }
     .oc-nav-heading { margin: 0 0 4px; padding: 0 9px; color: #858780; font-size: 10.5px; line-height: 20px; letter-spacing: .08em; font-weight: 650; }

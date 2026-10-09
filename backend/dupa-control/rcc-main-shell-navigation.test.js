@@ -234,8 +234,10 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   const shellNav = read('src/app/os/os-shell.ts');
   assert.match(shellNav, /@if \(agentAdmin\(\)\) \{\s*<a clrVerticalNavLink routerLink="\/agent" routerLinkActive="active">/);
   assert.doesNotMatch(shellNav, /@for \(item of agentNav/, 'functional menus belong to the second-level layout');
+  assert.match(shellNav, /class="openclaw-product-logo"[^>]*src="\/logos\/products\/openclaw\.svg"[^>]*\/>OpenClaw/);
   const agentLayout = read('src/app/pages/agent-layout.ts');
-  assert.match(agentLayout, /aria-label="AI 에이전트 관리 메뉴"/);
+  assert.doesNotMatch(agentLayout, /class="agent-brand"/, 'product brand is in the first-level menu only');
+  assert.match(agentLayout, /aria-label="OpenClaw 관리 메뉴"/);
   assert.match(agentLayout, /<main class="agent-content"><router-outlet \/>/);
   assert.doesNotMatch(agentLayout, /<iframe/, 'second-level navigation wraps native views');
   assert.match(shellNav, /agentAdmin = computed\(\(\) => !!this\.agent\.health\(\)\?\.permissions\?\.admin\)/);

@@ -113,10 +113,10 @@ interface NavBand {
             [routerLinkActiveOptions]="{ exact: true }"
             ><os-cicon clrVerticalNavIcon [icon]="iconHome" [size]="20" />홈</a
           >
-          <!-- 1단 'AI 에이전트' = OpenClaw 관리 메뉴(에이전트 관리자 전용). 대화창은 헤더 'AI 에이전트' 버튼(오른쪽 패널). -->
+          <!-- 1단 'OpenClaw' = OpenClaw 관리 메뉴(에이전트 관리자 전용). 대화창은 헤더 'AI 에이전트' 버튼(오른쪽 패널). -->
           @if (agentAdmin()) {
             <a clrVerticalNavLink routerLink="/agent" routerLinkActive="active">
-              <os-cicon clrVerticalNavIcon [icon]="iconAgent" [size]="20" />AI 에이전트
+              <img clrVerticalNavIcon class="openclaw-product-logo" src="/logos/products/openclaw.svg" alt="" width="20" height="20" />OpenClaw
             </a>
           }
           <a clrVerticalNavLink routerLink="/studio/directus" routerLinkActive="active">
@@ -175,7 +175,9 @@ interface NavBand {
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
-      /* 1단 'AI 에이전트' 그룹(OpenClaw 관리): 그룹 머리 아이콘을 다른 1단 링크와 같은 크기·간격으로. */
+      /* 1단 OpenClaw 제품 메뉴: 원본 제품 로고. */
+      .openclaw-product-logo { width:20px; height:20px; object-fit:contain; }
+      /* 관리 그룹: 그룹 머리 아이콘을 다른 1단 링크와 같은 크기·간격으로. */
       .os-agent-nav-section { padding: 0.5rem 0 0.15rem 2.6rem; font-size: 0.62rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--os-ink-subtle, #8d8d8d); }
       .os-agent-nav os-cicon.nav-icon { width: 20px !important; height: 20px !important; margin-right: 13px !important; }
 
