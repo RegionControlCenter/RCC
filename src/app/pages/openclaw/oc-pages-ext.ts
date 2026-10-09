@@ -46,6 +46,7 @@ const catKo = (slug: string, label: string) => CATEGORY_KO[slug] ?? label ?? slu
       }
     </div>
     <oc-state [load]="browse" />
+    @if (remoteError()) { <div class="oc-note" role="status">{{ remoteError() }}</div> }
     <clr-datagrid>
       <clr-dg-column>플러그인</clr-dg-column><clr-dg-column>설명</clr-dg-column><clr-dg-column>범주</clr-dg-column><clr-dg-column>버전</clr-dg-column><clr-dg-column>설치 수</clr-dg-column><clr-dg-column>상태</clr-dg-column><clr-dg-column>작업</clr-dg-column>
       @for (p of items(); track p['id']) {
@@ -74,7 +75,7 @@ const catKo = (slug: string, label: string) => CATEGORY_KO[slug] ?? label ?? slu
       }
       <clr-dg-placeholder>{{ browse.loading() ? '불러오는 중…' : '일치하는 플러그인이 없습니다.' }}</clr-dg-placeholder>
       <clr-dg-footer>
-        @if (cursor()) { <button class="btn btn-sm btn-link" (click)="more()" [disabled]="browse.loading()">더 보기</button> }
+        @if (cursor()) { <button class="btn btn-sm btn-link" (click)="more()" [disabled]="browse.loading() || moreBusy()">더 보기</button> }
         {{ items().length }}개
       </clr-dg-footer>
     </clr-datagrid>
@@ -103,11 +104,16 @@ export class OcPluginsPage extends OcPage {
   readonly extra = signal<O[]>([]);
   readonly cursor = signal<string | null>(null);
   readonly sel = signal<{ item: O; detail: O | null; error: string } | null>(null);
+  private browseSeq = 0;
+  readonly moreBusy = signal(false);
   readonly browse = this.load(async () => {
+    const seq = ++this.browseSeq;
     const r = await this.gw.request<O>('plugins.catalog.browse', this.params(), 60000);
-    this.extra.set([]);
-    this.cursor.set((r['nextCursor'] as string) ?? null);
-    if (asArr(r['categories']).length) this.cats.set(asArr<O>(r['categories']));
+    if (seq === this.browseSeq) {
+      this.extra.set([]);
+      this.cursor.set((r['nextCursor'] as string) ?? null);
+      if (asArr(r['categories']).length) this.cats.set(asArr<O>(r['categories']));
+    }
     return r;
   });
   readonly cats = signal<O[]>([]);
@@ -115,8 +121,17 @@ export class OcPluginsPage extends OcPage {
   readonly items = computed(() => {
     const all = [...asArr<O>(asObj(this.browse.data())['items']), ...this.extra()];
     const sh = this.show();
-    return all.filter((p) => sh === 'all' || (sh === 'installed' ? !!this.loc(p)['installed'] : !this.loc(p)['installed']));
+    const category = this.category();
+    const seen = new Set<string>();
+    return all.filter((p) => {
+      const id = str(p['id']);
+      if (seen.has(id)) return false;
+      seen.add(id);
+      if (category && !asArr<string>(this.cat(p)['categories']).includes(category)) return false;
+      return sh === 'all' || (sh === 'installed' ? !!this.loc(p)['installed'] : !this.loc(p)['installed']);
+    });
   });
+  readonly remoteError = computed(() => str(asObj(this.browse.data())['remoteError']));
   str = str; fmtNum = fmtNum;
   private params(cursor?: string): O {
     const q = this.committed().trim();
@@ -130,16 +145,28 @@ export class OcPluginsPage extends OcPage {
     const m = new Map(this.cats().map((c) => [str(c['slug']), this.catLabel(c)]));
     return asArr<string>(this.cat(p)['categories']).map((c) => m.get(c) ?? c).join(', ') || '—';
   }
-  search(): void { this.committed.set(this.q()); void this.browse.reload(); }
-  pickCategory(c: string | null): void { this.category.set(c); void this.browse.reload(); }
+  search(): void { this.committed.set(this.q()); this.resetBrowse(); }
+  pickCategory(c: string | null): void { this.category.set(c); this.resetBrowse(); }
+  private resetBrowse(): void {
+    this.extra.set([]);
+    this.cursor.set(null);
+    this.sel.set(null);
+    void this.browse.reload();
+  }
   async more(): Promise<void> {
     const c = this.cursor();
-    if (!c) return;
+    if (!c || this.browse.loading() || this.moreBusy()) return;
+    const seq = this.browseSeq;
+    this.moreBusy.set(true);
     try {
       const r = await this.gw.request<O>('plugins.catalog.browse', this.params(c), 60000);
+      if (seq !== this.browseSeq) return;
       this.extra.update((x) => [...x, ...asArr<O>(r['items'])]);
       this.cursor.set((r['nextCursor'] as string) ?? null);
-    } catch (e) { this.act.message.set({ kind: 'danger', text: this.gw.explain(e) }); }
+      if (r['remoteError']) this.act.message.set({ kind: 'warning', text: str(r['remoteError']) });
+    } catch (e) {
+      if (seq === this.browseSeq) this.act.message.set({ kind: 'danger', text: this.gw.explain(e) });
+    } finally { this.moreBusy.set(false); }
   }
   async detail(p: O): Promise<void> {
     this.sel.set({ item: p, detail: null, error: '' });
