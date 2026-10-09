@@ -8,7 +8,7 @@ import { OC_SCREENS, ocUrl } from '../pages/openclaw/oc-catalog';
 /**
  * 1단 사이드바 'AI 에이전트' = OpenClaw 관리 메뉴(/agent/*).
  * - 'OpenClaw' 묶음: OpenClaw Control UI 화면을 RCC 디자인으로 다시 만든 네이티브 화면(/agent/oc/*).
- *   주 메뉴 화면만 사이드바에 두고, 설정 섹션·기타 화면은 '설정'과 '전체 화면 목록'에서 들어간다(두 번째 왼쪽 메뉴 없음).
+ *   1단은 진입 링크만 두고, 주 메뉴와 설정 섹션은 AgentLayout의 2단 메뉴에서 표시한다.
  * - 'RCC 관리' 묶음: RCC 자체 관리 화면.
  * 예전 iframe 콘솔(/agent/console)은 메뉴에 없다(관리자용 숨은 비상 경로로만 남음).
  * 대화창은 메뉴가 아니라 헤더 'AI 에이전트' 버튼이 여닫는 오른쪽 패널이다.

@@ -100,6 +100,7 @@ export const routes: Routes = [
   // (전체 화면 대화 페이지 없음). 첫 화면은 네이티브 OpenClaw 대시보드(/agent/oc/dashboard).
   {
     path: 'agent',
+    loadComponent: () => import('./pages/agent-layout').then((module) => module.AgentLayout),
     canActivate: [authenticatedGuard, agentAdminGuard],
     children: [
       { path: '', redirectTo: 'oc/dashboard', pathMatch: 'full' },

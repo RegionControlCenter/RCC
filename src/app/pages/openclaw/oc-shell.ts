@@ -12,7 +12,7 @@ import { OcClassBadge } from './oc-ui';
 /**
  * AI 에이전트 → OpenClaw (/agent/oc/*) 공통 틀.
  * RCC 페이지 템플릿(os-page-header → 추가 인증 → manage-toolbar → 화면)을 따르고,
- * OpenClaw 화면마다 RCC 사이드바 항목/설정 목록에서 들어온다(두 번째 왼쪽 메뉴 없음).
+ * OpenClaw 화면은 AgentLayout의 2단 보조 메뉴에서 들어온다.
  * 게이트웨이 선택(RCC 시스템 에이전트 / 내 게이트웨이)은 RCC 컨트롤로 툴바에 있다.
  */
 @Component({

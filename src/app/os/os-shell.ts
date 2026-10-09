@@ -1,5 +1,5 @@
 import { Component, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
-import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { CarbonIcon } from './carbon-icon';
 import { OsRawIcon } from './os-raw-icon';
@@ -29,7 +29,6 @@ import { OsAgentChat } from './os-agent-chat';
 import { OsAgentDock } from './os-agent-dock';
 import { AgentChatStore } from '../core/agent-chat.store';
 import { AgentService } from '../core/agent.service';
-import { AGENT_NAV } from '../core/agent-nav';
 
 interface NavItem {
   path: string;
@@ -116,16 +115,9 @@ interface NavBand {
           >
           <!-- 1단 'AI 에이전트' = OpenClaw 관리 메뉴(에이전트 관리자 전용). 대화창은 헤더 'AI 에이전트' 버튼(오른쪽 패널). -->
           @if (agentAdmin()) {
-            <clr-vertical-nav-group class="os-agent-nav" routerLinkActive="active"
-              [clrVerticalNavGroupExpanded]="agentNavExpanded()" (clrVerticalNavGroupExpandedChange)="agentNavExpanded.set($event)">
+            <a clrVerticalNavLink routerLink="/agent" routerLinkActive="active">
               <os-cicon clrVerticalNavIcon [icon]="iconAgent" [size]="20" />AI 에이전트
-              <clr-vertical-nav-group-children>
-                @for (item of agentNav; track item.route) {
-                  @if (item.sectionStart) { <div class="os-agent-nav-section" role="presentation">{{ item.section }}</div> }
-                  <a clrVerticalNavLink [routerLink]="item.route" routerLinkActive="active">{{ item.label }}</a>
-                }
-              </clr-vertical-nav-group-children>
-            </clr-vertical-nav-group>
+            </a>
           }
           <a clrVerticalNavLink routerLink="/studio/directus" routerLinkActive="active">
             <os-cicon clrVerticalNavIcon [icon]="iconDirectus" [size]="20" />Directus
@@ -381,14 +373,6 @@ export class OsShell {
   /** AI 에이전트 health(OsAgentChat이 probe) — 에이전트 관리자(console.agent.admin)일 때만 1단 'AI 에이전트' 메뉴 노출. */
   readonly agent = inject(AgentService);
   readonly agentAdmin = computed(() => !!this.agent.health()?.permissions?.admin);
-  /** 1단 'AI 에이전트'(OpenClaw 관리) 하위 메뉴 — 첫 항목 OpenClaw 콘솔. */
-  readonly agentNav = AGENT_NAV;
-  private readonly router = inject(Router);
-  /** /agent/* 화면에서는 그룹을 펼친다(사용자가 접으면 그대로). */
-  readonly agentNavExpanded = signal(location.pathname.startsWith('/agent'));
-  private readonly _agentNavOnRoute = this.router.events.subscribe((e) => {
-    if (e instanceof NavigationEnd && e.urlAfterRedirects.startsWith('/agent')) this.agentNavExpanded.set(true);
-  });
   /** 오른쪽 AI 패널 열림 상태(헤더 버튼·Ctrl/⌘+J·AI에게 물어보기가 공유). */
   readonly agentChat = inject(AgentChatStore);
   private ext = inject(ExtensionHostService);

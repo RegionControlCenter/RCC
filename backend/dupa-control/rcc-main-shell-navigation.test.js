@@ -209,7 +209,7 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   }
 
   // 1단 'AI 에이전트' = OpenClaw 관리(/agent/*): 콘솔이 기본, 8개 RCC 화면은 같은 lazy 컴포넌트를 data.section으로 공유.
-  assert.match(routes, /path: 'agent',\s*canActivate: \[authenticatedGuard, agentAdminGuard\],\s*children: \[\s*\{ path: '', redirectTo: 'oc\/dashboard', pathMatch: 'full' \}/);
+  assert.match(routes, /path: 'agent',\s*loadComponent:[^\n]+\s*canActivate: \[authenticatedGuard, agentAdminGuard\],\s*children: \[\s*\{ path: '', redirectTo: 'oc\/dashboard', pathMatch: 'full' \}/);
   // 네이티브 OpenClaw 화면: OC_SCREENS마다 /agent/oc/<rcc> 라우트(공통 틀 OcShell 아래).
   assert.match(routes, /path: 'oc',\s*loadComponent: \(\) => import\('\.\/pages\/openclaw\/oc-shell'\)[\s\S]*?\.\.\.OC_SCREENS\.map\(\(screen\) => \(\{ path: screen\.rcc, loadComponent: loadView\(screen\.view\), data: \{ screen: screen\.id \} \}\)\)/);
   // 예전 iframe 콘솔은 라우트만 남은 숨은 비상 경로(메뉴에 없음).
@@ -232,8 +232,12 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   assert.match(agentNav, /AGENT_ADMIN_SECTIONS = \['overview', 'llm', 'gateways', 'system', 'skills', 'activity', 'retention', 'version'\]/);
   assert.match(agentNav, /health\?\.permissions\?\.admin \|\| psp\.isAdmin\(\)/, 'same gate as the former 콘솔 관리 group');
   const shellNav = read('src/app/os/os-shell.ts');
-  assert.match(shellNav, /@if \(agentAdmin\(\)\) \{\s*<clr-vertical-nav-group class="os-agent-nav"[\s\S]*?AI 에이전트\s*<clr-vertical-nav-group-children>\s*@for \(item of agentNav; track item\.route\) \{\s*@if \(item\.sectionStart\)/);
-  assert.doesNotMatch(shellNav, /routerLink="\/agent"/, 'sidebar no longer opens a chat page');
+  assert.match(shellNav, /@if \(agentAdmin\(\)\) \{\s*<a clrVerticalNavLink routerLink="\/agent" routerLinkActive="active">/);
+  assert.doesNotMatch(shellNav, /@for \(item of agentNav/, 'functional menus belong to the second-level layout');
+  const agentLayout = read('src/app/pages/agent-layout.ts');
+  assert.match(agentLayout, /aria-label="AI 에이전트 관리 메뉴"/);
+  assert.match(agentLayout, /<main class="agent-content"><router-outlet \/>/);
+  assert.doesNotMatch(agentLayout, /<iframe/, 'second-level navigation wraps native views');
   assert.match(shellNav, /agentAdmin = computed\(\(\) => !!this\.agent\.health\(\)\?\.permissions\?\.admin\)/);
 
   const groupIds = [...admin.matchAll(/\bid: '([^']+)'/g)].map((match) => match[1]);
