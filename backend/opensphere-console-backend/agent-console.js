@@ -11,10 +11,10 @@
  *
  * Browser -> RCC: an HttpOnly, Secure, SameSite=Strict cookie ticket scoped to
  * the gateway path. It is minted by POST /api/agent/console/session only after
- * the Bearer session passed console.agent.admin + AAL2, and it is re-verified
- * (HMAC, expiry, gateway, permission and assurance claims) on every HTTP
+ * the Bearer session passed console.agent.admin, and it is re-verified
+ * (HMAC, expiry, gateway and permission) on every HTTP
  * request and WebSocket upgrade. WebSocket upgrades also require the exact RCC
- * public Origin.
+ * public Origin. Operational mutations additionally require AAL2 in the frame relay.
  *
  * RCC -> gateway: every client-supplied identity/forwarding header is dropped
  * and the trusted-proxy identity (x-rcc-user, x-rcc-proxy, x-forwarded-*) plus
@@ -177,7 +177,6 @@ function createConsoleProxy({
     if (t.exp <= now()) throw { code: 401, msg: 'console session expired' };
     if (t.gw !== gateway) throw { code: 403, msg: 'console session is for another gateway' };
     if (!t.adm || !can(t, PERM_ADMIN)) throw { code: 403, msg: `requires ${PERM_ADMIN}` };
-    if (requireAal2 && t.aal !== 'aal2') throw { code: 403, msg: 'OpenClaw console requires MFA assurance aal2' };
     return t;
   }
 
@@ -335,6 +334,7 @@ function createConsoleProxy({
             // B-policy context (model allowlist, MCP targets, egress providers); a getter keeps it current.
             context: typeof t.policyContext === 'function' ? t.policyContext : () => t.policyContext || {},
             policy: Boolean(t.policy),
+            requireStepUp: requireAal2 && ticket.aal !== 'aal2',
             device,
             // stale-identity cleanup needs operator.admin (pairing) — only the policy-relayed system console has it
             manageDevices: Boolean(t.policy && wsScopes.includes('operator.admin')),

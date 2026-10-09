@@ -603,11 +603,11 @@ test('system report parsing defaults to WARN when the status line is missing', (
   assert.equal(missing.parsed, false);
 });
 
-test('OpenClaw 콘솔: session ticket needs admin + AAL2, only system or own gateway, audited, HttpOnly cookie; gateways get controlUi', async () => {
+test('OpenClaw 콘솔: session ticket needs admin; mutations need AAL2, only system or own gateway, audited, HttpOnly cookie; gateways get controlUi', async () => {
   const { api, rest, runtime } = setup({ env: { CONSOLE_PUBLIC_URL: 'https://rcc.cc1.opl.io.kr' } });
   await configureLlm(api);
   assert.equal((await call(api, ALICE, 'POST', '/api/agent/console/session', { gateway: 'me' })).status, 403, 'non-admin');
-  assert.equal((await call(api, ADMIN_AAL1, 'POST', '/api/agent/console/session', { gateway: 'me' })).status, 403, 'AAL1');
+  assert.equal((await call(api, ADMIN_AAL1, 'POST', '/api/agent/console/session', { gateway: 'me' })).status, 200, 'AAL1 may open the console; mutations require step-up');
   assert.equal((await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: userHash(ALICE.sub) })).status, 400, 'another user gateway is not selectable');
   assert.equal((await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'alice' })).status, 400);
   const me = await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'me' });
@@ -637,12 +637,14 @@ test('OpenClaw 콘솔: session ticket needs admin + AAL2, only system or own gat
   assert.equal(ensuredMe.persistentHome, null, 'per-user gateways stay on an emptyDir');
   assert.equal(ensuredMe.config.gateway.reload.mode, 'off');
   const opens = rest.tables.agent_audit_event.filter((e) => e.action === 'agent.console.open');
-  assert.equal(opens.length, 2);
+  assert.equal(opens.length, 3);
   assert.equal(opens[0].actor_id, ADMIN.sub);
   await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'me', refresh: true });
-  assert.equal(rest.tables.agent_audit_event.filter((e) => e.action === 'agent.console.open').length, 2, 'refresh is not re-audited');
+  assert.equal(rest.tables.agent_audit_event.filter((e) => e.action === 'agent.console.open').length, 3, 'refresh is not re-audited');
   const info = await call(api, ADMIN, 'GET', '/api/agent/console');
   assert.equal(info.status, 200);
+  assert.equal(info.json.aal2Required, false);
+  assert.equal(info.json.mutationAal2Required, true);
   assert.deepEqual(info.json.gateways.map((g) => g.id), ['system', 'me']);
   assert.equal((await call(api, ALICE, 'GET', '/api/agent/console')).status, 403);
   // the web app uses /console/info (a browser may hold a cached 301 for the bare URL)

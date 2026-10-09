@@ -25,14 +25,14 @@ import { OcClassBadge } from './oc-ui';
         <p>{{ lead() }}</p>
       </os-page-header>
 
-      @if (gw.state() === 'stepup') {
+      @if (gw.mutationStepUp()) {
         <section class="oc-stepup" aria-label="OpenClaw 추가 인증">
-          <strong>OpenClaw 관리는 MFA(AAL2) 추가 인증이 필요합니다.</strong>
+          <strong>이 변경 작업은 추가 인증이 필요합니다. 메뉴 조회는 계속 사용할 수 있습니다.</strong>
           @if (totpState() === 'none') {
             <span>등록된 인증 앱(TOTP)이 없습니다. 먼저 인증 앱을 등록한 뒤 이 화면으로 돌아오세요.</span>
             <a class="btn btn-sm btn-primary" routerLink="/me" [queryParams]="{ tab: 'security' }">내 정보 · 보안에서 인증 앱 등록</a>
           } @else {
-            <span>인증 앱의 6자리 코드를 입력하면 현재 세션을 승격하고 게이트웨이에 연결합니다.</span>
+            <span>인증 앱의 6자리 코드로 변경 권한을 확인한 뒤, 변경 작업을 다시 실행하세요.</span>
             <form class="oc-stepup-form" (submit)="$event.preventDefault(); stepUp()">
               <input class="clr-input" type="text" inputmode="numeric" autocomplete="one-time-code" name="mfa-code" maxlength="6" pattern="[0-9]{6}"
                 aria-label="인증 앱 6자리 코드" placeholder="000000" [value]="mfaCode()" (input)="onMfaInput($any($event.target).value)" />
@@ -130,7 +130,7 @@ export class OcShell {
   readonly isSettings = computed(() => this.screen()?.group === 'settings' || this.screen()?.id === 'settings');
   readonly lead = computed(() => {
     const s = this.screen();
-    const base = 'RCC 백엔드가 세션·관리 권한(console.agent.admin)·MFA(AAL2)를 확인한 뒤 게이트웨이로 중계하고, 모든 변경 요청에 RCC 정책(A 편집 · B RCC 정책 검사 · C 잠금)과 감사 기록을 적용합니다.';
+    const base = '로그인한 관리자는 메뉴를 바로 조회할 수 있습니다. 중요 변경 작업에만 추가 인증을 요구하며, 변경 요청에 RCC 정책과 감사 기록을 적용합니다.';
     return s?.note ? `${s.note}. ${base}` : base;
   });
   readonly statusText = computed(() => {
@@ -158,7 +158,7 @@ export class OcShell {
     const sub = this.router.events.subscribe((e) => { if (e instanceof NavigationEnd) this.syncScreen(); });
     inject(DestroyRef).onDestroy(() => sub.unsubscribe());
     effect(() => {
-      if (this.gw.state() !== 'stepup') return;
+      if (!this.gw.mutationStepUp()) return;
       untracked(() => this.auth.hasVerifiedTotp().then((ok) => this.totpState.set(ok ? 'verified' : 'none')).catch(() => this.totpState.set('unknown')));
     });
   }
@@ -187,6 +187,7 @@ export class OcShell {
       await this.auth.stepUpWithTotp(this.mfaCode());
       this.mfaCode.set('');
       await this.gw.open(this.gw.gateway());
+      this.gw.mutationStepUp.set(false);
     } catch (e) {
       this.stepUpError.set(`추가 인증 실패: ${e instanceof Error ? e.message : String(e)}`);
     } finally {

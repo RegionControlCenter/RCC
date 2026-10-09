@@ -25,7 +25,7 @@ lines.push('> 자동 생성 문서 — `node scripts/gen-openclaw-native-ui.mjs`
 lines.push(`- 대상: OpenClaw ${keys.openclaw} 고정 이미지(\`ghcr.io/openclaw/openclaw@sha256:d9af04f6…\`)의 Control UI 라우트 ${PINNED_CONTROL_UI_ROUTES.length}개 + RCC 전용 화면 목록`);
 lines.push(`- 화면 ${OC_SCREENS.length}개 = 네이티브 구현 ${OC_SCREENS.length - locked.length}개 + 잠금(화면은 표시, 사유 카드) ${locked.length}개 — 빠진 화면 없음(계약 테스트 \`rcc-openclaw-native-ui.test.js\`)`);
 lines.push('- 구현: Angular 22 + Clarity(RCC 디자인 시스템), 1단 `AI 에이전트` 진입 링크 + 2단 OpenClaw 관리 메뉴(설정 섹션·RCC 관리 포함) + 네이티브 콘텐츠');
-lines.push('- 호출 경로: 브라우저 → `POST /api/agent/console/session`(RCC 세션 + console.agent.admin + AAL2, HttpOnly 쿠키 티켓) → `wss://…/api/agent/console/<system|me>`(RCC 정책 중계: A/B/C 검사, 한국어 잠금 사유, 플러그인 공급망 검사, `agent_config_revision`/`agent_audit_event` 감사, 시스템 에이전트 PVC 저장) → OpenClaw 게이트웨이 프로토콜 v4(기기 서명)');
+lines.push('- 호출 경로: 브라우저 → `POST /api/agent/console/session`(RCC 세션 + console.agent.admin; 중요 변경은 AAL2, HttpOnly 쿠키 티켓) → `wss://…/api/agent/console/<system|me>`(RCC 정책 중계: A/B/C 검사, 한국어 잠금 사유, 플러그인 공급망 검사, `agent_config_revision`/`agent_audit_event` 감사, 시스템 에이전트 PVC 저장) → OpenClaw 게이트웨이 프로토콜 v4(기기 서명)');
 lines.push('- 설정 편집: `config.schema`(게이트웨이 단일 원본)로 폼을 그리는 스키마 기반 편집기. 키마다 A/B/C 표시, C는 입력 잠금, 저장은 `config.patch`(JSON Merge Patch)');
 lines.push(`- 설정 키 ${keys.paths.length}개 전부 도달 가능(\`oc-schema.spec.ts\`), 최상위 키 ${keys.topLevel.length}개 전부 설정 섹션에 배정(전체 설정(일반)은 전체 트리)`);
 lines.push('- 세션: 목록·메타데이터만(대화 본문은 관리자도 열지 않음). 대화는 RCC 오른쪽 AI 대화 패널(변경 없음)');

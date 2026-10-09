@@ -10,7 +10,7 @@ import { gatewayErrorKo } from './oc-errors';
  * RCC 네이티브 OpenClaw 화면의 게이트웨이 클라이언트.
  *
  * 브라우저는 게이트웨이에 직접 닿지 않는다. 기존 RCC 콘솔 경로를 그대로 쓴다:
- *   1. POST /api/agent/console/session — RCC 세션 + console.agent.admin + AAL2 확인 후
+ *   1. POST /api/agent/console/session — RCC 세션 + console.agent.admin 확인 후 (중요 변경만 AAL2)
  *      HttpOnly·Secure·SameSite=Strict 쿠키 티켓(15분, 10분마다 연장)을 받는다.
  *   2. wss://<RCC>/api/agent/console/<system|me> — 백엔드가 티켓·Origin을 검증하고
  *      trusted-proxy 신원을 주입한다. 시스템 게이트웨이는 모든 요청 프레임이 RCC 정책
@@ -19,7 +19,7 @@ import { gatewayErrorKo } from './oc-errors';
  *   3. OpenClaw 프로토콜 v4: connect.challenge → connect(기기 서명) → hello-ok →
  *      {type:'req'} / {type:'res'} / {type:'event'}.
  *
- * 기기 신원: RCC가 신뢰의 기준이다. 백엔드가 RCC 세션(console.agent.admin + AAL2)을 확인한 뒤
+ * 기기 신원: RCC가 신뢰의 기준이다. 백엔드가 RCC 세션(console.agent.admin)을 확인한 뒤
  * 사용자별로 RCC가 보유한 Ed25519 신원으로 connect에 서명한다(agent-console-device.js).
  * 브라우저 키·브라우저 프로필이 바뀌어도 게이트웨이 기기 승인이 다시 요구되지 않는다.
  * 브라우저가 보내는 기기 서명은 형식상 남겨 두지만 프록시가 교체한다.
@@ -118,6 +118,7 @@ export class OcGatewayService {
   readonly scopes = computed(() => this.hello()?.auth?.scopes ?? []);
   readonly admin = computed(() => this.scopes().includes('operator.admin'));
   readonly ready = computed(() => this.state() === 'ready');
+  readonly mutationStepUp = signal(false);
   readonly needsStepUp = computed(() => this.auth.assurance() !== 'aal2' && (this.info()?.aal2Required ?? true));
   readonly classifier = computed(() => {
     const c = this.coverage();
@@ -154,7 +155,6 @@ export class OcGatewayService {
         const info = await this.agent.consoleInfo();
         this.info.set(info);
         if (!info.enabled) throw new OcRpcError('이 컨트롤 센터에는 OpenClaw 콘솔이 구성되어 있지 않습니다(CONSOLE_PUBLIC_URL).');
-        if (this.needsStepUp()) { this.state.set('stepup'); return; }
         const s = await this.agent.consoleSession(gw);
         this.session.set(s);
         this.refreshTimer = setInterval(() => void this.refreshTicket(), REFRESH_MS);
@@ -310,7 +310,12 @@ export class OcGatewayService {
     if (this.state() !== 'ready') throw new OcRpcError(this.error() || '게이트웨이에 연결되어 있지 않습니다.');
     // hello에 광고되지 않는 메서드(예: sessions.usage)도 게이트웨이가 처리하므로 여기서 막지 않는다.
     // 허용 여부의 단일 판정자는 RCC 프록시(validateRequest) — 거부 시 한국어 사유가 그대로 돌아온다.
-    return this.rawRequest(method, params, timeoutMs) as Promise<T>;
+    try {
+      return await this.rawRequest(method, params, timeoutMs) as T;
+    } catch (error) {
+      if (error instanceof OcRpcError && error.code === 'RCC_STEP_UP_REQUIRED') this.mutationStepUp.set(true);
+      throw error;
+    }
   }
 
   /** 메서드가 이 연결에서 허용되는지(hello 목록은 RCC 정책으로 이미 걸러져 있다) */

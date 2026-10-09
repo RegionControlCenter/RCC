@@ -9,7 +9,7 @@
   '게이트웨이 재시작'으로 오인해 3초마다 다시 연결했다.
 
 ## 설계
-- 브라우저 키를 신뢰하지 않는다. RCC 백엔드가 RCC 세션(console.agent.admin + AAL2, 쿠키 티켓·Origin 검증)을 확인한 **뒤에만**
+- 브라우저 키를 신뢰하지 않는다. RCC 백엔드가 RCC 세션(console.agent.admin; 중요 변경은 AAL2, 쿠키 티켓·Origin 검증)을 확인한 **뒤에만**
   사용자별·게이트웨이별 Ed25519 신원(`HMAC(AGENT_INTERNAL_KEY, "rcc-openclaw-console-device|v1|<gateway>|<RCC sub>")` 시드)으로
   `connect`에 서명한다(`agent-console-device.js`, 페이로드 v3 = 플랫폼·기기 종류까지 서명). 메타데이터는 항상 `platform=web`, 표시 이름
   `RCC 콘솔 · <sub 앞 8자>`로 고정 → 게이트웨이 trusted-proxy `deviceAutoApprove`(RCC 범위 상한)가 한 번 승인하면 다시 묻지 않는다.

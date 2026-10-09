@@ -141,3 +141,24 @@ for (const mode of ['system', 'me']) {
     assert.equal(revoked.reason, 'legacy-browser-key');
   });
 }
+
+for (const mode of ['system', 'me']) {
+  test(`AAL1 ${mode} console permits everyday reads but refuses operational changes before forwarding`, () => {
+    const client = fakeSocket(); const upstream = fakeSocket();
+    relayWithPolicy({ client, upstream, policy: mode === 'system', requireStepUp: true, manageDevices: false });
+    for (const [id, method] of [['read', 'config.get'], ['change', 'config.patch'], ['plugin', 'plugins.install']]) {
+      client.emit('data', encodeFrame(1, JSON.stringify({ type: 'req', id, method, params: {} }), true));
+    }
+    assert.ok(upstream.out.some((msg) => msg.id === 'read'));
+    assert.ok(!upstream.out.some((msg) => ['change', 'plugin'].includes(msg.id)));
+    assert.equal(client.out.find((msg) => msg.id === 'change').error.code, 'RCC_STEP_UP_REQUIRED');
+    assert.equal(client.out.find((msg) => msg.id === 'plugin').error.code, 'RCC_STEP_UP_REQUIRED');
+    assert.equal(client.destroyed, false, 'normal navigation stays connected');
+  });
+}
+test('AAL2 console allows protected changes through the existing policy boundary', () => {
+  const client = fakeSocket(); const upstream = fakeSocket();
+  relayWithPolicy({ client, upstream, policy: false, requireStepUp: false, manageDevices: false });
+  client.emit('data', encodeFrame(1, JSON.stringify({ type: 'req', id: 'save', method: 'config.patch', params: {} }), true));
+  assert.ok(upstream.out.some((msg) => msg.id === 'save'));
+});

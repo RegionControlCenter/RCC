@@ -246,6 +246,7 @@ export interface AgentConsoleInfo {
   enabled: boolean;
   version: string;
   aal2Required: boolean;
+  mutationAal2Required?: boolean;
   assurance: string | null;
   gateways: { id: AgentConsoleGatewayId; label: string; name: string; state: string; scopes: string[]; path: string }[];
 }

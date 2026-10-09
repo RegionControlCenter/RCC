@@ -1297,7 +1297,8 @@ function createAgentApi({
     return {
       enabled: Boolean(consoleProxy.enabled && settings.consoleOrigin),
       version: agentOpenClaw.OPENCLAW_VERSION,
-      aal2Required: settings.requireAal2,
+      aal2Required: false,
+      mutationAal2Required: settings.requireAal2,
       assurance: actor.assurance || null,
       gateways: [
         { id: 'system', label: 'RCC 시스템 에이전트', name: runtimeName(SYSTEM_HASH), state: system.state, scopes: CONSOLE_SCOPES.system, path: consoleProxy.cookiePath('system') },
@@ -1307,7 +1308,7 @@ function createAgentApi({
   }
 
   async function consoleSession(req, res, actor) {
-    need(actor, PERM_ADMIN); requireStepUp(actor);
+    need(actor, PERM_ADMIN);
     if (!consoleProxy.enabled || !settings.consoleOrigin) throw httpError(503, 'OpenClaw console is not configured on this control center');
     const body = await readJson(req);
     const gateway = ['system', 'me'].includes(body.gateway) ? body.gateway : null;

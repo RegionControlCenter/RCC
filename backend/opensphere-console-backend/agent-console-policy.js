@@ -634,6 +634,12 @@ const MUTATING = Object.freeze(['config.set', 'config.apply', 'config.patch', 'a
   'skills.proposals.requestRevision', 'skills.proposals.revise', 'skills.proposals.update',
   'skills.library.save', 'skills.library.mutate', 'skills.library.activate', 'skills.library.import', 'skills.library.upload']);
 
+/** Additional authentication protects operational changes, not navigation or display preferences. */
+function needsStepUp(method) {
+  return (MUTATING.includes(method) && !['users.setDisplayName', 'users.setAvatar', 'themes.set'].includes(method))
+    || ['sessions.delete', 'sessions.reset', 'sessions.patch', 'sessions.patchMany', 'skills.upload.begin', 'skills.upload.chunk'].includes(method);
+}
+
 /** Filter the hello-ok method advertisement so the UI hides disallowed actions. */
 function filterHello(hello) {
   if (!isObj(hello?.features) || !Array.isArray(hello.features.methods)) return false;
@@ -722,6 +728,6 @@ function enforceConfig(persisted, generated, rules) {
 
 module.exports = {
   ADMIN_ALLOWED, DYNAMIC_ALLOWED, DENIED, PERSONA_FILES, CONFIG_RULES, ROSTER, MUTATING, PLUGIN_LOCKED, METHOD_REASONS,
-  isMethodAllowed, methodReason, pluginInstallVerdict, pluginLockError, pluginEgressIds, isEditablePath, cronJobErrors, modelRefError, leafDiff, patchPaths, mergePatch, parseConfigText, validateRequest,
+  needsStepUp, isMethodAllowed, methodReason, pluginInstallVerdict, pluginLockError, pluginEgressIds, isEditablePath, cronJobErrors, modelRefError, leafDiff, patchPaths, mergePatch, parseConfigText, validateRequest,
   filterHello, redact, configDiff, enforceConfig, deepEqual,
 };

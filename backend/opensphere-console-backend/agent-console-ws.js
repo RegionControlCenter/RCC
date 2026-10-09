@@ -156,7 +156,7 @@ function summarizeParams(method, params) {
  * Relay frames between an upgraded browser socket and the gateway socket.
  * Both sockets are already past the HTTP handshake.
  */
-function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffered = [], onEvent = () => undefined, log = () => undefined, context = () => ({}), device = null, policy: policyMode = true, manageDevices = policyMode }) {
+function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffered = [], onEvent = () => undefined, log = () => undefined, context = () => ({}), device = null, policy: policyMode = true, manageDevices = policyMode, requireStepUp = false }) {
   let internalSeq = 0;
   let challengeNonce = '';
   let helloSeen = false;
@@ -237,7 +237,7 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
   function onDeviceList(payload) {
     const plan = consoleDevice.planDeviceCleanup(payload, device);
     const base = { deviceId: consoleDevice.fingerprint(device.deviceId), displayName: device.displayName };
-    if (plan.newlyApproved) onEvent({ kind: 'device', action: 'approved', ...base, message: 'RCC 세션(console.agent.admin + AAL2) 확인 후 RCC 보유 기기 신원을 게이트웨이가 자동 승인(trusted-proxy deviceAutoApprove)' });
+    if (plan.newlyApproved) onEvent({ kind: 'device', action: 'approved', ...base, message: 'RCC 세션(console.agent.admin; 중요 변경은 AAL2) 확인 후 RCC 보유 기기 신원을 게이트웨이가 자동 승인(trusted-proxy deviceAutoApprove)' });
     for (const r of plan.remove) internalRequest('device.pair.remove', { deviceId: r.deviceId }, { deviceOp: { action: 'revoked', reason: r.reason, deviceId: r.deviceId } });
     for (const r of plan.reject) internalRequest('device.pair.reject', { requestId: r.requestId }, { deviceOp: { action: 'revoked', reason: `${r.reason} (대기 요청 거절)`, deviceId: r.deviceId } });
   }
@@ -256,6 +256,11 @@ function relayWithPolicy({ client, upstream, clientBuffered = [], upstreamBuffer
           // with the per-user RCC identity (stable key + metadata → paired once, never re-asked).
           const nonce = challengeNonce || (msg.params && msg.params.device && typeof msg.params.device.nonce === 'string' ? msg.params.device.nonce : '');
           toUpstream({ ...msg, params: consoleDevice.signConnectParams(device, msg.params, nonce) });
+          return;
+        }
+        if (requireStepUp && policy.needsStepUp(msg.method)) {
+          toClient({ type: 'res', id: msg.id, ok: false, error: { code: 'RCC_STEP_UP_REQUIRED', message: '이 변경 작업은 추가 인증이 필요합니다. 인증을 완료한 뒤 작업을 다시 실행하세요.' } });
+          onEvent({ kind: 'denied', method: msg.method, message: 'additional authentication required for mutation' });
           return;
         }
         if (!policyMode) { for (const raw of raws) upstream.write(raw); return; }

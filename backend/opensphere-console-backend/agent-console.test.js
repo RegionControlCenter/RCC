@@ -38,7 +38,7 @@ async function harness(opts = {}) {
   const up = await upstream();
   let clock = Date.now();
   const proxy = createConsoleProxy({
-    key: KEY, publicOrigin: ORIGIN, now: () => clock,
+    key: KEY, publicOrigin: ORIGIN, deviceIdentity: false, now: () => clock,
     can: (t, perm) => perm === 'console.agent.admin' && t.adm === true,
     resolveTarget: (gw, t) => ({ url: up.url, subject: gw === 'system' ? 'rcc-system-agent' : t.sub, scopes: gw === 'system' ? ['operator.read'] : ['operator.read', 'operator.write'] }),
     ...opts,
@@ -110,7 +110,7 @@ test('CSP frame-ancestors is rewritten to self', () => {
   assert.equal(rewriteCsp(''), "frame-ancestors 'self'");
 });
 
-test('HTTP: 401 without/invalid/expired ticket, 403 for wrong gateway, non-admin or aal1', async () => {
+test('HTTP: 401 without/invalid/expired ticket, 403 for wrong gateway or non-admin; AAL1 may read', async () => {
   const h = await harness();
   try {
     assert.equal((await get(h.port, '/api/agent/console/me/')).status, 401);
@@ -121,10 +121,10 @@ test('HTTP: 401 without/invalid/expired ticket, 403 for wrong gateway, non-admin
     // a "me" ticket does not open the system gateway
     assert.equal((await get(h.port, '/api/agent/console/system/', { cookie: good.replace('rcc_oc_console_me', 'rcc_oc_console_system') })).status, 403);
     assert.equal((await get(h.port, '/api/agent/console/me/', { cookie: cookieFor(h.proxy, { perms: [] }) })).status, 403);
-    assert.equal((await get(h.port, '/api/agent/console/me/', { cookie: cookieFor(h.proxy, { aal: 'aal1' }) })).status, 403);
+    assert.equal((await get(h.port, '/api/agent/console/me/', { cookie: cookieFor(h.proxy, { aal: 'aal1' }) })).status, 200);
     h.tick(16 * 60 * 1000);
     assert.equal((await get(h.port, '/api/agent/console/me/', { cookie: good })).status, 401);
-    assert.equal(h.up.seen.length, 0, 'no unauthenticated request reached the gateway');
+    assert.equal(h.up.seen.length, 1, 'only the authenticated AAL1 read reached request reached the gateway');
   } finally { h.close(); }
 });
 
@@ -167,7 +167,7 @@ test('HTTP: system console uses the system subject with a read-only scope cap', 
   } finally { h.close(); }
 });
 
-test('WS: 101 with valid ticket + RCC origin; 401 without ticket; 403 for foreign origin or aal1', async () => {
+test('WS: 101 with valid ticket + RCC origin; 401 without ticket; 403 for foreign origin; AAL1 may connect', async () => {
   const h = await harness();
   try {
     const ok = await wsHandshake(h.port, '/api/agent/console/me/', { origin: ORIGIN, cookie: cookieFor(h.proxy) });
@@ -182,8 +182,8 @@ test('WS: 101 with valid ticket + RCC origin; 401 without ticket; 403 for foreig
     assert.equal((await wsHandshake(h.port, '/api/agent/console/me/', { origin: ORIGIN })).status, 401);
     assert.equal((await wsHandshake(h.port, '/api/agent/console/me/', { origin: 'https://evil.example', cookie: cookieFor(h.proxy) })).status, 403);
     assert.equal((await wsHandshake(h.port, '/api/agent/console/me/', { cookie: cookieFor(h.proxy) })).status, 403);
-    assert.equal((await wsHandshake(h.port, '/api/agent/console/me/', { origin: ORIGIN, cookie: cookieFor(h.proxy, { aal: 'aal1' }) })).status, 403);
-    assert.equal(h.up.seen.filter((s) => s.ws).length, 2); // only the two authorized handshakes reached upstream
+    assert.equal((await wsHandshake(h.port, '/api/agent/console/me/', { origin: ORIGIN, cookie: cookieFor(h.proxy, { aal: 'aal1' }) })).status, 101);
+    assert.equal(h.up.seen.filter((s) => s.ws).length, 3); // only the two authorized handshakes reached upstream
   } finally { h.close(); }
 });
 
@@ -191,7 +191,7 @@ test('disabled without a 32+ byte key or origin; tickets never outlive the RCC t
   assert.equal(createConsoleProxy({ key: 'short', publicOrigin: ORIGIN, resolveTarget: () => null }).enabled, false);
   assert.equal(createConsoleProxy({ key: KEY, publicOrigin: null, resolveTarget: () => null }).enabled, false);
   const now = Date.now();
-  const p = createConsoleProxy({ key: KEY, publicOrigin: ORIGIN, now: () => now, resolveTarget: () => null });
+  const p = createConsoleProxy({ key: KEY, publicOrigin: ORIGIN, deviceIdentity: false, now: () => now, resolveTarget: () => null });
   const t = p.issue({ sub: ADMIN, gateway: 'me', aal: 'aal2', perms: ['console.agent.admin'], tokenExp: Math.floor(now / 1000) + 120 });
   assert.match(t.cookie, /Max-Age=1[12]\d;/);
   assert.throws(() => p.issue({ sub: ADMIN, gateway: 'oc-1', aal: 'aal2' }), (e) => e.code === 400 && /unknown console gateway/.test(e.msg));
@@ -202,7 +202,7 @@ test('HTTP: user avatar is served locally after the ticket check (gateway cannot
   try {
     const path = '/api/agent/console/me/api/users/7f080b0f-a6fc-4db8-961c-826b5adba77f/avatar';
     assert.equal((await get(h.port, path)).status, 401);
-    assert.equal((await get(h.port, path, { cookie: cookieFor(h.proxy, { aal: 'aal1' }) })).status, 403);
+    assert.equal((await get(h.port, path, { cookie: cookieFor(h.proxy, { aal: 'aal1' }) })).status, 200);
     const r = await get(h.port, `${path}?v=3`, { cookie: cookieFor(h.proxy) });
     assert.equal(r.status, 200);
     assert.equal(r.headers['content-type'], 'image/svg+xml');
