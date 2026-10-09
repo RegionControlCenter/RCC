@@ -53,5 +53,20 @@
     "product": "openclaw",
     "catalog": "https://logos.opl.io.kr/logo/openclaw",
     "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/openclaw.svg"
+  },
+  {
+    "product": "google-meet",
+    "catalog": "https://logos.opl.io.kr/logo/google-meet",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/google-meet.svg"
+  },
+  {
+    "product": "zoom",
+    "catalog": "https://logos.opl.io.kr/logo/zoom",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/zoom-icon.svg"
+  },
+  {
+    "product": "microsoft-teams",
+    "catalog": "https://logos.opl.io.kr/logo/microsoft-teams",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/microsoft-teams.svg"
   }
 ]

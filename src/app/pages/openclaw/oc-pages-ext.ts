@@ -51,7 +51,7 @@ const catKo = (slug: string, label: string) => CATEGORY_KO[slug] ?? label ?? slu
       @for (p of items(); track p['id']) {
         <clr-dg-row>
           <clr-dg-cell>
-            <button type="button" class="btn btn-sm btn-link oc-link" (click)="detail(p)"><oc-product-logo [product]="str(p['id'])" />{{ name(p) }}</button>
+            <button type="button" class="btn btn-sm btn-link oc-link" (click)="detail(p)"><oc-product-logo [product]="[str(loc(p)['pluginId']), name(p), str(p['id'])]" />{{ name(p) }}</button>
             <span class="oc-cell-sub">{{ str(cat(p)['author']) || '—' }}@if (cat(p)['official']) { · <span class="label label-info">공식</span> }@if (cat(p)['verificationTier']) { · {{ str(cat(p)['verificationTier']) }} }</span>
           </clr-dg-cell>
           <clr-dg-cell class="oc-desc">{{ str(cat(p)['summary']) }}</clr-dg-cell>
@@ -80,7 +80,7 @@ const catKo = (slug: string, label: string) => CATEGORY_KO[slug] ?? label ?? slu
     </clr-datagrid>
     @if (!gw.can('plugins.install')) { <p class="oc-note oc-lock">{{ gw.lockReason('plugins.install') }}</p> }
     @if (sel(); as s) {
-      <div class="manage-section-title"><h2><oc-product-logo [product]="str(s.item['id'])" />{{ name(s.item) }}</h2><small><button class="btn btn-sm btn-link" (click)="sel.set(null)">닫기</button></small></div>
+      <div class="manage-section-title"><h2><oc-product-logo [product]="[str(loc(s.item)['pluginId']), name(s.item), str(s.item['id'])]" />{{ name(s.item) }}</h2><small><button class="btn btn-sm btn-link" (click)="sel.set(null)">닫기</button></small></div>
       <div class="oc-grid">
         <section class="os-card"><div class="os-card-h">카탈로그</div>
           <oc-props [value]="cat(s.item)" [fields]="[['packageName','패키지','mono'],['family','계열'],['author','게시자'],['latestVersion','최신 버전','mono'],['downloads','다운로드','num'],['installs','설치','num'],['verificationTier','검증 등급'],['publishedToClawHub','ClawHub 게시','bool']]" />
@@ -181,7 +181,7 @@ export class OcPluginsPage extends OcPage {
       <clr-dg-column>플러그인</clr-dg-column><clr-dg-column>버전</clr-dg-column><clr-dg-column>출처</clr-dg-column><clr-dg-column>상태</clr-dg-column><clr-dg-column>작업</clr-dg-column>
       @for (p of installed(); track p['id']) {
         <clr-dg-row>
-          <clr-dg-cell><oc-product-logo [product]="str(p['id'])" />{{ str(p['name']) || str(p['id']) }}<span class="oc-cell-sub"><code>{{ p['id'] }}</code></span></clr-dg-cell>
+          <clr-dg-cell><oc-product-logo [product]="[str(p['id']), str(p['name'])]" />{{ str(p['name']) || str(p['id']) }}<span class="oc-cell-sub"><code>{{ p['id'] }}</code></span></clr-dg-cell>
           <clr-dg-cell><code>{{ str(p['version']) || '—' }}</code></clr-dg-cell>
           <clr-dg-cell>{{ str(p['origin']) }}@if (o(p['install'])['source']) { · {{ str(o(p['install'])['source']) }} }</clr-dg-cell>
           <clr-dg-cell><span class="label" [class.label-success]="p['enabled']">{{ p['enabled'] ? '켜짐' : '꺼짐' }}</span> {{ str(o(p['runtime'])['state']) }}</clr-dg-cell>
