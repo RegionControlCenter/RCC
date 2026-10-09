@@ -22,7 +22,7 @@ Migration 0039 adds `agent_turn`, native bootstrap metadata, atomic claim/finish
 
 ## Verification
 
-- 452 backend tests passed, including 7 new continuity cases (native key reuse/isolation, single import, durable deduplication, partial stream rejection, disconnect/explicit stop, stale lease recovery, cross-instance state).
+- 453 backend tests passed, including 8 new continuity cases (native key reuse/isolation, single import, durable deduplication, partial stream rejection, disconnect/explicit stop, stale lease recovery, cross-instance state, current-template readiness).
 - Actual PostgreSQL/backend-role transaction verified claim, duplicate/conflicting payload, live-user lock, expired recovery, ownership, cleanup outbox, and rollback of test data.
 - Actual Angular store/browser fixture verified saved session restoration, pending display, polling, identity switch, stale-response rejection and logout reset.
 - Isolated CC1 gateway using installed OpenClaw 2026.9.8 retained a test marker across gateway restart. Read/write-only lifecycle cleanup was tested against that gateway.

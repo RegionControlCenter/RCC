@@ -770,3 +770,13 @@ test('continuity: another backend instance observes durable request identity and
  a.rest.tables.agent_turn[0].status='running';a.rest.tables.agent_turn[0].lease_until=new Date(Date.now()+45000).toISOString();
  assert.equal((await call(b.api,ALICE,'POST','/api/agent/chat',{message:'different'})).status,409);assert.equal(b.gatewayCalls.length,0);
 });
+
+
+test('continuity: old deployment ready replicas cannot admit a turn during a new template rollout',async()=>{
+ const oc=require('./agent-openclaw');const hash=userHash(ALICE.sub);
+ const d={metadata:{generation:2,labels:{[oc.LABEL_MANAGED]:oc.MANAGED_BY,[oc.LABEL_USER]:hash}},spec:{replicas:1},status:{observedGeneration:1,updatedReplicas:0,readyReplicas:1}};
+ const rt=createAgentRuntimeController({namespace:'polyon-rcc-agent',k8sRequest:async()=>({ok:true,status:200,body:d})});
+ assert.equal((await rt.status(hash)).state,'starting');
+ d.status.observedGeneration=2;d.status.updatedReplicas=1;
+ assert.equal((await rt.status(hash)).state,'ready');
+});

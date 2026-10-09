@@ -103,7 +103,12 @@ function createAgentRuntimeController({
     }
     const replicas = Number(d.spec?.replicas || 0);
     const ready = Number(d.status?.readyReplicas || 0);
-    const state = replicas === 0 ? 'stopped' : ready >= 1 ? 'ready' : 'starting';
+    // Deployment readiness from the previous template must not admit a new turn.
+    const generation = Number(d.metadata?.generation || 0);
+    const observed = Number(d.status?.observedGeneration || 0);
+    const updated = Number(d.status?.updatedReplicas ?? (generation === 0 ? ready : 0));
+    const currentTemplateReady = observed >= generation && updated >= replicas && ready >= replicas;
+    const state = replicas === 0 ? 'stopped' : currentTemplateReady ? 'ready' : 'starting';
     return {
       state, name, replicas, ready,
       llmRevision: d.spec?.template?.metadata?.annotations?.[ANNOTATION_LLM_REVISION] || null,

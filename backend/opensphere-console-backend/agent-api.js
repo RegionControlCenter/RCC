@@ -650,6 +650,7 @@ function createAgentApi({
         body: JSON.stringify({ user: `polyon:${actor.sub}:${session.id}`, model: 'openclaw/default', stream: true, instructions: RESPONSE_LANGUAGE_INSTRUCTIONS, input }),
       });
       if (!upstream.ok || !upstream.body) {
+        if (!upstream.ok && !session.native_started) await restRequest('agent_session', { method: 'PATCH', query: `id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`, body: { native_started: false }, prefer: 'return=minimal' });
         throw httpError(502, `agent gateway answered ${upstream.status}`);
       }
       let usage = null;
