@@ -1,3 +1,4 @@
+import { OcProductLogo } from '../pages/openclaw/oc-product-logo';
 import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
 
 /**
@@ -8,10 +9,11 @@ import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
  */
 @Component({
   selector: 'os-page-header',
+  imports: [OcProductLogo],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="oph">
-      <h1 class="oph-title">{{ title }}@if (tag) { <span class="oph-tag">{{ tag }}</span> }</h1>
+      <h1 class="oph-title">{{ title }}@if (tag) { <span class="oph-tag">@if (tag.includes('OpenClaw')) { <oc-product-logo product="openclaw" /> }{{ tag }}</span> }</h1>
       <div class="oph-lead"><ng-content /></div>
     </div>
   `,

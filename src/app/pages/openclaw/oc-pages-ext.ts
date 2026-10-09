@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/c
 import { RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { ocUrl, screenById } from './oc-catalog';
+import { OcProductLogo } from './oc-product-logo';
 import { OcConfigEditor } from './oc-config-editor';
 import { OcPage } from './oc-page';
 import { OC_STYLES, OcMsg, OcProps, OcState, OcTable, asArr, asObj, fmtAgo, fmtNum, str } from './oc-ui';
@@ -21,7 +22,7 @@ const catKo = (slug: string, label: string) => CATEGORY_KO[slug] ?? label ?? slu
 /* ───────────────────────── 플러그인(마켓플레이스) ───────────────────────── */
 @Component({
   selector: 'oc-plugins',
-  imports: [ClarityModule, RouterLink, OcState, OcMsg, OcProps],
+  imports: [ClarityModule, RouterLink, OcState, OcMsg, OcProps, OcProductLogo],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <p class="oc-note">ClawHub 카탈로그(공식·ClawHub 패키지)에서 검색·설치합니다. 설치할 때 RCC가 버전을 고정하고 외부 연결(egress 허용 목록)·외부 채널·MCP 서버·보안 검사·RCC 잠금 기능을 확인한 뒤, 플러그인 이름·버전·게시자를 감사 기록에 남깁니다. 설치한 플러그인은 시스템 게이트웨이 볼륨(PVC)에 남습니다.</p>
@@ -50,7 +51,7 @@ const catKo = (slug: string, label: string) => CATEGORY_KO[slug] ?? label ?? slu
       @for (p of items(); track p['id']) {
         <clr-dg-row>
           <clr-dg-cell>
-            <button type="button" class="btn btn-sm btn-link oc-link" (click)="detail(p)">{{ name(p) }}</button>
+            <button type="button" class="btn btn-sm btn-link oc-link" (click)="detail(p)"><oc-product-logo [product]="str(p['id'])" />{{ name(p) }}</button>
             <span class="oc-cell-sub">{{ str(cat(p)['author']) || '—' }}@if (cat(p)['official']) { · <span class="label label-info">공식</span> }@if (cat(p)['verificationTier']) { · {{ str(cat(p)['verificationTier']) }} }</span>
           </clr-dg-cell>
           <clr-dg-cell class="oc-desc">{{ str(cat(p)['summary']) }}</clr-dg-cell>
@@ -79,7 +80,7 @@ const catKo = (slug: string, label: string) => CATEGORY_KO[slug] ?? label ?? slu
     </clr-datagrid>
     @if (!gw.can('plugins.install')) { <p class="oc-note oc-lock">{{ gw.lockReason('plugins.install') }}</p> }
     @if (sel(); as s) {
-      <div class="manage-section-title"><h2>{{ name(s.item) }}</h2><small><button class="btn btn-sm btn-link" (click)="sel.set(null)">닫기</button></small></div>
+      <div class="manage-section-title"><h2><oc-product-logo [product]="str(s.item['id'])" />{{ name(s.item) }}</h2><small><button class="btn btn-sm btn-link" (click)="sel.set(null)">닫기</button></small></div>
       <div class="oc-grid">
         <section class="os-card"><div class="os-card-h">카탈로그</div>
           <oc-props [value]="cat(s.item)" [fields]="[['packageName','패키지','mono'],['family','계열'],['author','게시자'],['latestVersion','최신 버전','mono'],['downloads','다운로드','num'],['installs','설치','num'],['verificationTier','검증 등급'],['publishedToClawHub','ClawHub 게시','bool']]" />
@@ -170,7 +171,7 @@ export class OcPluginsPage extends OcPage {
 /* ───────────────────────── 플러그인 설정 ───────────────────────── */
 @Component({
   selector: 'oc-plugin-settings',
-  imports: [ClarityModule, RouterLink, OcState, OcMsg, OcConfigEditor],
+  imports: [ClarityModule, RouterLink, OcState, OcMsg, OcConfigEditor, OcProductLogo],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <oc-state [load]="list" />
@@ -180,7 +181,7 @@ export class OcPluginsPage extends OcPage {
       <clr-dg-column>플러그인</clr-dg-column><clr-dg-column>버전</clr-dg-column><clr-dg-column>출처</clr-dg-column><clr-dg-column>상태</clr-dg-column><clr-dg-column>작업</clr-dg-column>
       @for (p of installed(); track p['id']) {
         <clr-dg-row>
-          <clr-dg-cell>{{ str(p['name']) || str(p['id']) }}<span class="oc-cell-sub"><code>{{ p['id'] }}</code></span></clr-dg-cell>
+          <clr-dg-cell><oc-product-logo [product]="str(p['id'])" />{{ str(p['name']) || str(p['id']) }}<span class="oc-cell-sub"><code>{{ p['id'] }}</code></span></clr-dg-cell>
           <clr-dg-cell><code>{{ str(p['version']) || '—' }}</code></clr-dg-cell>
           <clr-dg-cell>{{ str(p['origin']) }}@if (o(p['install'])['source']) { · {{ str(o(p['install'])['source']) }} }</clr-dg-cell>
           <clr-dg-cell><span class="label" [class.label-success]="p['enabled']">{{ p['enabled'] ? '켜짐' : '꺼짐' }}</span> {{ str(o(p['runtime'])['state']) }}</clr-dg-cell>

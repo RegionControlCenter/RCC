@@ -1,0 +1,57 @@
+[
+  {
+    "product": "1password",
+    "catalog": "https://logos.opl.io.kr/logo/1password",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/1password-icon.svg"
+  },
+  {
+    "product": "anthropic",
+    "catalog": "https://logos.opl.io.kr/logo/anthropic",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/anthropic-icon.svg"
+  },
+  {
+    "product": "openai",
+    "catalog": "https://logos.opl.io.kr/logo/openai",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/openai-icon.svg"
+  },
+  {
+    "product": "microsoft",
+    "catalog": "https://logos.opl.io.kr/logo/microsoft",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/microsoft-icon.svg"
+  },
+  {
+    "product": "alibaba",
+    "catalog": "https://logos.opl.io.kr/logo/alibaba",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/alibaba-icon.svg"
+  },
+  {
+    "product": "whatsapp",
+    "catalog": "https://logos.opl.io.kr/logo/whatsapp",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/whatsapp-icon.svg"
+  },
+  {
+    "product": "matrix",
+    "catalog": "https://logos.opl.io.kr/logo/matrix",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/matrix-icon.svg"
+  },
+  {
+    "product": "deepseek",
+    "catalog": "https://logos.opl.io.kr/logo/deepseek",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/deepseek-icon.svg"
+  },
+  {
+    "product": "discord",
+    "catalog": "https://logos.opl.io.kr/logo/discord",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/discord-wordmark-icon.svg"
+  },
+  {
+    "product": "brave",
+    "catalog": "https://logos.opl.io.kr/logo/brave",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/brave-icon.svg"
+  },
+  {
+    "product": "openclaw",
+    "catalog": "https://logos.opl.io.kr/logo/openclaw",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/openclaw.svg"
+  }
+]
