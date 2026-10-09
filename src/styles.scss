@@ -1091,5 +1091,7 @@ a.card:hover {
 
 /* /agent/llm only: dropdown and text/password fields share a responsive width. */
 .agent-llm-fields { --os-option-width: 18rem; }
+.agent-llm-fields .clr-control-container { width: 100%; }
 .agent-llm-fields .clr-input-wrapper { width: min(var(--os-option-width), 100%); }
+.agent-llm-fields .clr-input-wrapper .clr-input-group { width: 100%; box-sizing: border-box; }
 .agent-llm-fields .clr-input-wrapper .clr-input { width: 100%; min-width: 0; box-sizing: border-box; }
