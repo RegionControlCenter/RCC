@@ -31,7 +31,8 @@ import Checkmark16 from '@carbon/icons/es/checkmark/16';
   `,
   styles: [`
     :host { display: block; }
-    .option-trigger { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-width: 12rem; max-width: 100%; margin: .25rem 0 0; text-transform: none; letter-spacing: normal; }
+    clr-dropdown { display: block; width: min(var(--os-option-width, 12rem), 100%); }
+    .option-trigger { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: 100%; min-width: 0; max-width: 100%; margin: .25rem 0 0; text-transform: none; letter-spacing: normal; }
     .option-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .option-check { display: inline-flex; align-items: center; width: 1rem; margin-right: .35rem; }
     .option-selected { font-weight: 600; }

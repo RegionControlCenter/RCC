@@ -141,7 +141,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
               <div><span>마지막 변경</span><strong>{{ fmt(o.keys.updatedAt || o.policy.llm.updatedAt) }}</strong><small>Secret polyon-agent-llm</small></div>
             </section>
           }
-          <div class="oc-grid">
+          <div class="oc-grid agent-llm-fields">
             <section class="os-card oc-form">
               <div class="os-card-h">1. 공급자와 모델 @if (savedLlm(); as s) { <span class="label label-success">저장됨: {{ s.provider }} · {{ s.model }}</span> } @else { <span class="label label-warning">미저장</span> }</div>
               <form clrForm clrLayout="vertical" (ngSubmit)="saveModels()">

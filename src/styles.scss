@@ -1088,3 +1088,8 @@ a.card:hover {
   .workspace-tabs button > span { display: none; }
   .control-detail-page .overview-surface { padding: 0.5rem; }
 }
+
+/* /agent/llm only: dropdown and text/password fields share a responsive width. */
+.agent-llm-fields { --os-option-width: 18rem; }
+.agent-llm-fields .clr-input-wrapper { width: min(var(--os-option-width), 100%); }
+.agent-llm-fields .clr-input-wrapper .clr-input { width: 100%; min-width: 0; box-sizing: border-box; }
