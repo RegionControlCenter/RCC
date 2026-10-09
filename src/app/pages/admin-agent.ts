@@ -24,6 +24,7 @@ import {
   safePullUrl,
 } from '../core/agent.service';
 import { OsPageHeader } from '../os/os-page-header';
+import { OsOptionDropdown } from '../os/os-option-dropdown';
 
 /** 1단 'AI 에이전트'(OpenClaw 관리) 하위 페이지. 라우트 data.section으로 선택한다. */
 /** 쉼표·공백 구분 모델 id 목록. */
@@ -56,7 +57,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
  */
 @Component({
   selector: 'os-admin-agent',
-  imports: [ClarityModule, FormsModule, JsonPipe, RouterLink, OsPageHeader],
+  imports: [ClarityModule, FormsModule, JsonPipe, RouterLink, OsPageHeader, OsOptionDropdown],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="os-page openclaw-page">
@@ -144,23 +145,15 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
             <section class="os-card oc-form">
               <div class="os-card-h">1. 공급자와 모델 @if (savedLlm(); as s) { <span class="label label-success">저장됨: {{ s.provider }} · {{ s.model }}</span> } @else { <span class="label label-warning">미저장</span> }</div>
               <form clrForm clrLayout="vertical" (ngSubmit)="saveModels()">
-                <clr-select-container>
-                  <label>공급자</label>
-                  <select clrSelect name="provider" [(ngModel)]="llm.provider" (ngModelChange)="applyPreset()">
-                    @for (name of presetNames(); track name) { <option [value]="name">{{ name }}</option> }
-                  </select>
-                </clr-select-container>
+                <os-option-dropdown label="공급자" [options]="presetNames()" [value]="llm.provider" [disabled]="busy()"
+                  (valueChange)="llm.provider = $event; applyPreset()" />
                 <clr-input-container>
                   <label>Base URL (https, 허용 목록)</label>
                   <input clrInput name="baseUrl" [(ngModel)]="llm.baseUrl" placeholder="https://api.example.com/v1">
                   <clr-control-helper>허용 호스트: {{ allowedHosts().join(', ') || '—' }}</clr-control-helper>
                 </clr-input-container>
-                <clr-select-container>
-                  <label>API 형식</label>
-                  <select clrSelect name="api" [(ngModel)]="llm.api">
-                    @for (api of apis; track api) { <option [value]="api">{{ api }}</option> }
-                  </select>
-                </clr-select-container>
+                <os-option-dropdown label="API 형식" [options]="apis" [value]="llm.api" [disabled]="busy()"
+                  (valueChange)="llm.api = $event" />
                 <clr-input-container>
                   <label>모델</label>
                   <input clrInput name="model" [(ngModel)]="llm.model" placeholder="예: deepseek-flash" required>
