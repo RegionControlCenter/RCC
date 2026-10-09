@@ -45,13 +45,45 @@ function fakeRest() {
     let select = '*';
     for (const [k, v] of params) {
       if (k === 'select') select = v;
-      else if (v.startsWith('eq.')) filters.push([k, v.slice(3)]);
+      else if (v.startsWith('eq.')) filters.push([k, v.slice(3), false]);
+      else if (v.startsWith('neq.')) filters.push([k, v.slice(4), true]);
     }
     return { filters, select, params };
   };
-  const match = (row, filters) => filters.every(([k, v]) => String(row[k]) === v);
+  const match = (row, filters) => filters.every(([k, v, not]) => not ? String(row[k]) !== v : String(row[k]) === v);
   async function restRequest(table, { method = 'GET', query = '', body } = {}) {
     calls.push({ table, method, query, body });
+    if (table === 'rpc/agent_finish_turn') {
+      const t=tables.agent_turn?.find(t=>t.id===body.p_request&&t.user_id===body.p_user&&t.owner_id===body.p_owner&&t.status==='running');
+      if(!t)return false;
+      t.status=body.p_status;
+      const m=tables.agent_message.find(m=>m.id===t.message_id);m.status=body.p_status;m.content=body.p_content;
+      return true;
+    }
+    if (table === 'rpc/agent_recover_turns') {
+      for (const t of tables.agent_turn || []) if (t.user_id === body.p_user && t.status === 'running' && Date.parse(t.lease_until) < Date.now()) {
+        t.status = 'interrupted';
+        const m = tables.agent_message?.find((m) => m.id === t.message_id); if (m) m.status = 'aborted';
+      }
+      return 0;
+    }
+    if (table === 'rpc/agent_claim_turn') {
+      await restRequest('rpc/agent_recover_turns', { method: 'POST', body: { p_user: body.p_user } });
+      const executions = tables.agent_turn ||= [];
+      const old = executions.find((t) => t.id === body.p_request && t.user_id === body.p_user);
+      if (old) return old.request_digest === body.p_digest ? { duplicate: true, turn: old } : { conflict: true };
+      if (executions.some((t) => t.user_id === body.p_user && t.status === 'running')) return { busy: true };
+      let session = tables.agent_session?.find((s) => s.id === body.p_session && s.user_id === body.p_user);
+      if (body.p_session && !session) return { missing: true };
+      if (!session) session = (await restRequest('agent_session', { method: 'POST', body: [{ user_id: body.p_user, title: body.p_message.slice(0, 80), native_started: false }] }))[0];
+      const um = (await restRequest('agent_message', { method: 'POST', body: [{ session_id: session.id, user_id: body.p_user, role: 'user', content: body.p_message, status: 'complete' }] }))[0];
+      const m = (await restRequest('agent_message', { method: 'POST', body: [{ session_id: session.id, user_id: body.p_user, role: 'assistant', content: '', status: 'pending', model: body.p_model }] }))[0];
+      const snapshot = { ...session };
+      session.message_count += 2;
+      const turn = { id: body.p_request, user_id: body.p_user, session_id: session.id, message_id: m.id, request_digest: body.p_digest, owner_id: body.p_owner, status: 'running', lease_until: new Date(Date.now() + 45000).toISOString() };
+      executions.push(turn);
+      return { turn, session: snapshot, user_message_id: um.id };
+    }
     if (table.startsWith('rpc/')) return [{ sessions_deleted: 0, users_affected: 0 }];
     const rows = (tables[table] ||= []);
     const { filters, select, params } = parse(query);
@@ -108,8 +140,8 @@ function sseBody(events) {
   return Readable.from([Buffer.from(text)]);
 }
 
-function setup({ gatewayEvents, onGateway, governed, logAudit, env: extraEnv = {} } = {}) {
-  const rest = fakeRest();
+function setup({ sharedRest, gatewayEvents, onGateway, governed, logAudit, env: extraEnv = {} } = {}) {
+  const rest = sharedRest || fakeRest();
   const runtime = fakeRuntime();
   const gatewayCalls = [];
   const api = createAgentApi({
@@ -127,6 +159,7 @@ function setup({ gatewayEvents, onGateway, governed, logAudit, env: extraEnv = {
       return Buffer.concat(chunks);
     },
     runtime,
+    deleteNativeSessionImpl: async () => ({ deleted: true }),
     governedChange: governed || (async () => ({ requestId: randomUUID(), pullRequest: { number: 12, url: 'https://gitea.example/polyon/cc1-config/pulls/12' } })),
     approveGovernedChange: async () => ({ merged: false }),
     fetchImpl: async (url, init) => {
@@ -634,7 +667,7 @@ test('OpenClaw 콘솔: session ticket needs admin; mutations need AAL2, only sys
   assert.equal(ensuredSys.config.gateway.reload.mode, 'hybrid', 'console saves are applied');
   assert.equal(ensuredSys.config.ui?.prefs?.locale, 'ko', 'Control UI language defaults to Korean via the gateway-config preference');
   assert.deepEqual(ensuredSys.persistentHome, { claimName: 'rcc-system-agent-home', size: '2Gi' });
-  assert.equal(ensuredMe.persistentHome, null, 'per-user gateways stay on an emptyDir');
+  assert.deepEqual(ensuredMe.persistentHome, { claimName: `oc-${userHash(ADMIN.sub)}-home`, size: '2Gi', preserveEditable: false }, 'per-user execution state persists without editable config inheritance');
   assert.equal(ensuredMe.config.gateway.reload.mode, 'off');
   const opens = rest.tables.agent_audit_event.filter((e) => e.action === 'agent.console.open');
   assert.equal(opens.length, 3);
@@ -663,4 +696,77 @@ test('OpenClaw 콘솔 stays disabled (controlUi off) without an https public ori
   assert.equal((await call(api, ADMIN, 'POST', '/api/agent/console/session', { gateway: 'me' })).status, 503);
   await call(api, ALICE, 'POST', '/api/agent/chat', { message: 'hi' });
   assert.equal(runtime.state.ensured.at(-1).config.gateway.controlUi.enabled, false);
+});
+
+
+test('continuity: same owned conversation routes to one native session, new conversation is isolated', async () => {
+ const {api,rest,gatewayCalls,runtime}=setup(); await configureLlm(api);
+ await call(api,ALICE,'POST','/api/agent/chat',{message:'remember incident A'});
+ const id=rest.tables.agent_session[0].id;
+ await call(api,ALICE,'POST','/api/agent/chat',{message:'continue',sessionId:id});
+ const first=gatewayCalls[0], second=gatewayCalls[1];
+ assert.equal(first.init.headers['x-openclaw-session-key'],second.init.headers['x-openclaw-session-key']);
+ assert.deepEqual(JSON.parse(second.init.body).input,[{type:'message',role:'user',content:'continue'}]);
+ assert.equal(rest.tables.agent_session[0].message_count,4);
+ assert.equal(rest.tables.agent_turn.length,2); assert.ok(rest.tables.agent_turn.every(t=>t.status==='complete'));
+ assert.ok(runtime.state.ensured.every(r=>r.persistentHome?.claimName===`oc-${userHash(ALICE.sub)}-home`));
+ await call(api,ALICE,'POST','/api/agent/chat',{message:'new incident'});
+ assert.notEqual(gatewayCalls[2].init.headers['x-openclaw-session-key'],first.init.headers['x-openclaw-session-key']);
+});
+
+test('continuity: durable idempotency returns original execution without another model call',async()=>{
+ const {api,rest,gatewayCalls}=setup(); await configureLlm(api); const key=randomUUID();
+ const headers={'x-os-idempotency-key':key};
+ await call(api,ALICE,'POST','/api/agent/chat',{message:'investigate'},headers);
+ const duplicate=await call(api,ALICE,'POST','/api/agent/chat',{message:'investigate'},headers);
+ assert.equal(duplicate.json.duplicate,true,duplicate.text); assert.equal(gatewayCalls.length,1); assert.equal(rest.tables.agent_message.length,2);
+ assert.equal((await call(api,ALICE,'POST','/api/agent/chat',{message:'different'},headers)).status,409);
+});
+
+test('continuity: expired durable lease becomes interrupted, no automatic execution replay',async()=>{
+ const {api,rest,gatewayCalls}=setup();await configureLlm(api);
+ await call(api,ALICE,'POST','/api/agent/chat',{message:'first'});
+ const t=rest.tables.agent_turn[0],m=rest.tables.agent_message.find(m=>m.id===t.message_id);
+ t.status='running';t.lease_until=new Date(0).toISOString();m.status='pending';m.content='partial';
+ const detail=await call(api,ALICE,'GET',`/api/agent/sessions/${t.session_id}`);
+ assert.equal(detail.json.executions[0].status,'interrupted'); assert.equal(m.status,'aborted'); assert.equal(m.content,'partial'); assert.equal(gatewayCalls.length,1);
+});
+
+test('continuity: incomplete gateway stream is not reported as successful',async()=>{
+ const {api,rest}=setup({gatewayEvents:[{type:'response.output_text.delta',delta:'partial'}]});await configureLlm(api);
+ await call(api,ALICE,'POST','/api/agent/chat',{message:'first'});
+ assert.equal(rest.tables.agent_turn[0].status,'error');assert.equal(rest.tables.agent_message.at(-1).status,'error');
+});
+
+test('continuity: existing conversation history imports only once and preserves long responses',async()=>{
+ const {api,rest,gatewayCalls}=setup();await configureLlm(api);
+ const id=randomUUID();rest.tables.agent_session=[{id,user_id:ALICE.sub,message_count:2,native_started:false}];
+ rest.tables.agent_message=[{id:randomUUID(),session_id:id,user_id:ALICE.sub,role:'user',content:'old',status:'complete'}, {id:randomUUID(),session_id:id,user_id:ALICE.sub,role:'assistant',content:'x'.repeat(9000),status:'complete'}];
+ await call(api,ALICE,'POST','/api/agent/chat',{message:'new',sessionId:id});
+ assert.equal(JSON.parse(gatewayCalls[0].init.body).input.length,3);assert.equal(JSON.parse(gatewayCalls[0].init.body).input[1].content.length,9000);
+ await call(api,ALICE,'POST','/api/agent/chat',{message:'next',sessionId:id});assert.equal(JSON.parse(gatewayCalls[1].init.body).input.length,1);
+});
+
+test('continuity: browser disconnect does not abort execution; explicit owned stop does',async()=>{
+ let observed;
+ const {api,rest}=setup({onGateway:async(_url,init)=>{
+  observed=init.signal;
+  const t=[...api.turns.values()][0];
+  t.res.listeners.close.forEach(fn=>fn()); assert.equal(init.signal.aborted,false);
+  assert.equal((await call(api,BOB,'POST','/api/agent/chat/stop',{sessionId:t.sessionId})).status,404);
+  assert.equal(init.signal.aborted,false);
+  await call(api,ALICE,'POST','/api/agent/chat/stop',{sessionId:t.sessionId}); assert.equal(init.signal.aborted,true);
+ }});await configureLlm(api);await call(api,ALICE,'POST','/api/agent/chat',{message:'first'});
+ assert.equal(observed.aborted,true);
+});
+
+
+test('continuity: another backend instance observes durable request identity and a live user lock',async()=>{
+ const a=setup();await configureLlm(a.api);const id=randomUUID();
+ await call(a.api,ALICE,'POST','/api/agent/chat',{message:'same request'},{'x-os-idempotency-key':id});
+ const b=setup({sharedRest:a.rest});
+ const duplicate=await call(b.api,ALICE,'POST','/api/agent/chat',{message:'same request'},{'x-os-idempotency-key':id});
+ assert.equal(duplicate.json.duplicate,true);assert.equal(b.gatewayCalls.length,0);
+ a.rest.tables.agent_turn[0].status='running';a.rest.tables.agent_turn[0].lease_until=new Date(Date.now()+45000).toISOString();
+ assert.equal((await call(b.api,ALICE,'POST','/api/agent/chat',{message:'different'})).status,409);assert.equal(b.gatewayCalls.length,0);
 });

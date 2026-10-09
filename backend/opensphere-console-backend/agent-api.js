@@ -36,6 +36,7 @@ const {
 } = require('./agent-openclaw');
 const { createVerifier } = require('./agent-internal-signature');
 const { createConsoleProxy, parseConsolePath } = require('./agent-console');
+const { deleteNativeSession } = require('./agent-session-rpc');
 const consoleCoverage = require('./agent-console-coverage');
 const consolePolicy = require('./agent-console-policy');
 
@@ -45,7 +46,7 @@ const PERM_USE = 'console.agent.use';
 const PERM_ADMIN = 'console.agent.admin';
 const PERM_APPROVE = 'console.agent.approve';
 const MAX_MESSAGE_CHARS = 8000;
-const HISTORY_MESSAGES = 20;
+const LEGACY_HISTORY_MESSAGES = 500;
 const STATE_LLM_KEY_MISSING = 'llm-key-missing';
 const LLM_KEY_MISSING_LABEL = 'LLM 키 미설정';
 const SYSTEM_TOOL_IDS = Object.freeze(AGENT_TOOL_IDS.filter((id) => id !== 'propose_change'));
@@ -232,6 +233,7 @@ function createAgentApi({
   approveGovernedChange,
   authErrorStatus = (e) => (Number.isInteger(e?.code) ? e.code : 500),
   fetchImpl = fetch,
+  deleteNativeSessionImpl = deleteNativeSession,
   env = process.env,
   now = () => Date.now(),
   log = (line) => console.log(JSON.stringify(line)),
@@ -269,6 +271,7 @@ function createAgentApi({
   /** hash -> active turn. One turn per user keeps evidence/proposals correlated. */
   const turns = new Map();
   const timers = [];
+  const ownerId = randomUUID();
   let skillPack = { skills: [], digest: 'none' };
   try { skillPack = loadSkillPack(env.AGENT_SKILLS_DIR ? env.AGENT_SKILLS_DIR : undefined); } catch (error) { log({ level: 'warn', msg: 'agent skills pack unavailable', error: String(error?.message || error) }); }
   /** The RCC system agent: fixed non-human subject, read-only tools, no proposals. */
@@ -479,6 +482,8 @@ function createAgentApi({
     if (llmState(policy) !== 'ready') throw httpError(409, LLM_KEY_MISSING_LABEL, { state: llmState(policy) });
     const llm = isSystem && pub.system.model ? { ...baseLlm, model: pub.system.model } : baseLlm;
     const skills = skillPack.skills.length ? skillsFor(pub) : null;
+    const retentionRows = await restRequest('agent_user_setting', { query: `select=retention_days&user_id=eq.${encodeURIComponent(actor.sub)}` });
+    const retentionDays = Math.min(Number(retentionRows?.[0]?.retention_days || pub.defaultRetentionDays), pub.maxRetentionDays);
     let config = buildOpenClawConfig({
       subject: actor.sub,
       trustedProxyCidrs: settings.trustedProxyCidrs,
@@ -488,6 +493,7 @@ function createAgentApi({
       enabledTools: isSystem ? pub.enabledTools.filter((id) => SYSTEM_TOOL_IDS.includes(id)) : pub.enabledTools,
       skills,
       controlUi: controlUiFor(isSystem),
+      sessionPruneAfter: `${retentionDays}d`,
     });
     // Per-user gateways inherit the agent defaults/persona edited in the system console.
     const inherited = isSystem ? null : await systemConsoleDefaults();
@@ -495,7 +501,7 @@ function createAgentApi({
     const personaFiles = inherited?.files || null;
     const agentsMdDigest = createHash('sha256').update(agentOpenClaw.buildAgentsMd(skills ? skillPack.skills.filter((sk) => skills.includes(sk.name)) : [])).digest('hex').slice(0, 12);
     const personaDigest = personaFiles ? createHash('sha256').update(JSON.stringify(personaFiles)).digest('hex').slice(0, 12) : 'nopersona';
-    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? `${skillPack.digest}/${skills.join(',')}` : 'noskills'}:${agentsMdDigest}:${personaDigest}${isSystem ? `:pvc:${agentOpenClaw.MERGE_DIGEST}` : ''}:rt${agentOpenClaw.RUNTIME_SPEC_REV}`;
+    const digest = `${configDigest(config)}:${policy.llm_revision ?? 0}:${skills ? `${skillPack.digest}/${skills.join(',')}` : 'noskills'}:${agentsMdDigest}:${personaDigest}${`:pvc:${agentOpenClaw.MERGE_DIGEST}`}:rt${agentOpenClaw.RUNTIME_SPEC_REV}`;
     const [row, current] = await Promise.all([runtimeRow(actor.sub), runtime.status(hash)]);
     if (current.state === 'ready' && row?.config_digest === digest) {
       return { ...current, url: runtime.serviceUrl(hash), hash };
@@ -509,8 +515,8 @@ function createAgentApi({
         mcpToken: mcpTokenFor(settings.mcpMasterKey, hash),
         skillsPack: skills ? skillPack : null,
         skills,
-        // The system gateway keeps its home (editable console settings) on a PVC.
-        persistentHome: isSystem ? SYSTEM_HOME : null,
+        // Every gateway persists execution state; only the system merges editable settings.
+        persistentHome: isSystem ? SYSTEM_HOME : { claimName: `${runtimeName(hash)}-home`, size: '2Gi', preserveEditable: false },
         personaFiles,
       });
       await upsertRuntimeRow(actor.sub, hash, { state: 'ready', config_digest: digest, last_active_at: new Date(now()).toISOString() });
@@ -555,26 +561,53 @@ function createAgentApi({
     const turn = { hash, actor, sessionId: null, messageId: null, res: null, evidence: 0, proposals: 0 };
     turns.set(hash, turn);
     const started = now();
+    const requestId = req.headers['x-os-idempotency-key'] || randomUUID();
+    if (!UUID.test(String(requestId))) { turns.delete(hash); throw httpError(400, 'invalid idempotency key'); }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), settings.turnTimeoutMs);
     let closed = false;
-    // Watch the response, not the request: since Node 16 an IncomingMessage
-    // emits 'close' as soon as its body has been consumed, which would abort
-    // every turn immediately. The response closes when the client goes away.
-    res.on('close', () => { if (!res.writableEnded) { closed = true; controller.abort(); } });
+    let heartbeat = null;
+    let text = "";
+    turn.controller = controller;
+    // Detachment stops delivery, not execution. Only explicit stop/timeout cancels.
+    res.on('close', () => { if (!res.writableEnded) closed = true; });
     try {
-      const session = body.sessionId
-        ? await ownSession(actor.sub, body.sessionId)
-        : (await restRequest('agent_session', { method: 'POST', body: [{ user_id: actor.sub, title: message.slice(0, 80) }] }))[0];
+      if (body.sessionId) await ownSession(actor.sub, body.sessionId);
+      const claimed = await restRequest('rpc/agent_claim_turn', { method: 'POST', body: {
+        p_user: actor.sub, p_session: body.sessionId || null, p_request: requestId,
+        p_digest: sha256(JSON.stringify([body.sessionId || null, message])), p_owner: ownerId,
+        p_message: message, p_model: policy.llm_model,
+      } });
+      const claim = Array.isArray(claimed) ? claimed[0] : claimed;
+      if (claim?.missing) throw httpError(404, 'session not found');
+      if (claim?.conflict) throw httpError(409, 'idempotency key was used for a different request');
+      if (claim?.busy) throw httpError(409, 'another agent turn is already in progress for this user');
+      if (claim?.duplicate) {
+        send(res, 200, { duplicate: true, sessionId: claim.turn.session_id, messageId: claim.turn.message_id, status: claim.turn.status });
+        return;
+      }
+      if (!claim?.session || !claim?.turn) throw httpError(503, 'agent continuity storage unavailable');
+      const session = claim.session;
+      const assistant = { id: claim.turn.message_id };
       turn.sessionId = session.id;
-      const historyRows = await restRequest('agent_message', {
-        query: `select=role,content&session_id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}&status=eq.complete&order=created_at.desc&limit=${HISTORY_MESSAGES}`,
-      });
-      await restRequest('agent_message', { method: 'POST', body: [{ session_id: session.id, user_id: actor.sub, role: 'user', content: message }], prefer: 'return=minimal' });
-      const assistant = (await restRequest('agent_message', {
-        method: 'POST', body: [{ session_id: session.id, user_id: actor.sub, role: 'assistant', content: '', status: 'pending', model: policy.llm_model }],
-      }))[0];
       turn.messageId = assistant.id;
+      turn.requestId = requestId;
+      let renewing = false;
+      const renew = async () => {
+        if (renewing) return;
+        renewing = true;
+        try {
+          const renewed = await restRequest('agent_turn', { method: 'PATCH',
+            query: `id=eq.${requestId}&user_id=eq.${encodeURIComponent(actor.sub)}&owner_id=eq.${ownerId}&status=eq.running`,
+            body: { lease_until: new Date(now() + 45000).toISOString(), updated_at: new Date(now()).toISOString() } });
+          if (!renewed?.length) throw httpError(409, 'agent execution lease lost');
+          await restRequest('agent_message', { method: 'PATCH', query: `id=eq.${assistant.id}&user_id=eq.${encodeURIComponent(actor.sub)}&status=eq.pending`,
+            body: { content: text.slice(0, 64000) }, prefer: 'return=minimal' });
+        } catch (error) { controller.abort(); }
+        finally { renewing = false; }
+      };
+      heartbeat = setInterval(() => { void renew(); }, 10000);
+      heartbeat.unref?.();
 
       res.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
@@ -583,15 +616,20 @@ function createAgentApi({
         connection: 'keep-alive',
       });
       turn.res = res;
-      const send = (event, data) => { if (!closed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
-      turn.send = send;
-      send('session', { sessionId: session.id, messageId: assistant.id });
+      const emit = (event, data) => { if (!closed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); };
+      turn.send = emit;
+      emit('session', { sessionId: session.id, messageId: assistant.id });
 
-      const gateway = await ensureRuntime(actor, policy, (s) => send('runtime', s));
-      send('runtime', { state: 'ready' });
-      const input = [...(Array.isArray(historyRows) ? historyRows : [])].reverse()
-        .map((m) => ({ type: 'message', role: m.role, content: String(m.content).slice(0, MAX_MESSAGE_CHARS) }));
+      const gateway = await ensureRuntime(actor, policy, (s) => emit('runtime', s));
+      emit('runtime', { state: 'ready' });
+      // One-time legacy import; normal turns send only the new user message.
+      const historyRows = !session.native_started ? await restRequest('agent_message', {
+        query: `select=role,content&id=neq.${claim.user_message_id}&session_id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}&status=eq.complete&order=created_at.asc&limit=${LEGACY_HISTORY_MESSAGES}`,
+      }) : [];
+      const input = historyRows.map((m) => ({ type: 'message', role: m.role, content: String(m.content).slice(0, 64000) }));
       input.push({ type: 'message', role: 'user', content: message });
+      await restRequest('agent_session', { method: 'PATCH', query: `id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`,
+        body: { native_started: true }, prefer: 'return=minimal' });
 
       const upstream = await fetchImpl(`${gateway.url}/v1/responses`, {
         method: 'POST',
@@ -607,14 +645,15 @@ function createAgentApi({
           // Narrow the operator scopes to chat only (no admin => no model or
           // config override from the request path).
           'x-openclaw-scopes': 'operator.write',
+          'x-openclaw-session-key': `agent:default:polyon:${session.id}`,
         },
-        body: JSON.stringify({ model: 'openclaw/default', stream: true, instructions: RESPONSE_LANGUAGE_INSTRUCTIONS, input }),
+        body: JSON.stringify({ user: `polyon:${actor.sub}:${session.id}`, model: 'openclaw/default', stream: true, instructions: RESPONSE_LANGUAGE_INSTRUCTIONS, input }),
       });
       if (!upstream.ok || !upstream.body) {
         throw httpError(502, `agent gateway answered ${upstream.status}`);
       }
-      let text = '';
       let usage = null;
+      let completed = false;
       let failed = null;
       for await (const record of readSse(upstream.body)) {
         if (record.data === '[DONE]') break;
@@ -623,22 +662,22 @@ function createAgentApi({
         const type = data.type || record.event;
         if (type === 'response.output_text.delta' && typeof data.delta === 'string') {
           text += data.delta;
-          send('delta', { text: data.delta });
+          emit('delta', { text: data.delta });
         } else if (type === 'response.completed') {
           usage = data.response?.usage || null;
+          completed = true;
         } else if (type === 'response.failed' || type === 'error') {
           failed = String(data.response?.error?.message || data.error?.message || data.message || 'agent run failed').slice(0, 300);
         }
       }
+      if (!completed && !failed) failed = 'agent response ended without completion; verify results before retrying';
       const status = failed ? 'error' : 'complete';
-      await restRequest('agent_message', {
-        method: 'PATCH', query: `id=eq.${assistant.id}&user_id=eq.${encodeURIComponent(actor.sub)}`,
-        body: { content: (text || failed || '').slice(0, 64000), status }, prefer: 'return=minimal',
-      });
-      await restRequest('agent_session', {
-        method: 'PATCH', query: `id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`,
-        body: { message_count: Number(session.message_count || 0) + 2, last_message_at: new Date(now()).toISOString() }, prefer: 'return=minimal',
-      });
+      clearInterval(heartbeat);
+      if (controller.signal.aborted) throw httpError(499, 'agent execution was stopped or lost its lease');
+      const finished = await restRequest('rpc/agent_finish_turn', { method: 'POST', body: {
+        p_user: actor.sub, p_request: requestId, p_owner: ownerId, p_status: status, p_content: (text || failed || '').slice(0, 64000),
+      } });
+      if (finished !== true) throw httpError(409, 'agent execution lease lost; results require verification');
       const usageRow = {
         user_id: actor.sub, session_id: session.id, model: policy.llm_model,
         input_tokens: Number(usage?.input_tokens || 0), output_tokens: Number(usage?.output_tokens || 0),
@@ -646,16 +685,15 @@ function createAgentApi({
       };
       await restRequest('agent_usage', { method: 'POST', body: [usageRow], prefer: 'return=minimal' }).catch(() => undefined);
       await upsertRuntimeRow(actor.sub, hash, { state: 'ready', last_active_at: new Date(now()).toISOString() }).catch(() => undefined);
-      if (failed) send('error', { error: failed });
-      send('done', { sessionId: session.id, messageId: assistant.id, status, usage: usageRow, evidence: turn.evidence, proposals: turn.proposals });
-      res.end();
+      if (failed) emit('error', { error: failed });
+      emit('done', { sessionId: session.id, messageId: assistant.id, status, usage: usageRow, evidence: turn.evidence, proposals: turn.proposals });
+      if (!closed) res.end();
     } catch (error) {
-      if (turn.messageId) {
-        await restRequest('agent_message', {
-          method: 'PATCH', query: `id=eq.${turn.messageId}&user_id=eq.${encodeURIComponent(actor.sub)}`,
-          body: { status: closed ? 'aborted' : 'error', content: String(error?.msg || 'agent turn failed').slice(0, 500) }, prefer: 'return=minimal',
-        }).catch(() => undefined);
-      }
+      clearInterval(heartbeat);
+      if (turn.requestId) await restRequest('rpc/agent_finish_turn', { method: 'POST', body: {
+        p_user: actor.sub, p_request: requestId, p_owner: ownerId,
+        p_status: controller.signal.aborted ? 'aborted' : 'error', p_content: (text || String(error?.msg || 'agent turn failed')).slice(0, 64000),
+      } }).catch(() => undefined);
       if (turn.res) {
         turn.send?.('error', { error: String(error?.msg || 'agent turn failed').slice(0, 300), state: error?.state || null });
         res.end();
@@ -664,6 +702,7 @@ function createAgentApi({
       }
     } finally {
       clearTimeout(timeout);
+      clearInterval(heartbeat);
       turns.delete(hash);
     }
     return undefined;
@@ -946,19 +985,28 @@ function createAgentApi({
   async function sessionDetail(actor, id) {
     need(actor, PERM_USE);
     const session = await ownSession(actor.sub, id);
+    await restRequest('rpc/agent_recover_turns', { method: 'POST', body: { p_user: actor.sub } });
     const own = `session_id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`;
-    const [messages, toolCalls, proposals] = await Promise.all([
+    const [messages, toolCalls, proposals, executions] = await Promise.all([
       restRequest('agent_message', { query: `select=id,role,content,status,model,created_at&${own}&order=created_at.asc&limit=500` }),
       restRequest('agent_tool_call', { query: `select=id,message_id,tool,arguments,ok,summary,result_digest,created_at&${own}&order=created_at.asc&limit=500` }),
       restRequest('agent_proposal', { query: `select=id,message_id,title,operation,kind,namespace,name,status,change_request_id,pull_url,pull_number,error,created_at&${own}&order=created_at.asc` }),
+      restRequest('agent_turn', { query: `select=id,message_id,status,created_at,updated_at&${own}&order=created_at.asc` }),
     ]);
-    return { session, messages, evidence: toolCalls, proposals };
+    return { session, messages, evidence: toolCalls, proposals, executions };
   }
 
   async function deleteSession(actor, id) {
     need(actor, PERM_USE);
+    if (turns.get(userHash(actor.sub))?.sessionId === id) throw httpError(409, 'stop the active turn before deleting its session');
     const session = await ownSession(actor.sub, id);
+    if (session.native_started) {
+      const policy = await loadPolicy();
+      const gateway = await ensureRuntime(actor, policy);
+      await deleteNativeSessionImpl({ url: gateway.url, subject: actor.sub, sessionId: session.id, key: settings.internalKey, origin: settings.consoleOrigin, forwardedFor: settings.forwardedFor });
+    }
     await restRequest('agent_session', { method: 'DELETE', query: `id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`, prefer: 'return=minimal' });
+    if (session.native_started) await restRequest('agent_session_cleanup', { method: 'DELETE', query: `session_id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`, prefer: 'return=minimal' });
     await audit(actor, 'agent.session.delete', session.id, 'ok', { subjectId: actor.sub });
     return null;
   }
@@ -1280,8 +1328,23 @@ function createAgentApi({
     return restRequest('agent_audit_event', { query: `select=id,at,actor_id,actor_kind,subject_id,action,target,result,detail&order=at.desc&limit=${limitParam(url, 100, 500)}` });
   }
 
+  async function drainNativeCleanup() {
+    const rows = await restRequest('agent_session_cleanup', { query: 'select=user_id,session_id&limit=100' });
+    for (const row of rows || []) {
+      if (turns.has(userHash(row.user_id))) continue;
+      try {
+        const policy = await loadPolicy();
+        const gateway = await ensureRuntime({ sub: row.user_id }, policy);
+        await deleteNativeSessionImpl({ url: gateway.url, subject: row.user_id, sessionId: row.session_id, key: settings.internalKey, origin: settings.consoleOrigin, forwardedFor: settings.forwardedFor });
+        await restRequest('agent_session_cleanup', { method: 'DELETE', query: `session_id=eq.${row.session_id}&user_id=eq.${row.user_id}`, prefer: 'return=minimal' });
+      } catch (error) { log({ level: 'warn', msg: 'native session cleanup pending', error: String(error?.message || error?.msg || 'cleanup failed').slice(0, 200) }); }
+    }
+  }
+
   async function purge(actor) {
+    await drainNativeCleanup();
     const rows = await restRequest('rpc/agent_purge_expired', { method: 'POST', body: {} });
+    await drainNativeCleanup();
     const result = Array.isArray(rows) ? rows[0] : rows;
     if (actor) await audit(actor, 'agent.retention.purge-now', 'console.agent_session', 'ok', { result });
     return { sessionsDeleted: result?.sessions_deleted ?? 0, usersAffected: result?.users_affected ?? 0 };
@@ -1371,6 +1434,14 @@ function createAgentApi({
           egressProviders: settings.consoleEgressProviders,
           mcpTargets: settings.consoleMcpTargets.length,
         }), true;
+      }
+      if (p === `${ROUTE_PREFIX}/chat/stop` && m === 'POST') {
+        need(actor, PERM_USE);
+        const body = await readJson(req);
+        await ownSession(actor.sub, body.sessionId);
+        const turn = turns.get(userHash(actor.sub));
+        if (turn?.sessionId === body.sessionId) turn.controller?.abort();
+        return send(res, 200, { stopped: turn?.sessionId === body.sessionId }), true;
       }
       if (p === `${ROUTE_PREFIX}/chat` && m === 'POST') return (await chat(req, res, actor)), true;
       if (p === `${ROUTE_PREFIX}/runtime` && m === 'GET') {

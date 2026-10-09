@@ -353,9 +353,8 @@ function buildOpenClawConfig({
       providers: { default: { source: 'env', allowlist: ['RCC_LLM_API_KEY', 'RCC_MCP_TOKEN'] } },
     },
     session: {
-      // Supabase is the conversation system of record; gateway state lives on
-      // an emptyDir and only needs to survive one turn.
-      maintenance: { mode: 'enforce', pruneAfter: sessionPruneAfter, maxEntries: 200, maxDiskBytes: '200mb' },
+      // Native execution transcripts persist on each gateway PVC; Supabase holds UI/audit projections.
+      maintenance: { mode: 'enforce', pruneAfter: sessionPruneAfter, resetArchiveRetention: '1h', maxEntries: 200, maxDiskBytes: '200mb' },
     },
     tools: {
       // No tools.profile: OpenClaw applies the profile as its own filter
@@ -472,7 +471,7 @@ function rccModelCatalog(llm) {
  */
 // Bump when the gateway pod template changes in a way existing runtimes must
 // pick up (the config digest alone would not roll them). 2: sticky tmpfs /tmp.
-const RUNTIME_SPEC_REV = '2';
+const RUNTIME_SPEC_REV = '3';
 const MERGE_DIGEST = createHash('sha256').update(JSON.stringify(consolePolicy.CONFIG_RULES)).update(consolePolicy.enforceConfig.toString()).digest('hex').slice(0, 12);
 
 function configDigest(config) {
@@ -519,7 +518,7 @@ const GATEWAY_RESOURCES_DEFAULT = Object.freeze({
 // (enforceConfig, same rules as the console proxy). AGENTS.md is always
 // rewritten (RCC rules + enabled skills). Persona files from /config
 // (persona-*.md, inherited from the system gateway) seed per-user workspaces.
-function seedHomeScript({ persistent = false } = {}) {
+function seedHomeScript({ persistent = false, preserveEditable = true } = {}) {
   return [
     "const fs=require('fs');",
     'process.umask(0o077);',
@@ -527,7 +526,7 @@ function seedHomeScript({ persistent = false } = {}) {
     "for(const d of [H,W,'/home/node/.cache']){fs.mkdirSync(d,{recursive:true,mode:0o700});fs.chmodSync(d,0o700);}",
     "const put=(dst,data)=>{fs.rmSync(dst,{force:true});fs.writeFileSync(dst,data,{mode:0o600});fs.chmodSync(dst,0o600);};",
     "const gen=JSON.parse(fs.readFileSync(K+'openclaw.json','utf8'));let out=gen;",
-    persistent
+    persistent && preserveEditable
       ? `const enforce=${consolePolicy.enforceConfig.toString()};let prev=null;try{prev=JSON.parse(fs.readFileSync(C,'utf8'));}catch(e){prev=null;}`
         + "if(prev){out=enforce(prev,gen,JSON.parse(fs.readFileSync(K+'rcc-policy.json','utf8')));try{put(C+'.rcc-prev',JSON.stringify(prev,null,2));}catch(e){}}"
         + "console.log(JSON.stringify({msg:'rcc seed-config',mode:prev?'merged':'fresh'}));"
@@ -559,7 +558,7 @@ function buildRuntimeManifests({
   skillsMount = null,
   // Enabled skill documents inlined into AGENTS.md.
   skillDocs = [],
-  // { claimName, size } — persistent gateway home (RCC system gateway only).
+  // { claimName, size, preserveEditable? } — private persistent execution home.
   persistentHome = null,
   // { 'SOUL.md': text, ... } — persona files seeded into the workspace.
   personaFiles = null,
@@ -640,7 +639,7 @@ function buildRuntimeManifests({
             // Per-user gateways: always overwrite (authority is the RCC backend).
             // System gateway (persistent home): merge console edits of editable
             // paths, re-apply every RCC-locked key (see seedHomeScript).
-            command: ['node', '-e', persistentHome ? seedHomeScript({ persistent: true }) : SEED_HOME_SCRIPT],
+            command: ['node', '-e', persistentHome ? seedHomeScript({ persistent: true, preserveEditable: persistentHome.preserveEditable !== false }) : SEED_HOME_SCRIPT],
             securityContext: RESTRICTED_CONTAINER_SECURITY,
             resources: { requests: { cpu: '10m', memory: '32Mi' }, limits: { cpu: '100m', memory: '128Mi' } },
             volumeMounts: [

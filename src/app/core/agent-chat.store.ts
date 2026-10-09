@@ -99,6 +99,8 @@ export class AgentChatStore {
     if (!id) return '새 대화';
     return this.sessions().find((s) => s.id === id)?.title || '대화';
   });
+  private restoreEpoch = 0;
+  private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private restored = '';
   /** 텍스트 입력(ngModel 바인딩용 일반 필드). */
   draft = '';
@@ -108,20 +110,27 @@ export class AgentChatStore {
     // 사용자별 패널 상태 복원(로그인 사용자가 바뀌면 그 사용자의 값으로).
     effect(() => {
       const user = this.auth.user();
-      if (!user || this.restored === user) return;
-      this.restored = user;
+      if (this.restored === (user || '')) return;
+      this.restoreEpoch++;
+      this.controller?.abort();
+      this.controller = null;
+      if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
+      this.busy.set(false); this.turns.set([]); this.sessions.set([]); this.sessionId.set(null); this.error.set('');
+      this.restored = user || '';
+      if (!user) return;
       try {
         const saved = JSON.parse(localStorage.getItem(this.storageKey(user)) || 'null');
         if (saved && typeof saved === 'object') {
           if (Number.isFinite(saved.width)) this.panelWidth.set(clampWidth(saved.width));
           if (typeof saved.open === 'boolean') this.panelOpen.set(saved.open);
           if (typeof saved.attach === 'boolean') this.attachContext.set(saved.attach);
+          if (typeof saved.sessionId === 'string') void this.openSession({ id: saved.sessionId } as AgentSessionSummary);
         }
       } catch { /* ignore malformed state */ }
     });
     effect(() => {
       const user = this.auth.user();
-      const state = { open: this.panelOpen(), width: this.panelWidth(), attach: this.attachContext() };
+      const state = { open: this.panelOpen(), width: this.panelWidth(), attach: this.attachContext(), sessionId: this.sessionId() };
       if (!user || this.restored !== user) return;
       try { localStorage.setItem(this.storageKey(user), JSON.stringify(state)); } catch { /* storage full/disabled */ }
     });
@@ -202,26 +211,37 @@ export class AgentChatStore {
   }
 
   newChat(): void {
+    if (this.busy()) return;
+    this.restoreEpoch++;
     this.sessionId.set(null);
     this.turns.set([]);
     this.error.set('');
   }
 
   async openSession(summary: AgentSessionSummary): Promise<void> {
+    const epoch = this.restoreEpoch;
+    const user = this.auth.user();
     try {
       const detail = await this.agent.session(summary.id);
+      if (epoch !== this.restoreEpoch || user !== this.auth.user()) return;
       this.sessionId.set(summary.id);
+      const running = detail.executions?.some((t) => t.status === 'running') || false;
+      this.busy.set(running);
       this.turns.set(detail.messages.map((m) => ({
         role: m.role === 'user' ? 'user' : 'assistant',
         text: m.content,
-        status: m.status === 'complete' ? 'complete' : 'error',
+        status: m.status === 'complete' ? 'complete' : m.status === 'pending' ? 'streaming' : 'error',
         evidence: detail.evidence.filter((e) => e.message_id === m.id).map((e) => ({ tool: e.tool, ok: e.ok, summary: e.summary })),
         proposals: detail.proposals.filter((p) => p.message_id === m.id).map((p) => ({
           id: p.id, title: p.title, operation: p.operation, target: `${p.kind}/${p.namespace}/${p.name}`,
           status: p.status, error: p.error || undefined, pullRequest: { number: p.pull_number, url: p.pull_url },
         })),
       })));
+      if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
+      if (running) this.recoveryTimer = setTimeout(() => { if (epoch === this.restoreEpoch && this.sessionId() === summary.id) void this.openSession(summary); }, 2000);
     } catch (error) {
+      if (epoch !== this.restoreEpoch || user !== this.auth.user()) return;
+      this.busy.set(false);
       this.error.set(`대화를 열지 못했습니다: ${(error as Error).message}`);
     }
   }
@@ -239,10 +259,16 @@ export class AgentChatStore {
   }
 
   stop(): void {
-    this.controller?.abort();
+    const id = this.sessionId();
+    if (!id) return;
+    void this.agent.stopChat(id).then(() => {
+      this.controller?.abort();
+      void this.openSession({ id } as AgentSessionSummary);
+    }).catch((error) => this.error.set(`중단하지 못했습니다: ${(error as Error).message}`));
   }
 
   async send(): Promise<void> {
+    const epoch = this.restoreEpoch;
     const typed = this.draft.trim();
     if (!typed || !this.canChat()) return;
     // 오른쪽 패널에서 문맥 칩이 켜져 있으면 현재 화면(경로·제목)을 한 줄 접두로 붙인다.
@@ -258,6 +284,7 @@ export class AgentChatStore {
     const isNew = !this.sessionId();
     try {
       await this.agent.chat(message, this.sessionId(), this.controller.signal, (event: AgentStreamEvent) => {
+        if (epoch !== this.restoreEpoch) return;
         switch (event.type) {
           case 'session': this.sessionId.set(event.sessionId); break;
           case 'runtime': this.runtimeState.set(event.state); break;
@@ -269,13 +296,17 @@ export class AgentChatStore {
         }
       });
     } catch (error) {
+      if (epoch !== this.restoreEpoch) return;
       assistant.status = 'error';
       if ((error as Error).name !== 'AbortError') this.error.set((error as Error).message);
       touch();
     } finally {
+      if (epoch !== this.restoreEpoch) return;
       this.busy.set(false);
       this.controller = null;
       if (isNew) void this.loadSessions();
+      const id = this.sessionId();
+      if (id) void this.openSession({ id } as AgentSessionSummary);
     }
   }
 }

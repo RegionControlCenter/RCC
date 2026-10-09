@@ -350,6 +350,7 @@ export class AgentService {
   }
   session(id: string): Promise<{
     session: AgentSessionSummary;
+    executions?: { id: string; message_id: string; status: string }[];
     messages: { id: string; role: string; content: string; status: string; created_at: string }[];
     evidence: { id: string; message_id: string; tool: string; ok: boolean; summary: string; created_at: string }[];
     proposals: AgentProposalRow[];
@@ -468,6 +469,10 @@ export class AgentService {
    * Streams one chat turn. Uses fetch directly (not HttpService) because a turn
    * can legitimately exceed the 15 s request timeout; the caller owns abort.
    */
+  stopChat(sessionId: string): Promise<{ stopped: boolean }> {
+    return this.call('/api/agent/chat/stop', { method: 'POST', body: JSON.stringify({ sessionId }) });
+  }
+
   async chat(message: string, sessionId: string | null, signal: AbortSignal, onEvent: (event: AgentStreamEvent) => void): Promise<void> {
     const headers = new Headers({ 'Content-Type': 'application/json', Accept: 'text/event-stream' });
     const token = this.auth.token();
@@ -484,6 +489,11 @@ export class AgentService {
     if (!response.ok || !response.body) {
       const body = await response.json().catch(() => ({}));
       throw new AgentApiError(response.status, String(body?.error || `HTTP ${response.status}`));
+    }
+    if (response.headers.get('content-type')?.includes('application/json')) {
+      const duplicate = await response.json();
+      if (duplicate.sessionId) onEvent({ type: 'session', sessionId: duplicate.sessionId, messageId: duplicate.messageId });
+      return;
     }
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = '';
