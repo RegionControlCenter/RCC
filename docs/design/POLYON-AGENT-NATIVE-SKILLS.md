@@ -22,3 +22,9 @@
 
 ## 범위와 다음 단계
 스킬은 업무 절차이고 실행 권한/실시간 상태/성공을 보장하는 프로그램이 아니다. 필요한 도구가 없으면 미지원 또는 미확인으로 보고한다. 인증·운영 변경 승인·지속 세션 구조는 그대로 유지한다. 기억 검색·하위 에이전트는 이번 작업에서 켜지 않는다. 장애 조사 품질은 통제 사례 한 건으로 검증했으며 실제 운영 사례의 정확도 평가는 후속 과제다.
+
+## CC1 반영 결과
+- 구현 커밋 `c7a1c29`, 원격 push 완료. 백엔드 이미지 `docker.io/library/polyon-rcc-backend:native-skills-20261009` rollout 완료, Ready 1/1. 웹·MCP 이미지 및 OpenClaw 업스트림 digest는 변경하지 않았다.
+- 시스템 게이트웨이는 기존 스케줄러의 ensure 경로로 새 설정을 반영해 Ready 1/1. 개인 게이트웨이는 다음 정상 요청/시작에서 동일 정책으로 이행한다.
+- 실제 배포된 API 모듈 + 기존 PostgreSQL/backend role + 런타임 컨트롤러 + 실제 OpenClaw 추론에서 스킬 절차 요약, durable complete 상태 저장, 자기 세션 native 삭제가 통과했다. 시험 actor는 통제된 사전인증 주체이며 실제 사용자 로그인 브라우저 검증과 구분한다.
+- 운영 파일 세 개(agent-openclaw.js, agent-skills.js, rcc-pod-failure/SKILL.md)의 SHA-256이 작업본과 일치한다. 추가 데이터베이스 마이그레이션은 없다.
