@@ -5,7 +5,7 @@ import { AuthService } from '../../core/auth.service';
 import { AgentConsoleGatewayId } from '../../core/agent.service';
 import { OsPageHeader } from '../../os/os-page-header';
 import { gatewayStateLabel } from '../admin-openclaw-console';
-import { OC_SCREENS, OcScreen, ocUrl, screenById } from './oc-catalog';
+import { OcScreen, ocUrl, screenById } from './oc-catalog';
 import { OcGatewayService } from './oc-gateway.service';
 import { OcClassBadge } from './oc-ui';
 
@@ -64,12 +64,6 @@ import { OcClassBadge } from './oc-ui';
         </div>
         <div class="manage-toolbar-group">
           @if (screen(); as s) { <oc-class [cls]="s.cls" [why]="s.note || ''" /> }
-          @if (isSettings()) {
-            <label class="oc-view-label" for="oc-settings-jump">설정 섹션</label>
-            <select id="oc-settings-jump" class="oc-select" [value]="screen()?.rcc" (change)="jump($any($event.target).value)">
-              @for (s of settingsScreens; track s.id) { <option [value]="s.rcc" [selected]="s.rcc === screen()?.rcc">{{ s.label }}</option> }
-            </select>
-          }
           <button class="btn btn-sm btn-outline" [disabled]="busy()" (click)="reconnect()">다시 연결</button>
           <a class="btn btn-sm btn-link" [routerLink]="screensUrl">전체 화면 목록</a>
         </div>
@@ -121,8 +115,6 @@ import { OcClassBadge } from './oc-ui';
     @media (max-width: 550px) { .oc-environment-facts { grid-template-columns: 1fr; } }
     .oc-gw-switch { margin: 0 0.75rem 0 0; }
     .oc-gw-switch .btn { margin: 0; }
-    .oc-view-label { font-size: 0.7rem; color: var(--os-ink-muted); }
-    .oc-select { height: 1.5rem; font-size: 0.72rem; border: 1px solid var(--os-hairline); background: var(--os-canvas, #fff); color: var(--os-ink); padding: 0 0.3rem; }
     .oc-empty { padding: 2rem 1rem; text-align: center; color: var(--os-ink-muted); font-size: 0.8rem; }
     .oc-note { font-size: 0.72rem; color: var(--os-ink-muted); margin: 0 0 0.5rem; }
     .oc-stepup { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0 0 0.6rem; padding: 0.55rem 0.75rem; border: 1px solid var(--clr-alert-warning-border-color, #ffdc0b); background: var(--clr-alert-warning-bg-color, #fff8d6); font-size: 0.75rem; }
@@ -142,7 +134,6 @@ export class OcShell {
   readonly pageTitle = computed(() => this.screen()?.id === 'dashboard'
     ? (this.gw.gateway() === 'system' ? '시스템 운영 대시보드' : '내 작업 대시보드')
     : this.screen()?.label || 'OpenClaw');
-  readonly settingsScreens = OC_SCREENS.filter((s) => s.group === 'settings' || s.id === 'settings');
   readonly screensUrl = ocUrl(screenById('screens')!);
   readonly mfaCode = signal('');
   readonly stepUpBusy = signal(false);
@@ -154,7 +145,6 @@ export class OcShell {
     { id: 'me' as const, label: '내 게이트웨이', name: '', state: 'unknown', scopes: [], path: '' },
   ]);
   readonly currentGateway = computed(() => this.gateways().find((g) => g.id === this.gw.gateway()) ?? null);
-  readonly isSettings = computed(() => this.screen()?.group === 'settings' || this.screen()?.id === 'settings');
   readonly lead = computed(() => {
     const s = this.screen();
     const base = '로그인한 관리자는 메뉴를 바로 조회할 수 있습니다. 중요 변경 작업에만 추가 인증을 요구하며, 변경 요청에 RCC 정책과 감사 기록을 적용합니다.';
@@ -203,7 +193,6 @@ export class OcShell {
     void this.gw.open(gw);
   }
   reconnect(): void { void this.gw.open(this.gw.gateway()); }
-  jump(rcc: string): void { void this.router.navigateByUrl(ocUrl({ rcc })); }
 
   onMfaInput(value: string): void { this.mfaCode.set(String(value || '').replace(/\D/g, '').slice(0, 6)); }
   async stepUp(): Promise<void> {
