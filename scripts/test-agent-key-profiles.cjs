@@ -14,6 +14,7 @@ import { bootstrapApplication } from '@angular/platform-browser';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { provideRouter, RouterOutlet, Router } from '@angular/router';
 import { AdminAgent } from './src/app/pages/admin-agent';
+import { OsStepUpModal } from './src/app/os/os-step-up-modal';
 import { OsOptionDropdown } from './src/app/os/os-option-dropdown';
 import { AgentService, AgentApiError } from './src/app/core/agent.service';
 import { AuthService } from './src/app/core/auth.service';
@@ -22,7 +23,7 @@ for(const key of ['label','value','options','disabled']) {
  OsOptionDropdown.ɵcmp.inputs={...OsOptionDropdown.ɵcmp.inputs,[key]:[key,1,null]};OsOptionDropdown.ɵcmp.declaredInputs={...OsOptionDropdown.ɵcmp.declaredInputs,[key]:key};
 }
 OsOptionDropdown.ɵcmp.outputs={...OsOptionDropdown.ɵcmp.outputs,valueChange:'valueChange'};
-class Root {} Component({selector:'qa-root',imports:[RouterOutlet],template:'<main style="padding:1rem"><router-outlet /></main>'})(Root);
+class Root {} Component({selector:'qa-root',imports:[RouterOutlet,OsStepUpModal],template:'<main style="padding:1rem"><router-outlet /><os-step-up-modal /></main>'})(Root);
 class Exit {} Component({selector:'qa-exit',template:'<p>Fixture exit</p>'})(Exit);
 const qa=window.qa={calls:[],seq:0,revision:1,failSave:false,delaySave:false,delayVerify:false,verifyFails:false,permissionDenied:false,forceMfa:false,hasFactor:true,factorFails:false,routeApplied:0,assurance:signal('aal2'),subject:signal('fixture-admin')};
 const mfaError=()=>new AgentApiError(403,'this agent administration action requires MFA assurance aal2','mfa-required');
@@ -44,9 +45,9 @@ bootstrapApplication(Root,{providers:[provideNoopAnimations(),provideRouter([{pa
  fs.mkdirSync(artifacts,{recursive:true});
  const bundle=await build({stdin:{contents:entry,resolveDir:root,loader:'ts'},bundle:true,write:false,format:'iife',platform:'browser',target:'es2022',tsconfig:path.join(root,'tsconfig.json'),logLevel:'silent'});
  const browser=await chromium.launch({headless:true,...(process.env.RCC_CHROME_EXECUTABLE?{executablePath:process.env.RCC_CHROME_EXECUTABLE}:{})});
- let count=0;const pass=name=>{count++;console.log('PASS:',name);};
+ let qaPage;let count=0;const pass=name=>{count++;console.log('PASS:',name);};
  try {
-  const page=await browser.newPage({viewport:{width:1440,height:1300}});page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const page=await browser.newPage({viewport:{width:1440,height:1300}});qaPage=page;page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('http://rcc-qa.local/**',r=>r.fulfill({contentType:'text/html',body:'<html><head><base href="/"></head><body><qa-root></qa-root></body></html>'}));
   await page.goto('http://rcc-qa.local/agent/llm');
   const css=fs.readdirSync(path.join(root,'dist/opensphere-console/browser')).find(f=>/^styles-.*\.css$/.test(f));await page.addStyleTag({path:path.join(root,'dist/opensphere-console/browser',css)});await page.addScriptTag({content:bundle.outputFiles[0].text});
@@ -129,5 +130,8 @@ bootstrapApplication(Root,{providers:[provideNoopAnimations(),provideRouter([{pa
   await page.getByRole('button',{name:'용도 연결 저장',exact:true}).click();await authModal.locator('input[name="step-up-code"]').waitFor();await page.evaluate(()=>window.qa.router.navigateByUrl('/fixture-exit'));await authModal.waitFor({state:'hidden'});await page.evaluate(()=>window.qa.assurance.set('aal2'));assert.equal(await routeWrites(),baseline+1);await page.evaluate(()=>window.qa.router.navigateByUrl('/agent/llm'));await page.getByRole('region',{name:'용도별 키 연결'}).waitFor();pass('navigation destroys the pending write; later auth cannot resume it');
   await page.evaluate(()=>window.qa.forceMfa=true);const retryStart=await page.evaluate(()=>window.qa.calls.filter(c=>c.type==='routes').length);await page.getByRole('button',{name:'용도 연결 저장',exact:true}).click();await authModal.locator('input[name="step-up-code"]').waitFor();await authModal.locator('input[name="step-up-code"]').fill('654321');await authModal.getByRole('button',{name:'인증',exact:true}).click();await authModal.waitFor({state:'hidden'});await page.getByText('서버가 추가 인증 상태를 확인하지 못했습니다.',{exact:false}).waitFor();assert.equal(await page.evaluate(()=>window.qa.calls.filter(c=>c.type==='routes').length),retryStart+2);assert.equal(await routeWrites(),baseline+1);pass('a repeated server denial stops after one retry instead of looping or claiming success');
   assert.deepEqual(errors,[]);console.log('Browser cases passed:',count);
+ } catch(error) {
+  if(qaPage){fs.writeFileSync(path.join(artifacts,'failure-dom.html'),await qaPage.content());fs.writeFileSync(path.join(artifacts,'failure-state.json'),JSON.stringify(await qaPage.evaluate(()=>({assurance:window.qa.assurance(),subject:window.qa.subject(),hasFactor:window.qa.hasFactor,calls:window.qa.calls.map(c=>({type:c.type,label:c.body?.label}))})),null,2));await qaPage.screenshot({path:path.join(artifacts,'failure.png'),fullPage:true});}
+  throw error;
  } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

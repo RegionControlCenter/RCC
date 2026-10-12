@@ -1,6 +1,11 @@
 'use strict';
 const llmProfiles = require('./agent-llm-profiles');
 const { evaluateDecision, boundedJson } = require('./agent-llm-consumers');
+const routePolicy = require('./agent-route-policy');
+const { ROUTING_TOOL_IDS } = require('./agent-route-catalog');
+const { createRouteStore } = require('./agent-route-state');
+const { createRouteEngine } = require('./agent-route-engine');
+const { validateRoutingModel, SUITE_DIGEST, connectionDigest } = require('./agent-route-validation');
 
 // /api/agent/* — the RCC AI agent surface of the Console Backend.
 //
@@ -18,7 +23,7 @@ const { randomUUID, createHash } = require('node:crypto');
 const { Readable } = require('node:stream');
 const agentOpenClaw = require('./agent-openclaw');
 const {createCommandControl,IDS}=require('../os-shell/commands');
-const {createTools}=require('../rcc-ops-mcp/tools');
+const {createTools,redact}=require('../rcc-ops-mcp/tools');
 const {createK8sGet}=require('../os-shell/k8s-reader');
 const { loadSkillPack } = require('./agent-skills');
 const {
@@ -59,7 +64,7 @@ const MAX_MESSAGE_CHARS = 8000;
 const LEGACY_HISTORY_MESSAGES = 500;
 const STATE_LLM_KEY_MISSING = 'llm-key-missing';
 const LLM_KEY_MISSING_LABEL = 'LLM 키 미설정';
-const SYSTEM_TOOL_IDS = Object.freeze(AGENT_TOOL_IDS.filter((id) => !['propose_change','node_config_request','node_config_status','host_journal_request','request_status','host_metrics','manual_search','manual_read','deployment_restart_request'].includes(id)));
+const SYSTEM_TOOL_IDS = Object.freeze(AGENT_TOOL_IDS.filter((id) => !['propose_change','node_config_request','node_config_status','host_journal_request','request_status','host_metrics','manual_search','manual_read','deployment_restart_request',...ROUTING_TOOL_IDS].includes(id)));
 const SYSTEM_REPORT_STATUSES = Object.freeze(['ok', 'warn', 'critical', 'failed']);
 const SYSTEM_CHECK_PROMPT = [
   '[RCC 시스템 점검] 예약된 읽기 전용 헬스체크입니다.',
@@ -528,7 +533,7 @@ function createAgentApi({
       utilityLlm: llmProfiles.resolveRole(policy, 'utility'),
       mcpUrl: settings.mcpUrl,
       // The system agent never proposes changes.
-      enabledTools: (isSystem ? pub.enabledTools.filter((id) => SYSTEM_TOOL_IDS.includes(id)) : pub.enabledTools).filter(id => !['coding_task', 'decision_evaluate'].includes(id) || Boolean(llmProfiles.resolveRole(policy, id === 'coding_task' ? 'coding' : 'judgment'))),
+      enabledTools: routePolicy.enabledTools(policy, actor, (isSystem ? pub.enabledTools.filter((id) => SYSTEM_TOOL_IDS.includes(id)) : pub.enabledTools.filter(id => !ROUTING_TOOL_IDS.includes(id)))).filter(id => !['coding_task', 'decision_evaluate'].includes(id) || Boolean(llmProfiles.resolveRole(policy, id === 'coding_task' ? 'coding' : 'judgment'))),
       skills,
       controlUi: controlUiFor(isSystem),
       sessionPruneAfter: `${retentionDays}d`,
@@ -596,7 +601,7 @@ function createAgentApi({
     const hash = userHash(actor.sub);
     if (turns.has(hash)) throw httpError(409, 'another agent turn is already in progress for this user');
 
-    const turn = { hash, actor, authReq: req, modelPolicy: policy, modelCalls: 0, sessionId: null, messageId: null, res: null, evidence: 0, proposals: 0 };
+    const turn = { hash, actor, authReq: req, modelPolicy: policy, modelCalls: 0, sessionId: null, messageId: null, res: null, evidence: 0, proposals: 0, routingUserRequest: redact(message).slice(0, 2500), routingRequestTruncated: message.length > 2500 };
     turns.set(hash, turn);
     const started = now();
     const requestId = req.headers['x-os-idempotency-key'] || randomUUID();
@@ -769,7 +774,7 @@ function createAgentApi({
       need(fresh,PERM_USE);context.actor=fresh;
       if(context.turn)context.turn.actor=fresh;
     },
-    read:(tool,args,context)=>{if(['request_status','host_metrics','manual_search','manual_read'].includes(tool)){if(!productEvidence)throw httpError(503,'product evidence unavailable');return productEvidence.run(tool,args,context);}if(tool==='node_config_status'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');return nodeControl.status(context,args);}return shellReadImpl?shellReadImpl(tool,args):shellTools.run(tool,args);},
+    read:async(tool,args,context)=>{let result;if(['request_status','host_metrics','manual_search','manual_read'].includes(tool)){if(!productEvidence)throw httpError(503,'product evidence unavailable');result=await productEvidence.run(tool,args,context);}else if(tool==='node_config_status'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');result=await nodeControl.status(context,args);}else result=await(shellReadImpl?shellReadImpl(tool,args):shellTools.run(tool,args));if(context.routeOwned)context.routeRaw=result;return result;},
     validateProposal:async(args,def,context)=>{if(def.tool==='deployment_restart_request')return restartBody(args);if(def.tool==='host_journal_request'){if(!nodeControl)throw httpError(503,'node control unavailable');return nodeControl.admitJournal(context,args);}if(def.tool==='node_config_request'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');return nodeControl.admit(context,args);}return validateProposal(args,settings.deniedNamespaces);},
     propose:async(context,args,requestId,def)=>{if(def.tool==='deployment_restart_request'){const body=await restartBody(args);return submitProposal(context.turn||{actor:context.actor,sessionId:null,messageId:null,proposals:0},body,requestId);}
  if(def.tool==='host_journal_request')return nodeControl.requestJournal(context,args);
@@ -790,8 +795,109 @@ function createAgentApi({
   });
   function shellContext(actor,req,turn){return {actor,req:turn?.authReq||req,turn,system:actor===SYSTEM_ACTOR};}
 
+  const routeStore = createRouteStore({ restRequest, now });
+  async function authorizeRoute(context, proposal) {
+    if (context.system || context.actor === SYSTEM_ACTOR) throw httpError(403, 'system agent does not use personal routing');
+    if (context.turn?.controller?.signal.aborted) throw httpError(409, 'routing turn stopped');
+    const fresh = await verifyAuthed(context.req || context.turn?.authReq);
+    if (fresh.sub !== context.actor.sub) throw httpError(403, 'routing user changed');
+    need(fresh, PERM_USE);
+    if (proposal) requireStepUp(fresh);
+    context.actor = fresh;
+    if (context.turn) context.turn.actor = fresh;
+  }
+  const routing = createRouteEngine({ store: routeStore, loadPolicy, authorize: authorizeRoute, now,
+    judge: async (context, input) => runModelTask(context.turn, { tool: 'decision_evaluate', arguments: input }, await loadPolicy()),
+    observe: async (context, tool, args) => {
+      const c = { ...context, routeOwned: true };
+      const receipt = await shell.execute(c, { command: IDS[tool], arguments: args, requestId: randomUUID() });
+      return { receipt, raw: c.routeRaw?.text };
+    },
+    execute: async (context, tool, args, requestId) => {
+      const c = { ...context, routeOwned: true };
+      const receipt = await shell.execute(c, { command: IDS[tool], arguments: args, requestId });
+      return { receipt, raw: c.routeRaw?.text };
+    },
+    audit: (context, action, target, result, detail) => audit(context.actor, action, target, result, detail),
+  });
+  async function runRouting(turn, body) {
+    if (!ROUTING_TOOL_IDS.includes(body.tool)) throw httpError(400, 'unknown routing tool');
+    const context = shellContext(turn.actor, null, turn), args = body.arguments || {};
+    if (body.tool === 'route_catalog') { routePolicy.object(args, [], 'routing catalog'); return routing.catalog(context); }
+    if (body.tool === 'route_evaluate') return routing.evaluate(context, args);
+    if (body.tool === 'route_dispatch') return routing.dispatch(context, args);
+    routePolicy.object(args, ['runId'], 'routing status'); return routing.status(context, args.runId);
+  }
+  async function routingView(actor) {
+    need(actor, PERM_ADMIN);
+    const [config, versions, policy] = await Promise.all([routeStore.config(), routeStore.versions(), loadPolicy()]);
+    return { installed: Boolean(config), config, versions, draft: routePolicy.DEFAULT_POLICY, modes: routePolicy.MODES, judgmentConfigured: Boolean(llmProfiles.resolveRole(policy, 'judgment')), currentSubject: actor.sub };
+  }
+  async function publishRouting(actor, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    const spec = routePolicy.validatePolicy(body);
+    const version = await routeStore.publish(spec, routePolicy.digest(spec), actor.sub);
+    await audit(actor, 'agent.routing.publish', version.id, 'ok', { digest: version.content_digest });
+    return version;
+  }
+  async function activateRouting(actor, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    routePolicy.object(body, ['mode', 'versionId', 'scope', 'revision'], 'routing activation');
+    if (!routePolicy.MODES.includes(body.mode) || !['me','all'].includes(body.scope) || !Number.isSafeInteger(body.revision) || body.revision < 0) throw httpError(400, 'invalid routing activation');
+    if (body.mode !== 'off') {
+      const policy = await loadPolicy(), profile = llmProfiles.resolveRole(policy, 'judgment');
+      if (!profile || !publicPolicy(policy).enabledTools.includes('decision_evaluate')) throw httpError(409, 'enable and configure the judgment role before routing');
+      llmProfiles.validateProfile(profile, settings.allowedHosts, llmProfiles.approvedCustomEndpoints(policy, settings.customEndpoints));
+      const version = await routeStore.version(body.versionId);
+      if (!version || routePolicy.digest(routePolicy.validatePolicy(version.spec)) !== version.content_digest) throw httpError(409, 'routing version missing or invalid');
+      if (body.mode.startsWith('enforce')) {
+        const proof = (await routeStore.config())?.validations?.[version.id];
+        if (proof?.passed !== true || proof.suiteDigest !== SUITE_DIGEST || proof.versionId !== version.id || proof.profileId !== profile.id || proof.fingerprint !== (profile.fingerprint || null) || proof.profileDigest !== connectionDigest(profile)) throw httpError(409, 'validate this policy version and judgment connection before enforcement', { reason: 'routing-validation-required' });
+      }
+    }
+    const result = await routeStore.activate({ p_actor: actor.sub, p_mode: body.mode, p_users: body.scope === 'me' ? [actor.sub] : [], p_version: body.versionId || null, p_revision: body.revision });
+    await audit(actor, 'agent.routing.activate', body.versionId || 'off', 'ok', { mode: body.mode, scope: body.scope });
+    return result;
+  }
+  async function verifyRoutingVersion(actor, req, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    routePolicy.object(body, ['versionId'], 'routing validation request');
+    const version = await routeStore.version(body.versionId), policy = await loadPolicy(), profile = llmProfiles.resolveRole(policy, 'judgment');
+    if (!version || !profile || !publicPolicy(policy).enabledTools.includes('decision_evaluate')) throw httpError(409, 'published policy and enabled judgment connection required');
+    const spec = routePolicy.validatePolicy(version.spec);
+    if (routePolicy.digest(spec) !== version.content_digest) throw httpError(409, 'routing policy integrity mismatch');
+    llmProfiles.validateProfile(profile, settings.allowedHosts, llmProfiles.approvedCustomEndpoints(policy, settings.customEndpoints));
+    if (spec.minConfidence !== null && profile.api !== 'typesafe-systemone') throw httpError(400, 'Jev probability thresholds cannot be applied to a generic judgment model');
+    const summary = await validateRoutingModel({ spec, evaluate: input => evaluateDecision({ profile, input, withCredential: runtime.withLlmCredential, fetchImpl, signal: AbortSignal.timeout(120000) }) });
+    const fresh = await verifyAuthed(req);
+    if (fresh.sub !== actor.sub) throw httpError(403, 'routing validation user changed');
+    need(fresh, PERM_ADMIN); requireStepUp(fresh);
+    const latest = llmProfiles.resolveRole(await loadPolicy(), 'judgment');
+    if (!latest || connectionDigest(latest) !== connectionDigest(profile)) throw httpError(409, 'judgment connection changed during validation');
+    const proof = { ...summary, versionId: version.id, profileId: profile.id, fingerprint: profile.fingerprint || null, profileDigest: connectionDigest(profile), checkedAt: new Date(now()).toISOString(), requestedModel: profile.model };
+    await routeStore.markValidated({ p_actor: actor.sub, p_version: version.id, p_summary: proof });
+    await audit(actor, 'agent.routing.validate', version.id, proof.passed ? 'ok' : 'failed', { cases: proof.cases, passedCases: proof.passedCases, actualModel: proof.actualModel, suiteDigest: proof.suiteDigest });
+    return proof;
+  }
+  async function resumeRouting(actor, req, runId, body) {
+    need(actor, PERM_USE); requireStepUp(actor);
+    routePolicy.object(body, ['decisionId', 'stepId'], 'routing resume');
+    const run = await routeStore.run(actor.sub, runId);
+    if (!run || !run.session_id) throw httpError(404, 'routing request not found');
+    await ownSession(actor.sub, run.session_id);
+    const liveTurn = turns.get(userHash(actor.sub));
+    if (liveTurn?.requestId === run.turn_id && liveTurn.controller?.signal.aborted) throw httpError(409, 'the original user turn was explicitly stopped');
+    const original = await restRequest('agent_turn', { query: `user_id=eq.${actor.sub}&id=eq.${run.turn_id}&select=status` });
+    if (original?.[0]?.status === 'aborted') throw httpError(409, 'the original user turn was explicitly stopped');
+    const step = await routeStore.step(actor.sub, body.stepId);
+    if (!step || step.run_id !== run.id || step.state !== 'awaiting_auth') throw httpError(409, 'only an unperformed authentication-waiting step can resume');
+    // New authenticated request, never the token captured by the original chat turn.
+    const turn = { actor, authReq: req, sessionId: run.session_id, messageId: run.message_id, requestId: run.turn_id, proposals: 0, evidence: 0, controller: new AbortController() };
+    return routing.dispatch(shellContext(actor, req, turn), body);
+  }
+
   // ── internal endpoints (rcc-ops-mcp -> backend, HMAC signed) ───────────────
-  async function runModelTask(turn, body) {
+  async function runModelTask(turn, body, trustedModelPolicy = null) {
     if (!['coding_task', 'decision_evaluate'].includes(body.tool)) throw httpError(400, 'unknown model task');
     if (turn.controller?.signal.aborted) throw httpError(409, 'agent turn is stopped');
     if (turn.actor !== SYSTEM_ACTOR) {
@@ -799,7 +905,7 @@ function createAgentApi({
       if (fresh.sub !== turn.actor.sub) throw httpError(403, 'model task user changed');
       need(fresh, PERM_USE);
     }
-    const policy = turn.modelPolicy || await loadPolicy();
+    const policy = trustedModelPolicy || turn.modelPolicy || await loadPolicy();
     if (!publicPolicy(policy).enabledTools.includes(body.tool)) throw httpError(403, 'model task is disabled');
     const purpose = body.tool === 'coding_task' ? 'coding' : 'judgment';
     const profile = llmProfiles.resolveRole(policy, purpose);
@@ -821,7 +927,7 @@ function createAgentApi({
         if (fresh.sub !== turn.actor.sub) throw httpError(403, 'model task user changed');
         need(fresh, PERM_USE);
       }
-      const result = { schema: 'polyon.agent.model-task/v1', purpose, profileId: profile.id, provider: profile.provider, model: profile.model, ...answer, applied: false, approved: false };
+      const result = { schema: 'polyon.agent.model-task/v1', purpose, profileId: profile.id, provider: profile.provider, requestedModel: profile.model, model: profile.model, ...answer, applied: false, approved: false };
       await recordEvidence(turn, { tool: body.tool, arguments: { purpose, profileId: profile.id }, ok: true, resultDigest: `sha256:${sha256(JSON.stringify(result))}`, summary: `${purpose}: ${profile.provider}/${profile.model}; model output only, no changes or approvals` });
       await audit(turn.actor === SYSTEM_ACTOR ? null : turn.actor, 'agent.model_task', profile.id, 'ok', { purpose, provider: profile.provider, model: profile.model, usage: answer.usage || null }, 'agent');
       return result;
@@ -853,7 +959,10 @@ function createAgentApi({
     }
     try {
       if (url.pathname === `${INTERNAL_PREFIX}/model-task`) return send(res, 200, await runModelTask(turn, body)), true;
+      if (url.pathname === `${INTERNAL_PREFIX}/routing`) return send(res, 200, await runRouting(turn, body)), true;
       if (url.pathname === `${INTERNAL_PREFIX}/commands`) {
+        const definition = Object.entries(IDS).find(([, id]) => id === body.command);
+        await routing.admitLegacy(shellContext(turn.actor, null, turn), definition?.[0]);
         const result=await shell.execute(shellContext(turn.actor,null,turn),body);
         return send(res,200,result),true;
       }
@@ -1015,6 +1124,7 @@ function createAgentApi({
     need(actor, PERM_ADMIN); requireStepUp(actor);
     const enabled = Array.isArray(body.enabled) ? [...new Set(body.enabled.map(String))] : null;
     if (!enabled || enabled.some((id) => !AGENT_TOOL_IDS.includes(id))) throw httpError(400, `enabled must be a subset of ${AGENT_TOOL_IDS.join(', ')}`);
+    if (enabled.some(id => ROUTING_TOOL_IDS.includes(id))) throw httpError(400, 'routing control tools are managed by the routing policy, not individual tool switches');
     const saved = publicPolicy(await patchPolicy(actor, { enabled_tools: enabled }));
     await audit(actor, 'agent.tools.update', 'agent_policy', 'ok', { enabled });
     return toolsView(saved);
@@ -1022,7 +1132,7 @@ function createAgentApi({
 
   function toolsView(policy) {
     return {
-      tools: AGENT_TOOL_CATALOG.map((tool) => ({ ...tool, enabled: policy.enabledTools.includes(tool.id) })),
+      tools: AGENT_TOOL_CATALOG.filter(tool => !ROUTING_TOOL_IDS.includes(tool.id)).map((tool) => ({ ...tool, enabled: policy.enabledTools.includes(tool.id) })),
       deniedAlways: ['exec', 'shell', 'process', 'fs', 'browser', 'web', 'cron', 'message', 'node-agent', 'kubernetes write'],
     };
   }
@@ -1204,7 +1314,15 @@ function createAgentApi({
       restRequest('agent_proposal', { query: `select=id,message_id,title,operation,kind,namespace,name,status,change_request_id,pull_url,pull_number,error,created_at&${own}&order=created_at.asc` }),
       restRequest('agent_turn', { query: `select=id,message_id,status,created_at,updated_at&${own}&order=created_at.asc` }),
     ]);
-    return { session, messages, evidence: toolCalls, proposals, executions };
+    const policy = await loadPolicy();
+    const runs = Number(policy.routing_revision || 0) > 0 ? await routeStore.sessionRuns(actor.sub, session.id) : [];
+    const routingHistory = await Promise.all(runs.map(async run => {
+      const [decisions, steps] = await Promise.all([routeStore.decisions(actor.sub, run.id), routeStore.steps(actor.sub, run.id)]);
+      return { schema: 'r2d2.routing.result/v1', runId: run.id, messageId: run.message_id, versionId: run.version_id, mode: run.mode, state: run.state, applied: false, approved: false,
+        decisions: decisions.map(d => ({ id: d.id, choice: d.choice, confidence: d.confidence, model: d.model, expires_at: d.expires_at })),
+        steps: steps.map(s => ({ id: s.id, decision_id: s.decision_id, command: s.command, state: s.state, request_id: s.request_id, result: s.result ? { state: s.result.state } : null })) };
+    }));
+    return { session, messages, evidence: toolCalls, proposals, executions, routing: routingHistory };
   }
 
   async function deleteSession(actor, id) {
@@ -1566,6 +1684,7 @@ function createAgentApi({
   async function purge(actor) {
     await drainNativeCleanup();
     const rows = await restRequest('rpc/agent_purge_expired', { method: 'POST', body: {} });
+    if (Number((await loadPolicy()).routing_revision || 0) > 0) await restRequest('rpc/agent_route_purge', { method: 'POST', body: {} });
     await drainNativeCleanup();
     const result = Array.isArray(rows) ? rows[0] : rows;
     if (actor) await audit(actor, 'agent.retention.purge-now', 'console.agent_session', 'ok', { result });
@@ -1684,6 +1803,14 @@ function createAgentApi({
         return send(res, 200, { stopped: turn?.sessionId === body.sessionId }), true;
       }
       if (p === `${ROUTE_PREFIX}/chat` && m === 'POST') return (await chat(req, res, actor)), true;
+      if (p === `${ROUTE_PREFIX}/admin/routing` && m === 'GET') return send(res, 200, await routingView(actor)), true;
+      if (p === `${ROUTE_PREFIX}/admin/routing/versions` && m === 'POST') return send(res, 201, await publishRouting(actor, await readJson(req))), true;
+      if (p === `${ROUTE_PREFIX}/admin/routing/activate` && m === 'POST') return send(res, 200, await activateRouting(actor, await readJson(req))), true;
+      if (p === `${ROUTE_PREFIX}/admin/routing/validate` && m === 'POST') return send(res, 200, await verifyRoutingVersion(actor, req, await readJson(req))), true;
+      const routeResume = p.match(/^\/api\/agent\/routes\/([0-9a-fA-F-]{36})\/resume$/);
+      if (routeResume && m === 'POST') return send(res, 200, await resumeRouting(actor, req, routeResume[1], await readJson(req))), true;
+      const routeStatus = p.match(/^\/api\/agent\/routes\/([0-9a-fA-F-]{36})$/);
+      if (routeStatus && m === 'GET') return send(res, 200, await routing.status(shellContext(actor, req, null), routeStatus[1])), true;
       if (p === `${ROUTE_PREFIX}/runtime` && m === 'GET') {
         need(actor, PERM_USE);
         return send(res, 200, await runtime.status(userHash(actor.sub))), true;

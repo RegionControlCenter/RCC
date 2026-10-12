@@ -17,6 +17,7 @@ export interface AgentNavItem { label: string; route: string; section: 'OpenClaw
 const RCC_ITEMS: ReadonlyArray<{ label: string; route: string }> = [
   { label: '개요', route: '/agent/overview' },
   { label: 'LLM · API 키', route: '/agent/llm' },
+  { label: '판단 · 업무 경로', route: '/agent/routing' },
   { label: '게이트웨이(사용자별)', route: '/agent/gateways' },
   { label: '시스템 에이전트', route: '/agent/system' },
   { label: '스킬 · 도구', route: '/agent/skills' },

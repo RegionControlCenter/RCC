@@ -120,6 +120,7 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/admin-openclaw-console').then((module) => module.AdminOpenClawConsole),
       },
       // RCC 관리 화면: 같은 컴포넌트가 data.section으로 그린다.
+      { path: 'routing', loadComponent: () => import('./pages/agent-routing').then(module => module.AgentRouting) },
       ...AGENT_ADMIN_SECTIONS.map((section) => ({
         path: section,
         loadComponent: () => import('./pages/admin-agent').then((module) => module.AdminAgent),

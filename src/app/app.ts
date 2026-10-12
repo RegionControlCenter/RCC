@@ -3,10 +3,11 @@ import { OsShell } from './os/os-shell';
 import { AuthService } from './core/auth.service';
 import { InitialSetup } from './pages/initial-setup';
 import { LoginPage } from './pages/login';
+import { OsStepUpModal } from './os/os-step-up-modal';
 
 @Component({
   selector: 'app-root',
-  imports: [OsShell, InitialSetup, LoginPage],
+  imports: [OsShell, InitialSetup, LoginPage, OsStepUpModal],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     @if (auth.setupRequired()) {
@@ -22,6 +23,7 @@ import { LoginPage } from './pages/login';
       </main>
     } @else {
       <os-shell />
+      <os-step-up-modal />
     }
   `,
   styles: [`

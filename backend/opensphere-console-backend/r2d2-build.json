@@ -3,16 +3,16 @@
   "name": "R2D2(22)",
   "packageName": "polyon-region-control-center",
   "packageVersion": "0.1.0",
-  "id": "r2d2-20261012-openclaw10.1-r3",
-  "builtAt": "2026-10-12T07:55:25.774Z",
-  "sourceCommit": "467e9f6a7abe0ef443b9d54ad7f45978c495e62f",
+  "id": "r2d2-20261013-jev-routing-r3",
+  "builtAt": "2026-10-12T18:41:23.675Z",
+  "sourceCommit": "91da2fd9dfeb3c633f24d1509c0377109fc425e2",
   "modified": true,
-  "sourceDigest": "3a78d8e5eb318567200ea079985d37b8ea61b2ad0b361560cb694e286e211d60",
+  "sourceDigest": "93ab09f76a0c48f3fbca40b85ccda07094490b0a87ee0f89db4f91bf229ab702",
   "upstream": {
     "version": "2026.10.2",
     "url": "https://github.com/openclaw/openclaw/releases/tag/v2026.10.2",
     "publishedAt": "2026-10-12T05:34:44Z",
-    "checkedAt": "2026-10-12T07:27:52.318Z",
+    "checkedAt": "2026-10-12T18:18:38.903Z",
     "source": "official-github-release-api"
   }
 }

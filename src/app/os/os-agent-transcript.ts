@@ -59,6 +59,20 @@ import { AgentChatStore, ChatTurn } from '../core/agent-chat.store';
               <div class="ta-text">응답을 완료하지 못했습니다.</div>
             }
 
+            @for (r of turn.routing || []; track r.runId) {
+              <details class="ta-evidence" [open]="r.state === 'awaiting_auth' || r.state === 'unknown'">
+                <summary>업무 경로 · {{ routeState(r.state) }} @if (r.mode === 'shadow') { <span class="label label-info">비교 검증 · 추가 수행 없음</span> }</summary>
+                <div class="ta-sum"><p>정책 {{ r.versionId.slice(0,8) }}</p>
+                  @for (d of r.decisions; track d.id) { <p>선택: {{ routeChoice(d.choice) }} · 판단 모델 {{ d.model || '미확인' }} @if (d.confidence !== null) { <span>· 신뢰도 {{ d.confidence }}</span> }</p> }
+                  @for (s of r.steps; track s.id) { <p>{{ s.command }} · {{ routeState(s.state) }}</p>
+                    @if (s.state === 'awaiting_auth') { <button class="btn btn-sm btn-primary" [disabled]="store.routeResuming()" (click)="store.resumeRoute({runId:r.runId,decisionId:s.decision_id,stepId:s.id,messageId:r.messageId})">추가 인증 후 이어가기</button> }
+                  }
+                  @if (r.state === 'unknown') { <p>결과가 불명확합니다. 원래 요청 기록을 확인하며 자동 재실행하지 않습니다.</p> }
+                  @if (r.state === 'proposed') { <p>변경안 준비 완료. 실제 적용은 별도의 명시적 승인 후 진행합니다.</p> }
+                </div>
+              </details>
+            }
+
             @for (p of turn.proposals; track p.id) {
               <div class="ta-proposal">
                 <div class="ta-proposal-h">
@@ -150,6 +164,8 @@ import { AgentChatStore, ChatTurn } from '../core/agent-chat.store';
 `],
 })
 export class OsAgentTranscript {
+  routeState(state: string): string { return ({ evaluating:'판단 중', shadow:'비교 검증', ready:'수행 단계 준비', pending:'수행 대기', running:'수행 중', recorded:'결과 기록됨', clarify:'추가 확인 필요', hold:'판단 보류', awaiting_auth:'추가 인증 대기', observed:'관측 완료', proposed:'변경안 준비 완료', failed:'실패', unknown:'결과 불명', cancelled:'취소' } as Record<string,string>)[state] || state; }
+  routeChoice(choice: string): string { return ({ 'knowledge.search':'문서 검색', 'workload.diagnose':'장애 진단', 'change.prepare':'변경안 준비', clarify:'추가 확인', hold:'판단 보류' } as Record<string,string>)[choice] || choice; }
   readonly store = inject(AgentChatStore);
   readonly emptyText = input('클러스터 상태를 물어보세요. 에이전트는 읽기 전용 도구로 근거를 수집하고, 변경이 필요하면 Gitea PR로 제안만 합니다.');
   /** true면 완료된 근거를 접어서 보여 준다(헤더 패널). */

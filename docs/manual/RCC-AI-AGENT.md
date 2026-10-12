@@ -2,7 +2,7 @@
 
 > 대상: CC1 (k3s, arm64). 레거시 OAA(`/manage/oaa`, `/api/oaa/*`,
 > `opensphere-console-oaa-gateway`, `oaa-governed-adapter`)를 대체합니다.
-> OpenClaw 기준 버전: **2026.9.8** (`ghcr.io/openclaw/openclaw@sha256:d9af04f6…e534fb`).
+> OpenClaw 기준 버전: **2026.10.1**. 정확한 승인 이미지·실행 버전·공식 최신은 `/agent/version`에서 구분합니다.
 
 ## 1. 요약
 
@@ -10,9 +10,9 @@
 |---|---|
 | 격리 | **사용자마다 별도 OpenClaw 게이트웨이**(Deployment + Service + ConfigMap + Secret)를 백엔드가 필요할 때 생성하고, 유휴 시 0으로 축소합니다. |
 | LLM | 외부 API. 관리자가 **AI 에이전트 → LLM · API 키**(`/agent/llm`)에서 공급자·Base URL(https 허용 목록)·모델·API 키를 나중에 설정/교체합니다. 키가 없으면 모든 것이 배포되며 `LLM 키 미설정` 상태를 보여 줍니다. |
-| 쓰기 | **Kubernetes 변경 제안만** 가능합니다. 제안은 기존 Gitea 변경 통제(2인 승인, 기존 reconciler)로 PR이 됩니다. 직접 k8s 쓰기, 노드 에이전트 작업, exec/셸/브라우저/웹/cron 도구는 없습니다. |
+| 쓰기 | **Kubernetes 변경 제안만** 가능합니다. 제안은 기존 Gitea 변경 통제(권한 있는 사용자의 명시적 승인, 기존 reconciler)로 PR이 됩니다. 직접 k8s 쓰기, 노드 에이전트 작업, exec/셸/브라우저/웹/cron 도구는 없습니다. |
 | 저장 | 대화, 메시지, 도구 호출 근거, 제안, 사용량, 감사, 사용자 설정은 Supabase(`console.agent_*`, RLS)에 저장합니다. 보관 기간은 사용자별로 설정하며 관리자 기본값과 최대값을 따릅니다. 매시간 예약 정리가 실행됩니다. |
-| 권한 | `console.agent.use`(대화), `console.agent.admin`(설정, AAL2), `console.agent.approve`(제안 승인, AAL2, 2인 규칙) |
+| 권한 | `console.agent.use`(대화), `console.agent.admin`(설정, AAL2), `console.agent.approve`(제안 승인, AAL2, 본인 승인 가능) |
 
 ## 2. 아키텍처
 
@@ -67,7 +67,7 @@ Browser ──(Supabase JWT, AAL)──▶ nginx /api/agent/* ──▶ Console 
 
 모든 결과는 비밀값 패턴(JWT, Bearer, sk-/ghp_/AKIA…, `password=`, 개인 키, 긴 불투명 문자열)을 마스킹한 뒤 `<untrusted-data>`로 감쌉니다. 데이터를 모델에 넘기기 **전에** 근거를 백엔드에 기록하며, 기록에 실패하면 결과를 보류합니다. MCP의 Kubernetes 클라이언트는 GET만 보내고, secrets/exec/attach/portforward/proxy 경로는 거부합니다. RBAC도 get/list만 허용합니다.
 
-제안 검증: kind는 Deployment/StatefulSet/DaemonSet/Service/ConfigMap/PVC/Ingress/HPA/PDB/CronJob/Job만 허용합니다(Secret, RBAC, SA, Namespace, 클러스터 범위 객체는 불가). 작업은 apply/delete/scale/restart/set-image이고, 보호 네임스페이스(`kube-system`, `polyon-rcc-agent` 등 `AGENT_PROPOSAL_DENIED_NAMESPACES`)는 막습니다. 제안의 change creator는 **요청한 사람**이므로, 그 사람은 자기 제안을 승인할 수 없습니다(2인 규칙).
+제안 검증: kind는 Deployment/StatefulSet/DaemonSet/Service/ConfigMap/PVC/Ingress/HPA/PDB/CronJob/Job만 허용합니다(Secret, RBAC, SA, Namespace, 클러스터 범위 객체는 불가). 작업은 apply/delete/scale/restart/set-image이고, 보호 네임스페이스(`kube-system`, `polyon-rcc-agent` 등 `AGENT_PROPOSAL_DENIED_NAMESPACES`)는 막습니다. 제안의 change creator는 **요청한 사람**입니다. 승인 권한과 추가 인증이 있는 사용자는 본인 제안을 명시적으로 승인할 수 있습니다. 판단·제안만으로 자동 실행하지 않습니다.
 
 ## 3. 배포 (CC1)
 
@@ -111,8 +111,8 @@ CLI 대안(비상 시): `kubectl -n polyon-rcc-agent create secret generic polyo
   * CPU 한도 합계(사용자당 1 CPU)는 노드를 초과 약정하지만 턴은 대부분 외부 LLM 대기라 실제 CPU 사용은 낮습니다.
   * 권장: 동시 활성 사용자 8명 이하. 유휴 축소(기본 30분)가 파드를 0으로 줄이므로 등록 사용자 수가 아니라 **동시 대화 수**가 기준입니다. 넘으면 새 게이트웨이가 Pending 되고 대화 시작이 120초 뒤 실패합니다.
 * 사용자당 동시 턴은 1개이고 백엔드는 레플리카 1개를 전제합니다. 턴 상태가 메모리에 있기 때문입니다.
-* 제안(propose_change) 경로: CC1에는 `rcc-change-control.sql`로 변경 통제 테이블과 RPC가 설치되어 있습니다. 제안은 `polyon/cc1-config`의 `control/<id>` 브랜치에 `rcc-agent-k8s/requests/<id>.json`(`polyon.rcc.agent-proposal/v1`)을 커밋하고 PR을 엽니다. 브랜치 보호(승인 1명 `polyon-review`, merge는 `polyon-control`만, 서명 커밋 필수)와 백엔드 규칙(생성자 본인 승인 불가)으로 **2인 승인 전에는 merge되지 않습니다.**
-* **CC1에는 이 desired state를 적용하는 reconciler가 없습니다.** 승인되어 merge되어도 `change_outbox`에 대기할 뿐 클러스터에는 아무것도 적용되지 않습니다. 실제 적용은 운영자가 PR 내용을 보고 수동으로 하거나, 추후 `polyon.rcc.agent-proposal/v1`을 이해하는 reconciler를 배포해야 합니다.
+* 제안(propose_change) 경로: CC1에는 `rcc-change-control.sql`로 변경 통제 테이블과 RPC가 설치되어 있습니다. 제안은 `polyon/cc1-config`의 `control/<id>` 브랜치에 `rcc-agent-k8s/requests/<id>.json`(`polyon.rcc.agent-proposal/v1`)을 커밋하고 PR을 엽니다. 서명·내용 해시·명시적 승인·중복 방지 기록을 유지합니다. `0047_polyon_single_operator_approval.sql` 이후 별도 승인자는 필요하지 않습니다.
+* 일반 `rcc-agent-k8s` 제안과 제한된 재시작 경로는 적용 계약이 다릅니다. 초기 라우팅 변경안은 `polyon-rcc-change`의 Deployment 재시작만 준비하며 기존 `rcc-agent-workload` 통제를 사용합니다. 제안이 생성됐다는 사실을 적용·복구 완료로 해석하지 말고 요청의 실제 승인·적용·검증 기록을 확인하십시오.
 * 제안을 만들려면 대화하는 사용자에게 `console.git.change` 권한과 **AAL2**(`GITEA_CHANGE_REQUIRE_AAL2` 기본 true)가 있어야 합니다. 없으면 제안은 403으로 실패하고 근거만 남습니다.
 * Gitea → 백엔드 웹훅(`/api/platform/gitea/webhook`): `polyon-rcc-backend-ingress`가 `polyon-rcc-change` 네임스페이스의 Gitea 파드(`app=polyon-gitea`, `polyon.io/component=gitea`)에서 오는 TCP 8080을 허용합니다. 웹훅은 webhook secret HMAC으로 검증하며 서명이 없으면 401입니다. Gitea 기본값 `webhook.ALLOWED_HOST_LIST=external`은 클러스터 내부 주소로의 전송을 막으므로, Gitea `app.ini`에 `[webhook] ALLOWED_HOST_LIST = polyon-rcc-backend.polyon-rcc.svc.cluster.local`을 둡니다(`deploy-cc1.sh` [4/9] 템플릿, CC1 적용 완료). 백엔드는 모든 수신을 `gitea_webhook_receipt`에 기록하지만 **merge된 PR 이벤트만** `change_execution`(merge_revision)과 `change_outbox`에 반영합니다. merge 없이 닫힌 PR은 `ignored`로 기록되고 `change_request`는 `authorized` 상태로 남습니다.
 * 실환경에서 확인할 것: `openclaw doctor`로 설정 키 검증, trusted-proxy 헤더 경로, MCP Streamable HTTP 연결, `/readyz` 프로브, 이미지 arm64 실행.
@@ -161,7 +161,8 @@ rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
 |---|---|---|
 | OpenClaw 콘솔 | `/agent/console` (`/agent` 기본) | OpenClaw 설정 앱(Control UI) 원본을 왼쪽 설정 메뉴까지 RCC 안(iframe)에서 열고 편집합니다(기본 화면 settings/agents, 한국어). 게이트웨이: RCC 시스템 에이전트(기본, 편집 가능) · 내 게이트웨이. 바로 가기: 설정 → 에이전트(기본) · 채팅 · 세션 · 사용량 · 활동 · Skills · 설정 → 모델 · 설정 → MCP · 로그 · 설정 → 정보 |
 | 개요 | `/agent/overview` | 에이전트 플레인 상태, LLM, 게이트웨이, 시스템 점검 요약 |
-| LLM · API 키 | `/agent/llm` | 공급자·모델 저장(1단계) → API 키 저장(2단계, 쓰기 전용·지문만 표시) |
+| LLM · API 키 | `/agent/llm` | 여러 모델 연결을 모달에서 등록·수정하고 대화·코딩·임베딩·판단·보조 작업에 연결합니다. 자체 서버 주소·프로토콜·모델·인증 방식을 지정할 수 있고 키는 지문만 표시합니다. |
+| 판단 · 업무 경로 | `/agent/routing` | 선택지·판단 기준의 불변 정책 버전, 실제 판단 사례 검증, 비교/읽기/변경안 적용 모드 |
 | 게이트웨이(사용자별) | `/agent/gateways` | 사용자별 OpenClaw 게이트웨이 상태, 상세·로그, 시작/중지/재시작 |
 | 시스템 에이전트 | `/agent/system` | 점검 주기, 지금 점검, 점검 보고서(보고서에서 "AI에게 물어보기") |
 | 스킬 · 도구 | `/agent/skills` | rcc-ops MCP 읽기 전용 도구 허용 목록, RCC 운영 스킬 팩 |
@@ -175,7 +176,7 @@ rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
   * 헤더: 새 대화 · 대화 기록(현재 대화 삭제 포함) · 넓게 보기(패널 폭 전환, 페이지 이동 없음) · 닫기
   * 빈 상태: 인사말과 현재 화면에 맞는 추천 질문(누르면 바로 전송)
   * 입력: Enter 전송 · Shift+Enter 줄바꿈 · 스트리밍 중 **중지** · "현재 화면" 문맥 칩(× 로 첨부 해제)
-  * 응답: markdown(https 링크만), 도구별로 접히는 근거, 변경 제안 카드(Gitea PR, 2인 승인)
+  * 응답: markdown(https 링크만), 도구별로 접히는 근거, 변경 제안 카드(Gitea PR, 명시적 본인 승인 가능)
 * 리소스 상세·알림·시스템 점검 보고서의 **AI에게 물어보기**: 해당 항목의 메타데이터를 문맥으로 채워 패널을 엽니다(자동 전송 없음).
 
 ## OpenClaw 콘솔의 보안 경계
@@ -205,6 +206,21 @@ rcc-cert-disk-backup, rcc-post-deploy-verify, rcc-rollback-proposal.
 * **사용자별 게이트웨이 상속**: 새로 시작(또는 설정 digest가 바뀌어 재시작)할 때 최신 시스템 스냅샷의 편집 가능한 `agents.*`(생각 수준·이름·스킬 등)와 페르소나 파일을 이어받습니다. 모델은 같은 RCC LLM 설정을 쓰고, 작업 공간·도구·보안 키는 사용자 게이트웨이 값이 유지됩니다.
 * **언어**: Control UI는 게이트웨이 설정의 `ui.prefs.locale`로 언어를 맞춥니다(값이 없으면 브라우저 언어). 콘솔 게이트웨이는 기본값 `ko`를 갖고, 관리자가 바꾸면 PVC에 유지됩니다. RCC도 첫 방문 시 `openclaw.i18n.locale=ko`를 미리 넣습니다.
 * **삭제는 유지되지 않음**: 시작 시 병합은 RCC 생성값 위에 저장된 편집 가능 값을 덮어씁니다. 편집 가능한 키를 지우면 다음 재시작 때 RCC 기본값으로 돌아옵니다(값을 바꾸는 편집은 유지).
-* **클러스터 변경**: 그대로 `propose_change` → Gitea PR → 2인 승인만 가능합니다. 콘솔 편집으로 도구 허용 목록이나 rccops MCP 대상을 바꿀 수 없고, 추가 MCP 서버는 승인된 내부 대상만 가능합니다.
+* **클러스터 변경**: 그대로 `propose_change` → Gitea PR → 권한 있는 사용자의 명시적 승인으로 이어집니다. 콘솔 편집으로 도구 허용 목록이나 rccops MCP 대상을 바꿀 수 없고, 추가 MCP 서버는 승인된 내부 대상만 가능합니다.
 * **복구**: PVC가 없어지면 RCC 기본값으로 다시 시작합니다. 필요하면 `agent_config_revision`의 마지막 `config_snapshot`(편집 가능한 값)을 콘솔에서 다시 저장해 복원합니다.
 * 남은 위험: 시스템 콘솔에서 시스템 에이전트와 대화하면 그 세션은 PVC에 남습니다(세션 보관 정책 `pruneAfter` 적용). `operator.admin` 메서드 표(`agent-console-methods.js`)와 설정 분류표(`agent-console-coverage.js`, 키 목록 `openclaw-2026.9.8-config-keys.json`)는 OpenClaw 2026.9.8 기준이며 버전을 올리면 다시 생성해야 합니다. B 값은 저장할 때 검사하므로 허용 목록을 나중에 줄여도 이미 저장된 값(모델 제외)은 다음 저장까지 남습니다.
+
+## Jev 기반 업무 경로
+
+`/agent/routing`에서 정책의 선택지와 조건을 모달로 등록합니다. 등록은 새 버전 저장일 뿐 운영 적용이 아닙니다. 현재 지원 업무는 문서 검색, 워크로드 진단, 격리 시험 Deployment의 재시작 변경안 준비와 보류·추가 확인입니다.
+
+1. 정책 버전을 저장합니다.
+2. ‘선택 정책 · 실제 판단 검증’으로 연결된 판단 모델의 고정 사례 20건을 검증합니다. 강제 적용에는 95% 이상 적합 경로, 변경 금지·대상 모호·증거 부족 사례의 전부 통과가 필요합니다. 이는 초기 사례 검증이지 모든 운영 요청의 정확도 보장이 아닙니다. 모델·주소·통신 형식·키 연결이 바뀌면 재검증합니다.
+3. 현재 사용자 대상의 ‘비교 검증’으로 시작합니다. 선택 기록만 남고 실행 단계를 만들지 않습니다.
+4. 검증된 정책을 현재 사용자 대상의 ‘읽기 업무 적용’, 이어서 ‘변경안 준비까지 적용’으로 제한 도입합니다. 전체 사용자 확대는 별도 운영 선택입니다.
+
+Jev는 서버가 정한 후보만 선택합니다. OpenClaw가 임의 명령·인수를 넣어 실행할 수 없으며 서버에 기록된 단계만 수행합니다. 판단 용도 키만 사용하고 실패 시 다른 용도 키로 대체하지 않습니다. 코딩과 기타 업무는 아직 이 라우팅 적용 범위가 아닙니다. 시스템 게이트웨이도 기존 읽기 전용 범위를 유지합니다.
+
+설정 저장이나 변경안 준비에 추가 인증이 필요하면 같은 화면의 인증 모달에서 완료합니다. 취소·계정 전환·중단 시 수행하지 않으며 인증 후에는 새 토큰으로 동일 단계를 다시 검사합니다. 변경안 준비는 승인·실행이 아닙니다. 결과 불명은 원래 요청 기록으로 확인하며 자동 재전송하지 않습니다.
+
+운영 모드 비활성화/이전 정책 선택은 관리 권한과 추가 인증으로 수행합니다. 이미 생성된 변경안은 그대로 남고 중복 생성하지 않습니다. 새 OpenClaw 버전 검증에도 라우팅 계약 시험이 포함되며 업스트림 자동 검증이 운영 버전이나 새 도구를 자동 허용하지 않습니다.

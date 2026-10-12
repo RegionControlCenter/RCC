@@ -32,6 +32,11 @@ COPY opensphere-console-backend/agent-model-rpc.js ./agent-model-rpc.js
 COPY opensphere-console-backend/agent-api.js ./agent-api.js
 COPY opensphere-console-backend/agent-llm-profiles.js ./agent-llm-profiles.js
 COPY opensphere-console-backend/agent-llm-consumers.js ./agent-llm-consumers.js
+COPY opensphere-console-backend/agent-route-catalog.js ./agent-route-catalog.js
+COPY opensphere-console-backend/agent-route-policy.js ./agent-route-policy.js
+COPY opensphere-console-backend/agent-route-state.js ./agent-route-state.js
+COPY opensphere-console-backend/agent-route-engine.js ./agent-route-engine.js
+COPY opensphere-console-backend/agent-route-validation.js ./agent-route-validation.js
 COPY --chown=1001:1001 os-shell /app/os-shell
 COPY rcc-ops-mcp/tools.js /app/rcc-ops-mcp/tools.js
 COPY opensphere-console-backend/agent-console.js ./agent-console.js

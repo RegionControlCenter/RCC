@@ -445,7 +445,8 @@ test('PHASE 1 system agent: fixed name, read-only, schedule in Supabase, migrati
   const oc = require('../opensphere-console-backend/agent-openclaw');
   assert.equal(oc.runtimeName(oc.SYSTEM_HASH), 'rcc-system-agent');
   const api = read('backend/opensphere-console-backend/agent-api.js');
-  assert.match(api, /SYSTEM_TOOL_IDS = Object\.freeze\(AGENT_TOOL_IDS\.filter\(\(id\) => !\[[^\]]*'deployment_restart_request'\]\.includes\(id\)\)\)/);
+  const { SYSTEM_TOOL_IDS } = require('../opensphere-console-backend/agent-api');
+  for (const id of ['deployment_restart_request', ...require('../os-shell/control-tools').ROUTING_TOOL_IDS]) assert.equal(SYSTEM_TOOL_IDS.includes(id), false, 'system gateway has no proposal/routing control: ' + id);
   assert.match(api, /if \(actor === SYSTEM_ACTOR\) throw httpError\(403, 'the RCC system agent cannot propose changes'\)/);
   assert.match(api, /if \(item\.hash === SYSTEM_HASH\) continue;/, 'idle reaper leaves the always-on system agent alone');
   assert.match(api, /setInterval\(guard\('system agent tick', systemTick\)/);

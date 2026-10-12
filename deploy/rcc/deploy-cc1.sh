@@ -510,7 +510,7 @@ k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
   'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1' \
   <"$repo/backend/supabase/migrations/0040_polyon_os_shell.sql"
 # Bounded network tools, opt-in k3s operation type and merged network queue.
-for migration in 0041_polyon_network_shell.sql 0042_polyon_k3s_operation.sql 0043_polyon_network_reconciler.sql 0044_polyon_tool_identifiers.sql 0045_polyon_work_evidence.sql 0046_polyon_pod_metrics.sql 0047_polyon_single_operator_approval.sql 0048_polyon_agent_key_profiles.sql 0049_polyon_custom_model_connections.sql 0050_polyon_direct_model_registration.sql; do
+for migration in 0041_polyon_network_shell.sql 0042_polyon_k3s_operation.sql 0043_polyon_network_reconciler.sql 0044_polyon_tool_identifiers.sql 0045_polyon_work_evidence.sql 0046_polyon_pod_metrics.sql 0047_polyon_single_operator_approval.sql 0048_polyon_agent_key_profiles.sql 0049_polyon_custom_model_connections.sql 0050_polyon_direct_model_registration.sql 0051_polyon_agent_routing.sql; do
   k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
     'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1' \
     <"$repo/backend/supabase/migrations/$migration"

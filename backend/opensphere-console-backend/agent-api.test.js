@@ -53,6 +53,28 @@ function fakeRest() {
   const match = (row, filters) => filters.every(([k, v, not]) => not ? String(row[k]) !== v : String(row[k]) === v);
   async function restRequest(table, { method = 'GET', query = '', body } = {}) {
     calls.push({ table, method, query, body });
+    if (table === 'rpc/agent_route_mark_validated') {
+      const p=tables.agent_route_policy[0];p.validations[body.p_version]=body.p_summary;
+      if(p.active_version_id===body.p_version)tables.agent_policy[0].routing_validation=body.p_summary;
+      return structuredClone(p);
+    }
+    if (table === 'rpc/agent_route_activate') {
+      const p=tables.agent_route_policy[0];if(p.revision!==body.p_revision)throw {code:409,msg:'routing policy revision changed'};
+      Object.assign(p,{mode:body.p_mode,active_version_id:body.p_version,user_ids:body.p_users,revision:p.revision+1,validation_summary:p.validations[body.p_version]});
+      Object.assign(tables.agent_policy[0],{routing_mode:p.mode,routing_version_id:p.active_version_id,routing_users:p.user_ids,routing_revision:p.revision,routing_validation:p.validation_summary});return structuredClone(p);
+    }
+    if (table === 'rpc/agent_route_claim_step') {
+      const s = tables.agent_route_step?.find(s => s.user_id === body.p_user && s.id === body.p_step);
+      if (!s) return { state: 'missing' };
+      if (s.state === 'recorded') return { state: 'recorded', result: s.result };
+      if (!['pending','awaiting_auth'].includes(s.state)) return { state: 'unknown' };
+      if (tables.agent_route_step.some(x => x.run_id === s.run_id && x.position < s.position && x.state !== 'recorded')) return { state: 'not-ready' };
+      s.state = 'running'; return { state: 'claimed' };
+    }
+    if (table === 'rpc/agent_route_finish_step') {
+      const s = tables.agent_route_step?.find(s => s.user_id === body.p_user && s.id === body.p_step && s.state === 'running');
+      if (!s) return false; s.state = 'recorded'; s.result = body.p_result; return true;
+    }
     if(table==='rpc/os_shell_claim'){
       const rows=tables.os_shell_request||=([]);const r=rows.find(x=>x.user_id===body.p_user&&x.request_id===body.p_request);
       if(r)return r.digest!==body.p_digest?{state:'conflict'}:r.state==='recorded'?{state:'recorded',result:r.result}:{state:'unknown'};
@@ -988,4 +1010,91 @@ test('specialist failure/unconfigured key does not dispatch using the main crede
   }});
   await configureLlm(api);await call(api,ALICE,'POST','/api/agent/chat',{message:'code'});
   assert.equal(result.status,409);assert.equal(gatewayCalls.length,1);
+});
+
+
+// Routing tests exercise the real authenticated API, signature checks, model
+// response parser and the existing governed proposal boundary.
+async function routingFixture(mode = 'enforce_read', choice = 'workload.diagnose') {
+  const wires = [], proposed = [];
+  const h = setup({
+    shellReadImpl: async (tool) => ({ source:'fixture', text:JSON.stringify({expectedUid:'77777777-7777-4777-8777-777777777777',expectedGeneration:3}), wrapped:'bounded observation', digest:'sha256:'+'a'.repeat(64), summary:'fixture live observation' }),
+    governed: async (_actor, body) => { proposed.push(body); return {requestId:randomUUID(),pullRequest:{number:1,url:'https://gitea.example/polyon/trial/pulls/1'}}; },
+    onGateway: async (url, init) => {
+      if (!url.startsWith('https://api.typesafe.ai/')) return;
+      const wire = JSON.parse(init.body); wires.push(wire);
+      const answers=Object.fromEntries(Object.entries(wire.questions).map(([key,q])=>{const selected=key==='route'?choice:require('./agent-route-validation').CASES[Number(key.slice(4))][2];return [key,{type:'choice',choice:selected,confidence:.9,probabilities:Object.fromEntries(Object.keys(q.criteria).map(k=>[k,k===selected?.9:.01]))}];}));
+      return new Response(JSON.stringify({model:'jev-contract',answers,usage:{input_tokens:10,output_tokens:5}}),{headers:{'content-type':'application/json'}});
+    },
+  });
+  await configureLlm(h.api);
+  const preset = require('./agent-llm-profiles').EXTRA_PRESETS.typesafe;
+  const profile = await addProfile(h.api,{...preset,label:'Fixture judgment',apiKey:SECRET_KEY+'-judgment'});
+  const assigned=await call(h.api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{primary:'legacy',judgment:profile.id}});assert.equal(assigned.status,200,assigned.text);
+  const rp=require('./agent-route-policy');
+  const version={id:randomUUID(),spec:structuredClone(rp.DEFAULT_POLICY),content_digest:rp.digest(rp.DEFAULT_POLICY)};
+  h.rest.tables.agent_route_version=[version];
+  h.rest.tables.agent_route_policy=[{id:1,active_version_id:null,mode:'off',user_ids:[],revision:0,validations:{}}];
+  Object.assign(h.rest.tables.agent_policy[0],{routing_mode:mode,routing_users:[ALICE.sub],routing_version_id:version.id,routing_revision:1,enabled_tools:require('./agent-openclaw').AGENT_TOOL_IDS,routing_validation:{schema:'r2d2.routing.validation/v1',passed:true,suiteDigest:require('./agent-route-validation').SUITE_DIGEST,versionId:version.id,profileId:profile.id,fingerprint:profile.fingerprint,actualModel:'jev-contract'}});
+  h.rest.tables.agent_policy[0].routing_validation.profileDigest=require('./agent-route-validation').connectionDigest(require('./agent-llm-profiles').resolveRole(h.rest.tables.agent_policy[0],'judgment'));
+  const sessionId=randomUUID(), messageId=randomUUID(), requestId=randomUUID();
+  h.rest.tables.agent_session=[{id:sessionId,user_id:ALICE.sub}];
+  h.rest.tables.agent_turn=[{id:requestId,user_id:ALICE.sub,session_id:sessionId,message_id:messageId,status:'running'}];
+  const turn={actor:ALICE,hash:userHash(ALICE.sub),authReq:request(ALICE,'POST','/api/agent/chat',{}),modelPolicy:h.rest.tables.agent_policy[0],sessionId,messageId,requestId,routingUserRequest:'지정한 격리 시험 대상의 진단과 재시작 변경안 준비',modelCalls:0,proposals:0,evidence:0,controller:new AbortController(),send(){}};
+  h.api.turns.set(userHash(ALICE.sub),turn);
+  return {...h,wires,proposed,turn,version};
+}
+async function routingInternal(h,tool,args) {
+  const path='/internal/agent/routing',body=JSON.stringify({tool,arguments:args});
+  return call(h.api,null,'POST',path,body,signRequest(INTERNAL,{method:'POST',path,userHash:userHash(ALICE.sub),body}));
+}
+test('routing version publication preserves admin/MFA pre-write gates and rejects actor overrides',async()=>{
+  const h=setup(),spec=require('./agent-route-policy').DEFAULT_POLICY;
+  for(const [actor,status] of [[ALICE,403],[ADMIN_AAL1,403]]){const r=await call(h.api,actor,'POST','/api/agent/admin/routing/versions',spec);assert.equal(r.status,status);}
+  assert.equal((h.rest.tables.agent_route_version||[]).length,0);
+  const bad=await call(h.api,ADMIN,'POST','/api/agent/admin/routing/versions',{...spec,created_by:BOB.sub});assert.equal(bad.status,400);
+  const good=await call(h.api,ADMIN,'POST','/api/agent/admin/routing/versions',spec);assert.equal(good.status,201,good.text);assert.equal(good.json.created_by,ADMIN.sub);
+});
+test('applied routing denies signed legacy management calls but preserves explicit authenticated Shell reads',async()=>{
+  const h=await routingFixture();
+  const path='/internal/agent/commands',body=JSON.stringify({command:'polyon.resources.describe',arguments:{kind:'pod',namespace:'polyon-rcc',name:'web'},requestId:randomUUID()});
+  const r=await call(h.api,null,'POST',path,body,signRequest(INTERNAL,{method:'POST',path,userHash:userHash(ALICE.sub),body}));assert.equal(r.status,403);assert.match(r.json.error,/routing step/);
+  const direct=await call(h.api,ALICE,'POST','/api/os-shell/commands',JSON.parse(body));assert.equal(direct.status,200,direct.text);
+});
+test('routing passes server-owned criteria and original user request to the assigned model',async()=>{
+  const h=await routingFixture();
+  const r=await routingInternal(h,'route_evaluate',{intent:{goal:'diagnose',target:{kind:'Deployment',namespace:'polyon-rcc',name:'web'}}});
+  assert.equal(r.status,200,r.text);assert.equal(r.json.state,'observed');assert.equal(r.json.decisions[0].model,'jev-contract');
+  assert.equal(h.wires.length,1);assert.equal(h.wires[0].model,'jev-latest');assert.equal(h.wires[0].state.originalUserRequest,h.turn.routingUserRequest);
+  assert.equal(h.wires[0].questions.route.criteria['change.prepare'],undefined);
+  assert.equal(r.text.includes(SECRET_KEY),false);assert.equal(h.proposed.length,0);
+  const other=await call(h.api,BOB,'GET','/api/agent/routes/'+r.json.runId);assert.equal(other.status,404);
+});
+test('routing MFA resume uses the new actor request, retains the frozen plan and never applies a change',async()=>{
+  const h=await routingFixture('enforce_proposal','change.prepare');
+  h.turn.actor={...ALICE,assurance:'aal1'};h.turn.authReq.actor=h.turn.actor;
+  const r=await routingInternal(h,'route_evaluate',{intent:{goal:'prepare_change',target:{kind:'Deployment',namespace:'polyon-rcc-change',name:'trial'},reason:'격리 시험 대상의 재시작 변경안 준비'}});assert.equal(r.status,200,r.text);
+  const s=r.json.steps[0],args={decisionId:s.decision_id,stepId:s.id};
+  const waiting=await routingInternal(h,'route_dispatch',args);assert.equal(waiting.json.state,'awaiting_auth');assert.equal(h.proposed.length,0);
+  const path='/api/agent/routes/'+r.json.runId+'/resume';
+  const denied=await call(h.api,{...ALICE,assurance:'aal1'},'POST',path,args);assert.equal(denied.status,403);assert.equal(denied.json.reason,'mfa-required');
+  const resumed=await call(h.api,ALICE,'POST',path,args);assert.equal(resumed.status,200,resumed.text);assert.equal(resumed.json.state,'proposed');assert.equal(resumed.json.applied,false);assert.equal(resumed.json.approved,false);assert.equal(h.proposed.length,1);
+  assert.equal(h.turn.authReq.actor.assurance,'aal1');
+  const duplicate=await call(h.api,ALICE,'POST',path,args);assert.equal(duplicate.status,409);assert.equal(h.proposed.length,1);
+});
+
+test('public verification binds actual choice answers to the version and complete connection before activation',async()=>{
+ const h=await routingFixture('shadow'),path='/api/agent/admin/routing/validate';
+ assert.equal((await call(h.api,ADMIN_AAL1,'POST',path,{versionId:h.version.id})).status,403);assert.equal(h.wires.length,0);
+ const body={mode:'enforce_read',versionId:h.version.id,scope:'me',revision:0};
+ assert.equal((await call(h.api,ADMIN,'POST','/api/agent/admin/routing/activate',body)).status,409);
+ const verified=await call(h.api,ADMIN,'POST',path,{versionId:h.version.id});assert.equal(verified.status,200,verified.text);assert.equal(verified.json.passedCases,20);assert.equal(verified.json.actualModel,'jev-contract');assert.equal(verified.json.profileDigest.startsWith('sha256:'),true);assert.equal(h.wires.length,2);
+ assert.equal(h.rest.tables.agent_route_policy[0].mode,'off');
+ const activated=await call(h.api,ADMIN,'POST','/api/agent/admin/routing/activate',body);assert.equal(activated.status,200,activated.text);assert.deepEqual(activated.json.user_ids,[ADMIN.sub]);assert.equal(activated.json.mode,'enforce_read');
+ h.rest.tables.agent_policy[0].llm_profiles[0].model='jev-1.14.0';
+ const stale=await call(h.api,ADMIN,'POST','/api/agent/admin/routing/activate',{...body,revision:1});assert.equal(stale.status,409,stale.text);assert.equal(h.rest.tables.agent_route_policy[0].revision,1);
+});
+test('derived routing controls cannot be enabled by generic tool switches',async()=>{
+ const h=setup();const list=await call(h.api,ADMIN,'GET','/api/agent/tools');assert.ok(list.json.tools.every(t=>!t.id.startsWith('route_')));
+ const denied=await call(h.api,ADMIN,'PUT','/api/agent/tools',{enabled:['route_dispatch']});assert.equal(denied.status,400);assert.match(denied.json.error,/routing policy/);
 });

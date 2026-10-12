@@ -2,20 +2,25 @@ import { computed, effect, inject, Injectable, signal } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter } from 'rxjs';
 import { AuthService } from './auth.service';
+import { AuthStepUpService } from './auth-step-up.service';
 import {
   AgentEvidence,
   AgentProposal,
   AgentService,
   AgentSessionSummary,
   AgentStreamEvent,
+  AgentRoutingResult,
+  AgentRouteAuthRequest,
 } from './agent.service';
 
 export interface ChatTurn {
+  messageId?: string;
   role: 'user' | 'assistant';
   text: string;
   status: 'streaming' | 'complete' | 'error';
   evidence: AgentEvidence[];
   proposals: AgentProposal[];
+  routing?: AgentRoutingResult[];
 }
 
 /** "AI에게 물어보기" 문맥(리소스/알림) — 프롬프트 텍스트만 만든다. 자동 전송하지 않는다. */
@@ -76,6 +81,8 @@ export function buildAskPrompt(ctx: AgentAskContext): string {
  */
 @Injectable({ providedIn: 'root' })
 export class AgentChatStore {
+  private readonly stepUp = inject(AuthStepUpService);
+  readonly routeResuming = signal(false);
   readonly agent = inject(AgentService);
   private readonly router = inject(Router);
   private readonly auth = inject(AuthService);
@@ -112,6 +119,7 @@ export class AgentChatStore {
       const user = this.auth.user();
       if (this.restored === (user || '')) return;
       this.restoreEpoch++;
+      this.stepUp.cancel(this);
       this.controller?.abort();
       this.controller = null;
       if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
@@ -213,6 +221,7 @@ export class AgentChatStore {
   newChat(): void {
     if (this.busy()) return;
     this.restoreEpoch++;
+    this.stepUp.cancel(this);
     this.sessionId.set(null);
     this.turns.set([]);
     this.error.set('');
@@ -228,6 +237,7 @@ export class AgentChatStore {
       const running = detail.executions?.some((t) => t.status === 'running') || false;
       this.busy.set(running);
       this.turns.set(detail.messages.map((m) => ({
+        messageId: m.id,
         role: m.role === 'user' ? 'user' : 'assistant',
         text: m.content,
         status: m.status === 'complete' ? 'complete' : m.status === 'pending' ? 'streaming' : 'error',
@@ -236,6 +246,7 @@ export class AgentChatStore {
           id: p.id, title: p.title, operation: p.operation, target: `${p.kind}/${p.namespace}/${p.name}`,
           status: p.status, error: p.error || undefined, pullRequest: { number: p.pull_number, url: p.pull_url },
         })),
+        routing: detail.routing?.filter(r => r.messageId === m.id) || [],
       })));
       if (this.recoveryTimer) clearTimeout(this.recoveryTimer);
       if (running) this.recoveryTimer = setTimeout(() => { if (epoch === this.restoreEpoch && this.sessionId() === summary.id) void this.openSession(summary); }, 2000);
@@ -259,6 +270,7 @@ export class AgentChatStore {
   }
 
   stop(): void {
+    this.stepUp.cancel(this);
     const id = this.sessionId();
     if (!id) return;
     void this.agent.stopChat(id).then(() => {
@@ -286,11 +298,13 @@ export class AgentChatStore {
       await this.agent.chat(message, this.sessionId(), this.controller.signal, (event: AgentStreamEvent) => {
         if (epoch !== this.restoreEpoch) return;
         switch (event.type) {
-          case 'session': this.sessionId.set(event.sessionId); break;
+          case 'session': this.sessionId.set(event.sessionId); assistant.messageId = event.messageId; break;
           case 'runtime': this.runtimeState.set(event.state); break;
           case 'delta': assistant.text += event.text; touch(); break;
           case 'evidence': assistant.evidence.push(event.evidence); touch(); break;
           case 'proposal': assistant.proposals.push(event.proposal); touch(); break;
+          case 'routing': assistant.routing = [...(assistant.routing || []).filter(r => r.runId !== event.routing.runId), event.routing]; touch(); break;
+          case 'route-auth-required': void this.resumeRoute(event.request); break;
           case 'error': assistant.status = 'error'; this.error.set(event.error); touch(); break;
           case 'done': if (assistant.status !== 'error') assistant.status = 'complete'; touch(); break;
         }
@@ -308,6 +322,17 @@ export class AgentChatStore {
       const id = this.sessionId();
       if (id) void this.openSession({ id } as AgentSessionSummary);
     }
+  }
+  async resumeRoute(request: AgentRouteAuthRequest): Promise<void> {
+    if (this.routeResuming()) return;
+    const epoch = this.restoreEpoch, subject = this.auth.subject(); this.routeResuming.set(true);
+    try {
+      const result = await this.stepUp.withStepUp(() => this.agent.resumeRouting(request), '변경안 준비 이어가기', this, () => epoch === this.restoreEpoch && subject === this.auth.subject());
+      if (epoch !== this.restoreEpoch || subject !== this.auth.subject()) return;
+      this.turns.update(turns => turns.map(t => t.messageId === result.messageId ? { ...t, routing: [...(t.routing || []).filter(r => r.runId !== result.runId), result] } : t));
+      const id = this.sessionId(); if (id && !this.busy()) void this.openSession({ id } as AgentSessionSummary);
+    } catch (error) { if (epoch === this.restoreEpoch && subject === this.auth.subject()) this.error.set((error as Error).message); }
+    finally { this.routeResuming.set(false); }
   }
 }
 

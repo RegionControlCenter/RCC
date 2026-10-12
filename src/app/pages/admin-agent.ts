@@ -5,6 +5,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { AuthService } from '../core/auth.service';
+import { AuthStepUpService, StepUpCancelled } from '../core/auth-step-up.service';
 import { AgentChatStore, buildAskPrompt } from '../core/agent-chat.store';
 import {
   AgentApiError,
@@ -51,8 +52,6 @@ export const OPENCLAW_SECTIONS: ReadonlyArray<{ id: OpenClawSection; label: stri
 ];
 
 type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
-class StepUpCancelled extends Error {}
-type StepUpPending = { subject: string; epoch: number; resolve: () => void; reject: (error: Error) => void };
 
 /**
  * 1단 'AI 에이전트'(OpenClaw 관리) → RCC 관리 화면 (/agent/<section>).
@@ -658,22 +657,6 @@ type StepUpPending = { subject: string; epoch: number; resolve: () => void; reje
           }
         }
       }
-      <clr-modal [clrModalOpen]="stepUpOpen()" (clrModalOpenChange)="!$event && cancelStepUp()" (keydown.escape)="cancelStepUp(); $event.stopPropagation()" [clrModalClosable]="!stepUpBusy()" [clrModalSize]="'sm'">
-        <h3 class="modal-title">추가 인증</h3>
-        <div class="modal-body" aria-label="추가 인증 입력">
-          <p>{{ stepUpLabel() === '현재 세션 인증' ? '인증 앱의 현재 6자리 코드를 입력하십시오.' : '인증이 완료되면 ‘' + stepUpLabel() + '’ 요청을 한 번 이어갑니다.' }}</p>
-          @if (stepUpState() === 'loading') { <p role="status">등록된 인증 앱을 확인하고 있습니다.</p> }
-          @else if (stepUpState() === 'missing') { <p>이 계정에는 등록된 인증 앱이 없습니다.</p><a routerLink="/me" [queryParams]="{ tab: 'security' }" (click)="cancelStepUp()">내 정보 · 보안에서 인증 앱 등록</a> }
-          @else if (stepUpState() === 'error') { <p class="oc-error" role="alert">인증 앱을 확인하지 못했습니다. 연결 상태를 확인해 다시 시도하십시오.</p><button class="btn btn-sm btn-outline" type="button" (click)="loadStepUpFactor()">다시 확인</button> }
-          @else if (stepUpState() === 'ready') {
-            <form id="oc-step-up-form" clrForm clrLayout="vertical" (ngSubmit)="verifyStepUp()" autocomplete="off">
-              <clr-input-container><label>인증 앱 6자리 코드</label><input clrInput name="step-up-code" [(ngModel)]="stepUpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" [disabled]="stepUpBusy()" required></clr-input-container>
-            </form>
-          }
-          @if (stepUpError()) { <p class="oc-error" role="alert">{{ stepUpError() }}</p> }
-        </div>
-        <div class="modal-footer"><button class="btn btn-outline" type="button" [disabled]="stepUpBusy()" (click)="cancelStepUp()">취소</button><button class="btn btn-primary" type="submit" form="oc-step-up-form" [disabled]="stepUpBusy() || stepUpState() !== 'ready' || !validStepUpCode()">{{ stepUpBusy() ? '확인 중…' : '인증' }}</button></div>
-      </clr-modal>
     </div>
   `,
   styles: [
@@ -778,13 +761,9 @@ export class AdminAgent {
   readonly busy = signal(false);
   readonly message = signal<Notice | null>(null);
   readonly modelDialogOpen = signal(false);
-  readonly stepUpOpen = signal(false);
-  readonly stepUpBusy = signal(false);
-  readonly stepUpState = signal<'idle' | 'loading' | 'ready' | 'missing' | 'error'>('idle');
-  readonly stepUpLabel = signal('현재 세션 인증');
-  readonly stepUpError = signal('');
-  stepUpCode = '';
-  private stepUpPending: StepUpPending | null = null;
+  private readonly sharedStepUp = inject(AuthStepUpService);
+  readonly stepUpOpen = this.sharedStepUp.open;
+  private lastAuthSubject = this.auth.subject();
   private pageEpoch = 0;
   private disposed = false;
   readonly presets = signal<Record<string, { api: string; baseUrl: string }>>({});
@@ -867,7 +846,9 @@ export class AdminAgent {
     this.destroyRef.onDestroy(() => { this.disposed = true; this.pageEpoch++; this.cancelStepUp(true); this.apiKey = ''; });
     effect(() => {
       const subject = this.auth.subject();
-      if (this.stepUpOpen() && this.stepUpPending && subject !== this.stepUpPending.subject) this.cancelStepUp(true);
+      if (subject === this.lastAuthSubject) return;
+      this.lastAuthSubject = subject; this.pageEpoch++; this.cancelStepUp(true); this.busy.set(false); this.apiKey = ''; this.modelDialogOpen.set(false); this.message.set(null);
+      if (subject) void this.reload();
     });
   }
 
@@ -1224,49 +1205,14 @@ export class AdminAgent {
       return action(); // At most one authenticated retry; another denial is shown.
     }
   }
-  private requestStepUp(label: string): Promise<void> {
-    if (this.stepUpPending) return Promise.reject(new StepUpCancelled());
-    return new Promise((resolve, reject) => {
-      this.stepUpPending = { subject: this.auth.subject(), epoch: this.pageEpoch, resolve, reject };
-      this.stepUpCode = ''; this.stepUpError.set(''); this.stepUpLabel.set(label); this.stepUpOpen.set(true);
-      void this.loadStepUpFactor();
-    });
-  }
+  private requestStepUp(label: string): Promise<void> { return this.sharedStepUp.request(label, this, true); }
   authenticateNow(): void {
     const epoch = this.pageEpoch;
     void this.requestStepUp('현재 세션 인증').then(() => {
       if (epoch === this.pageEpoch && !this.disposed) this.message.set({ type: 'success', text: '현재 세션의 추가 인증을 완료했습니다.' });
     }).catch(() => {});
   }
-  async loadStepUpFactor(): Promise<void> {
-    const pending = this.stepUpPending;
-    if (!pending || !this.stepUpOpen() || this.stepUpBusy()) return;
-    this.stepUpState.set('loading'); this.stepUpError.set('');
-    try {
-      const ready = await this.auth.hasVerifiedTotp();
-      if (pending === this.stepUpPending) this.stepUpState.set(ready ? 'ready' : 'missing');
-    } catch { if (pending === this.stepUpPending) this.stepUpState.set('error'); }
-  }
-  validStepUpCode(): boolean { return /^\d{6}$/.test(this.stepUpCode); }
-  cancelStepUp(force = false): void {
-    if (!this.stepUpOpen() || !force && this.stepUpBusy()) return;
-    const pending = this.stepUpPending; this.stepUpPending = null;
-    this.stepUpOpen.set(false); this.stepUpCode = ''; this.stepUpError.set(''); this.stepUpState.set('idle'); this.stepUpBusy.set(false);
-    pending?.reject(new StepUpCancelled());
-  }
-  async verifyStepUp(): Promise<void> {
-    const pending = this.stepUpPending;
-    if (!pending || this.stepUpBusy() || this.stepUpState() !== 'ready' || !this.validStepUpCode()) return;
-    const code = this.stepUpCode; this.stepUpCode = ''; this.stepUpBusy.set(true); this.stepUpError.set('');
-    try {
-      await this.auth.stepUpWithTotp(code);
-      if (pending !== this.stepUpPending) return;
-      if (pending.epoch !== this.pageEpoch || pending.subject !== this.auth.subject() || this.auth.assurance() !== 'aal2') { this.cancelStepUp(true); return; }
-      this.stepUpPending = null; this.stepUpOpen.set(false); this.stepUpState.set('idle');
-      pending.resolve();
-    } catch { if (pending === this.stepUpPending) this.stepUpError.set('추가 인증을 완료하지 못했습니다. 인증 앱의 현재 코드를 확인해 다시 입력하십시오.'); }
-    finally { if (!this.stepUpPending || this.stepUpPending === pending) this.stepUpBusy.set(false); }
-  }
+  cancelStepUp(_force = false): void { this.sharedStepUp.cancel(this); }
 
   private describe(error: unknown): string {
     if (error instanceof StepUpCancelled) return '추가 인증을 취소했습니다. 요청한 변경은 저장하지 않았습니다.';

@@ -224,6 +224,7 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   const agentNav = read('src/app/core/agent-nav.ts');
   assert.deepEqual([...agentNav.matchAll(/\{ label: '([^']+)', route: '([^']+)' \}/g)].map((m) => [m[1], m[2]]), [
     ['개요', '/agent/overview'], ['LLM · API 키', '/agent/llm'],
+    ['판단 · 업무 경로', '/agent/routing'],
     ['게이트웨이(사용자별)', '/agent/gateways'], ['시스템 에이전트', '/agent/system'], ['스킬 · 도구', '/agent/skills'],
     ['세션 · 사용량 · 감사', '/agent/activity'], ['보존 정책', '/agent/retention'], ['버전 · 상태', '/agent/version'],
   ]);

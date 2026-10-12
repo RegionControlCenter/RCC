@@ -10,6 +10,25 @@ import { HttpService } from './http.service';
  * identity. The LLM API key is never returned by the API; only its fingerprint.
  */
 export type AgentHealthStatus = 'ok' | 'llm-key-missing' | 'disabled' | 'unavailable';
+export interface AgentRoutePolicySpec {
+  schema: 'r2d2.routing.policy/v1'; title: string; instructions: string;
+  routes: Array<{ id: string; label: string; criterion: string }>;
+  minConfidence: number | null; ttlSeconds: number;
+}
+export interface AgentRouteVersion { id: string; spec: AgentRoutePolicySpec; content_digest: string; created_at: string }
+export interface AgentRoutingView {
+  installed: boolean; judgmentConfigured: boolean; currentSubject: string;
+  config: { active_version_id: string | null; mode: string; user_ids: string[]; revision: number; validations?: Record<string,AgentRoutingValidation> } | null;
+  versions: AgentRouteVersion[]; draft: AgentRoutePolicySpec; modes: string[];
+}
+export interface AgentRoutingValidation { schema: string; versionId: string; passed: boolean; cases: number; passedCases: number; actualModel: string | null; checkedAt: string; calls: number; results: Array<{caseId:string;expected:string;actual:string;passed:boolean}> }
+export interface AgentRoutingResult {
+  schema: 'r2d2.routing.result/v1'; runId: string; messageId: string | null; versionId: string; mode: string; state: string;
+  applied: false; approved: false;
+  decisions: Array<{ id: string; choice: string; confidence: number | null; model: string | null; expires_at: string }>;
+  steps: Array<{ id: string; decision_id: string; command: string; state: string; request_id: string; result?: { state: string; data?: unknown } | null }>;
+}
+export interface AgentRouteAuthRequest { runId: string; decisionId: string; stepId: string; messageId: string | null }
 
 export interface AgentHealth {
   status: AgentHealthStatus;
@@ -331,6 +350,8 @@ export type AgentStreamEvent =
   | { type: 'delta'; text: string }
   | { type: 'evidence'; evidence: AgentEvidence }
   | { type: 'proposal'; proposal: AgentProposal }
+  | { type: 'routing'; routing: AgentRoutingResult }
+  | { type: 'route-auth-required'; request: AgentRouteAuthRequest }
   | { type: 'error'; error: string; state?: string | null }
   | { type: 'done'; status: string };
 
@@ -394,6 +415,7 @@ export class AgentService {
     messages: { id: string; role: string; content: string; status: string; created_at: string }[];
     evidence: { id: string; message_id: string; tool: string; ok: boolean; summary: string; created_at: string }[];
     proposals: AgentProposalRow[];
+    routing?: AgentRoutingResult[];
   }> {
     return this.call(`/api/agent/sessions/${encodeURIComponent(id)}`);
   }
@@ -403,7 +425,7 @@ export class AgentService {
   proposals(scope: 'me' | 'all' = 'me'): Promise<AgentProposalRow[]> {
     return this.call(`/api/agent/proposals${scope === 'all' ? '?scope=all' : ''}`);
   }
-  /** Second-person approval through the existing change-control flow (reason ≥ 8 chars, AAL2, creator ≠ approver). */
+  /** Explicit authorised approval through the existing control flow (reason ≥ 8 chars, AAL2; own proposal allowed). */
   approveProposal(id: string, reason: string): Promise<{ merged?: boolean }> {
     return this.call(`/api/agent/proposals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ reason }) });
   }
@@ -500,6 +522,12 @@ export class AgentService {
   version(): Promise<AgentVersionView> {
     return this.call('/api/agent/admin/version');
   }
+  routing(): Promise<AgentRoutingView> { return this.call('/api/agent/admin/routing'); }
+  publishRouting(spec: AgentRoutePolicySpec): Promise<AgentRouteVersion> { return this.call('/api/agent/admin/routing/versions', { method: 'POST', body: JSON.stringify(spec) }); }
+  validateRouting(versionId: string): Promise<AgentRoutingValidation> { return this.call('/api/agent/admin/routing/validate', { method:'POST',body:JSON.stringify({versionId}) },150000); }
+  activateRouting(body: { mode: string; versionId: string | null; scope: 'me' | 'all'; revision: number }): Promise<unknown> { return this.call('/api/agent/admin/routing/activate', { method: 'POST', body: JSON.stringify(body) }); }
+  routingStatus(runId: string): Promise<AgentRoutingResult> { return this.call(`/api/agent/routes/${encodeURIComponent(runId)}`); }
+  resumeRouting(request: AgentRouteAuthRequest): Promise<AgentRoutingResult> { return this.call(`/api/agent/routes/${encodeURIComponent(request.runId)}/resume`, { method: 'POST', body: JSON.stringify({ decisionId: request.decisionId, stepId: request.stepId }) }); }
   saveReportRetention(reportRetentionDays: number): Promise<AgentSystemView> {
     return this.call('/api/agent/admin/system', { method: 'PUT', body: JSON.stringify({ reportRetentionDays }) });
   }
@@ -591,6 +619,12 @@ export function parseSseBlock(block: string): AgentStreamEvent | null {
       return { type: 'evidence', evidence: payload as unknown as AgentEvidence };
     case 'proposal':
       return { type: 'proposal', proposal: payload as unknown as AgentProposal };
+    case 'routing':
+      if (payload['schema'] !== 'r2d2.routing.result/v1' || payload['applied'] !== false || payload['approved'] !== false || !Array.isArray(payload['steps']) || !Array.isArray(payload['decisions'])) return null;
+      return { type: 'routing', routing: payload as unknown as AgentRoutingResult };
+    case 'route-auth-required':
+      if (!['runId','decisionId','stepId'].every(k => typeof payload[k] === 'string' && /^[0-9a-f-]{36}$/i.test(payload[k] as string))) return null;
+      return { type: 'route-auth-required', request: payload as unknown as AgentRouteAuthRequest };
     case 'error':
       return { type: 'error', error: String(payload['error'] || ''), state: (payload['state'] as string) ?? null };
     case 'done':

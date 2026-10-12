@@ -1,0 +1,54 @@
+-- Run after 0051 in an isolated restored database. All fixture writes roll back.
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL ROLE opensphere_console_backend;
+DO $$
+DECLARE a uuid:='11111111-1111-4111-8111-111111111111';
+ b uuid:='22222222-2222-4222-8222-222222222222';
+ v uuid:=gen_random_uuid(); v2 uuid:=gen_random_uuid();
+ r uuid:=gen_random_uuid(); d uuid:=gen_random_uuid(); s uuid:=gen_random_uuid();
+ x jsonb; denied boolean;
+BEGIN
+ IF has_table_privilege('authenticated','console.agent_route_policy','INSERT') OR has_table_privilege('anon','console.agent_route_step','UPDATE') OR has_function_privilege('authenticated','console.agent_route_activate(uuid,text,uuid[],uuid,bigint)','EXECUTE') THEN RAISE EXCEPTION 'public control-plane permission leaked'; END IF;
+ RAISE NOTICE 'PASS public roles cannot write policy/steps or activate';
+ INSERT INTO console.agent_route_version(id,spec,content_digest,created_by) VALUES(v,'{}','sha256:'||repeat('a',64),a),(v2,'{}','sha256:'||repeat('b',64),a);
+ denied:=false;
+ BEGIN UPDATE console.agent_route_version SET spec='{}' WHERE id=v; EXCEPTION WHEN insufficient_privilege OR raise_exception THEN denied:=true; END;
+ IF NOT denied THEN RAISE EXCEPTION 'published version mutable'; END IF;
+ RAISE NOTICE 'PASS published versions immutable';
+ denied:=false;
+ BEGIN PERFORM console.agent_route_activate(a,'enforce_read',ARRAY[a],v,0); EXCEPTION WHEN raise_exception THEN denied:=true; END;
+ IF NOT denied THEN RAISE EXCEPTION 'unverified policy enforced'; END IF;
+ RAISE NOTICE 'PASS enforcement requires stored verification';
+ PERFORM console.agent_route_mark_validated(a,v,jsonb_build_object('schema','r2d2.routing.validation/v1','passed',true,'checkedAt',clock_timestamp()));
+ x:=console.agent_route_activate(a,'enforce_read',ARRAY[a],v,0);
+ IF x->>'mode'<>'enforce_read' OR x->>'revision'<>'1' OR x->'user_ids'<>to_jsonb(ARRAY[a]) THEN RAISE EXCEPTION 'scope/revision not persisted'; END IF;
+ IF (SELECT routing_validation->>'passed' FROM console.agent_policy WHERE id=1)<>'true' THEN RAISE EXCEPTION 'policy mirror not updated'; END IF;
+ RAISE NOTICE 'PASS active policy proof/scope/revision mirrored atomically';
+ PERFORM console.agent_route_mark_validated(a,v2,jsonb_build_object('schema','r2d2.routing.validation/v1','passed',false,'checkedAt',clock_timestamp()));
+ IF (SELECT routing_validation->>'passed' FROM console.agent_policy WHERE id=1)<>'true' OR (SELECT validation_summary->>'passed' FROM console.agent_route_policy WHERE id=1)<>'true' THEN RAISE EXCEPTION 'draft validation invalidated live proof'; END IF;
+ RAISE NOTICE 'PASS draft verification preserves current policy proof';
+ denied:=false;
+ BEGIN PERFORM console.agent_route_activate(a,'shadow',ARRAY[a],v,0); EXCEPTION WHEN raise_exception THEN denied:=true; END;
+ IF NOT denied THEN RAISE EXCEPTION 'stale revision accepted'; END IF;
+ RAISE NOTICE 'PASS stale control-plane revision rejected';
+ INSERT INTO console.agent_route_run(id,user_id,turn_id,version_id,mode,intent,input_digest) VALUES(r,a,gen_random_uuid(),v,'enforce_read','{}','fixture-input');
+ INSERT INTO console.agent_route_decision(id,user_id,run_id,version_id,input_digest,choice,duration_ms,expires_at) VALUES(d,a,r,v,'fixture-input','workload.diagnose',1,clock_timestamp()+interval '5 minutes');
+ INSERT INTO console.agent_route_step(id,user_id,run_id,decision_id,position,command,arguments) VALUES(s,a,r,d,0,'fixture-only','{}');
+ IF console.agent_route_claim_step(b,s)->>'state'<>'missing' THEN RAISE EXCEPTION 'other user claimed step'; END IF;
+ IF console.agent_route_claim_step(a,s)->>'state'<>'claimed' THEN RAISE EXCEPTION 'initial claim failed'; END IF;
+ IF console.agent_route_claim_step(a,s)->>'state'<>'unknown' THEN RAISE EXCEPTION 'running step automatically retried'; END IF;
+ IF NOT console.agent_route_finish_step(a,s,'{"fixture":true}') THEN RAISE EXCEPTION 'receipt not saved'; END IF;
+ x:=console.agent_route_claim_step(a,s);
+ IF x->>'state'<>'recorded' OR x->'result'<>'{"fixture":true}' THEN RAISE EXCEPTION 'recorded receipt not replayed'; END IF;
+ IF console.agent_route_finish_step(a,s,'{"fixture":false}') THEN RAISE EXCEPTION 'receipt overwritten'; END IF;
+ RAISE NOTICE 'PASS owner-only claim, unknown no retry, completed receipt replay';
+ denied:=false;
+ BEGIN INSERT INTO console.agent_route_step(user_id,run_id,decision_id,position,command,arguments) VALUES(b,r,d,1,'fixture-only','{}'); EXCEPTION WHEN foreign_key_violation THEN denied:=true; END;
+ IF NOT denied THEN RAISE EXCEPTION 'cross-user decision binding accepted'; END IF;
+ RAISE NOTICE 'PASS cross-user run/decision reference rejected';
+ x:=console.agent_route_activate(a,'off',ARRAY[a],v,1);
+ IF x->>'mode'<>'off' THEN RAISE EXCEPTION 'off rollback failed'; END IF;
+ RAISE NOTICE 'PASS disabling routing preserves published state';
+END $$;
+ROLLBACK;

@@ -3,6 +3,7 @@
 const {createHash}=require('node:crypto');
 const {validateSchema,validateValue}=require('./vendor/bounded-schema.cjs');
 const {TOOL_DEFINITIONS}=require('../rcc-ops-mcp/tools');
+const {CONTROL_TOOL_IDS}=require('./control-tools');
 const IDS=Object.freeze({pod_metrics:'polyon.pods.metrics',deployment_restart_plan:'polyon.deployment.restart.plan',deployment_verify:'polyon.deployment.verify',deployment_restart_request:'polyon.deployment.restart.request',request_status:'polyon.requests.status',host_metrics:'polyon.host.metrics',manual_search:'polyon.manual.search',manual_read:'polyon.manual.read',host_journal_request:'polyon.host.journal.request',certificate_plan:'polyon.certificate.plan',node_config_status:'polyon.node.config.status',node_config_request:'polyon.node.config.request',k3s_config_plan:'polyon.k3s.config.plan',ingress_verify:'polyon.ingress.verify',ingress_plan:'polyon.ingress.plan',domain_status:'polyon.domain.status',cluster_summary:'polyon.cluster.summary',list_pods:'polyon.pods.list',describe_resource:'polyon.resources.describe',list_events:'polyon.events.list',pod_logs:'polyon.pods.logs',propose_change:'polyon.changes.propose'});
 const fail=(code,msg)=>{throw {code,msg,sideEffect:'none'};};
 const canonical=x=>Array.isArray(x)?x.map(canonical):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])])):x;
@@ -10,7 +11,7 @@ const digest=x=>'sha256:'+createHash('sha256').update(JSON.stringify(canonical(x
 function bound(s){const r={...s};if(s.type==='object')r.required=s.required||[];if(s.type==='string')r.maxLength=s.maxLength||253;if(s.items)r.items=bound(s.items);if(s.properties)r.properties=Object.fromEntries(Object.entries(s.properties).map(([k,v])=>[k,bound(v)]));return r;}
 // Specialist model calls have their own bounded, signed endpoint; they are
 // not OS Shell commands and do not change the existing operation contract.
-const DEFINITIONS=Object.freeze(TOOL_DEFINITIONS.filter(t=>!['coding_task','decision_evaluate'].includes(t.name)).map(t=>Object.freeze({id:IDS[t.name],tool:t.name,owner:'polyon',kind:['propose_change','node_config_request','host_journal_request','deployment_restart_request'].includes(t.name)?'proposal':'read',requiredPermission:'console.agent.use',description:t.description,argumentSchema:bound({...t.inputSchema,properties:Object.fromEntries(Object.entries(t.inputSchema.properties).filter(([k])=>k!=='requestId')),required:(t.inputSchema.required||[]).filter(k=>k!=='requestId')})})));
+const DEFINITIONS=Object.freeze(TOOL_DEFINITIONS.filter(t=>!CONTROL_TOOL_IDS.includes(t.name)).map(t=>{if(!IDS[t.name])throw new Error('Unmapped OS Shell command '+t.name);return Object.freeze({id:IDS[t.name],tool:t.name,owner:'polyon',kind:['propose_change','node_config_request','host_journal_request','deployment_restart_request'].includes(t.name)?'proposal':'read',requiredPermission:'console.agent.use',description:t.description,argumentSchema:bound({...t.inputSchema,properties:Object.fromEntries(Object.entries(t.inputSchema.properties).filter(([k])=>k!=='requestId')),required:(t.inputSchema.required||[]).filter(k=>k!=='requestId')})});}));
 for(const d of DEFINITIONS.filter(d=>d.tool!=='propose_change'))validateSchema(d.argumentSchema);
 const REVISION=digest(DEFINITIONS);
 function validate(body){

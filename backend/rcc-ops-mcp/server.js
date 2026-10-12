@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { TOOL_DEFINITIONS, createTools } = require('./tools');
 const {IDS,REVISION}=require('../os-shell/commands');
+const {ROUTING_TOOL_IDS}=require('../os-shell/control-tools');
 // Single source of truth: the backend module. The image copies it next to this
 // file (see Dockerfile); in the repository it is resolved from the backend.
 const { signRequest } = (() => {
@@ -79,7 +80,7 @@ function createMcpServer({
     const body = JSON.stringify(payload);
     const headers = signRequest(internalKey, { method: 'POST', path, userHash: hash, body, now: now() });
     const r = await fetchImpl(`${backendUrl}${path}`, {
-      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body, signal: AbortSignal.timeout(60000),
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body, signal: AbortSignal.timeout(path.endsWith('/routing') ? 90000 : 60000),
     });
     let parsed = null;
     try { parsed = await r.json(); } catch { parsed = null; }
@@ -93,6 +94,14 @@ function createMcpServer({
   async function callTool(hash, name, args) {
     if (!definitions.some((t) => t.name === name)) return textResult(`Tool ${name} is not available.`, true);
     if (limited(hash)) return textResult('Rate limit exceeded for this agent runtime; wait a minute.', true);
+    if (ROUTING_TOOL_IDS.includes(name)) {
+      const r = await backend('/internal/agent/routing', hash, { tool: name, arguments: args }).catch(() => ({ ok: false, status: 503 }));
+      log({ level: 'info', msg: 'routing.task', tool: name, user: hash, status: r.status });
+      if (!r.ok) return textResult('Routing unavailable: ' + String(r.body?.error || 'routing service unavailable') + '; do not bypass with another tool.', true);
+      const result = r.body;
+      if (result?.schema !== (name === 'route_catalog' ? 'r2d2.routing.catalog/v1' : 'r2d2.routing.result/v1') || result.applied !== false || result.approved !== false) return textResult('Routing result rejected: invalid binding.', true);
+      return textResult(JSON.stringify(result));
+    }
     if (['coding_task', 'decision_evaluate'].includes(name)) {
       const r = await backend('/internal/agent/model-task', hash, { tool: name, arguments: args }).catch(() => ({ ok: false, status: 503 }));
       log({ level: 'info', msg: 'model.task', tool: name, user: hash, status: r.status });
