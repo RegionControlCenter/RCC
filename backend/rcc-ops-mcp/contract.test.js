@@ -25,21 +25,23 @@ const INTERNAL = 'i'.repeat(48);
 const SUB = '11111111-2222-4333-8444-555555555555';
 const HASH = userHash(SUB);
 
-function fakeBackend({ evidenceOk = true } = {}) {
+function fakeBackend({ evidenceOk = true, tools } = {}) {
   const verify = createVerifier(INTERNAL);
   const calls = [];
   const fetchImpl = async (url, init) => {
     const u = new URL(url);
     const verdict = verify({ method: init.method, path: u.pathname, headers: init.headers, body: init.body });
     calls.push({ path: u.pathname, body: JSON.parse(init.body), verdict });
-    const ok = verdict.ok && (u.pathname.endsWith('/evidence') ? evidenceOk : true);
-    return { ok, status: ok ? 201 : 409, json: async () => (ok ? { id: 'p1', pullRequest: { number: 7, url: 'https://gitea/pr/7' } } : { error: 'no active user turn' }) };
+    const ok = verdict.ok && evidenceOk;
+    const body=JSON.parse(init.body);const {IDS,REVISION}=require('../os-shell/commands');const name=Object.keys(IDS).find(k=>IDS[k]===body.command);
+    const data=name==='propose_change'?{proposal:{id:'p1'},reminder:'Nothing has been applied'}:(await tools.run(name,body.arguments));
+    const envelope={schema:'polyon.os-shell.result/v1',owner:'polyon',command:body.command,requestId:body.requestId,contractRevision:REVISION,observedAt:new Date().toISOString(),applied:false,verified:false,state:name==='propose_change'?'Proposed':'Observed',data:name==='propose_change'?data:{text:data.wrapped}};
+    return { ok, status: ok ? 201 : 409, json: async () => (ok ? envelope : { error: 'no active user turn' }) };
   };
   return { calls, fetchImpl };
 }
 
 function makeServer(opts = {}) {
-  const backend = fakeBackend(opts);
   const tools = createTools({
     k8sGet: async (p) => {
       if (p.startsWith('/api/v1/namespaces/apps/pods')) {
@@ -49,6 +51,7 @@ function makeServer(opts = {}) {
     },
     logNamespaces: ['apps'],
   });
+  const backend = fakeBackend({...opts,tools});
   const server = createMcpServer({ masterKey: MASTER, internalKey: INTERNAL, backendUrl: 'http://backend:8080', tools, fetchImpl: backend.fetchImpl, log: () => {} });
   return { server, backend };
 }
@@ -62,9 +65,9 @@ test('bearer binds the call to exactly one user hash and rejects forgeries', () 
   assert.equal(verifyBearer(MASTER, ''), null);
 });
 
-test('tool catalog is read-only plus propose_change; no exec/shell/write tools', () => {
+test('tool catalog is read-only plus proposals and bounded model tasks; no exec/shell/write tools', () => {
   const names = TOOL_DEFINITIONS.map((t) => t.name).sort();
-  assert.deepEqual(names, ['cluster_summary', 'describe_resource', 'list_events', 'list_pods', 'pod_logs', 'propose_change']);
+  assert.deepEqual(names, ['coding_task', 'decision_evaluate', 'certificate_plan', 'cluster_summary', 'describe_resource', 'domain_status', 'ingress_plan', 'ingress_verify', 'k3s_config_plan', 'list_events', 'list_pods', 'node_config_request', 'node_config_status', 'pod_logs', 'pod_metrics', 'propose_change','host_journal_request','request_status','host_metrics','manual_search','manual_read','deployment_restart_plan','deployment_verify','deployment_restart_request'].sort());
   for (const name of names) assert.doesNotMatch(name, /exec|shell|delete|patch|apply|write|secret|node_agent|port_?forward/);
   assert.equal(KINDS.secret, undefined, 'Secrets are not a describable kind');
   assert.equal(KINDS.configmap, undefined, 'ConfigMaps are not a describable kind');
@@ -123,8 +126,8 @@ test('evidence is recorded (signed) before tool data is released; withheld other
   const { server, backend } = makeServer();
   const ok = await server.callTool(HASH, 'list_pods', { namespace: 'apps' });
   assert.equal(ok.isError, false);
-  assert.match(ok.content[0].text, /<untrusted-data source="k8s:pods\/apps">/);
-  assert.equal(backend.calls[0].path, '/internal/agent/evidence');
+  assert.match(JSON.parse(ok.content[0].text).data.text, /<untrusted-data source="k8s:pods\/apps">/);
+  assert.equal(backend.calls[0].path, '/internal/agent/commands');
   assert.equal(backend.calls[0].verdict.ok, true);
   assert.equal(backend.calls[0].verdict.userHash, HASH);
 
@@ -136,9 +139,9 @@ test('evidence is recorded (signed) before tool data is released; withheld other
 
 test('propose_change is forwarded to the backend internal API with an HMAC signature and is labelled a proposal', async () => {
   const { server, backend } = makeServer();
-  const result = await server.callTool(HASH, 'propose_change', { title: 'scale web', operation: 'scale', kind: 'Deployment', namespace: 'apps', name: 'web', replicas: 2, reason: 'load' });
+  const result = await server.callTool(HASH, 'propose_change', { requestId: require('node:crypto').randomUUID(), title: 'scale web', operation: 'scale', kind: 'Deployment', namespace: 'apps', name: 'web', replicas: 2, reason: 'load' });
   assert.equal(result.isError, false);
-  const call = backend.calls.find((c) => c.path === '/internal/agent/proposals');
+  const call = backend.calls.find((c) => c.path === '/internal/agent/commands');
   assert.ok(call, 'proposal must go to the backend, never to Kubernetes');
   assert.equal(call.verdict.ok, true);
   assert.match(result.content[0].text, /Nothing has been applied/);

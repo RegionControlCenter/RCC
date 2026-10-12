@@ -340,7 +340,7 @@ interface ChangeControlState {
                 <div class="chain">
                   <span>Supabase intent</span><os-cicon [icon]="icons.arrow" [size]="14" /><span
                     >Gitea signed PR</span
-                  ><os-cicon [icon]="icons.arrow" [size]="14" /><span>second operator approval</span
+                  ><os-cicon [icon]="icons.arrow" [size]="14" /><span>명시적 운영자 승인 · 본인 승인 가능</span
                   ><os-cicon [icon]="icons.arrow" [size]="14" /><span>webhook + outbox</span
                   ><os-cicon [icon]="icons.arrow" [size]="14" /><span>reconciler receipt</span>
                 </div>
@@ -1413,7 +1413,7 @@ export class AdminChangeControl implements OnInit, OnDestroy {
     if (verdict === 'Failed') return '실패한 outbox 또는 reconcile 단계 수정';
     if (verdict === 'Observed') return 'observed state와 drift 증거 검토';
     if (!change.execution?.pull_number) return 'Gitea PR 생성 상태 확인';
-    if (!change.approvals.some((item) => item.status === 'approved')) return '두 번째 운영자 승인';
+    if (!change.approvals.some((item) => item.status === 'approved')) return '명시적 운영자 승인 · 본인 승인 가능';
     if (!change.execution?.merge_revision) return '보호 브랜치 merge 확인';
     return 'consumer reconciler 등록 또는 receipt 확인';
   }
@@ -1487,7 +1487,7 @@ export class AdminChangeControl implements OnInit, OnDestroy {
   }
   approvalLabel(change: ChangeRequest): string {
     const latest = change.approvals[change.approvals.length - 1];
-    return latest ? latest.status : 'awaiting second operator';
+    return latest ? latest.status : '운영자 승인 대기 · 본인 승인 가능';
   }
   async loadRequestedTemplate(): Promise<void> {
     const templateId = this.route.snapshot.queryParamMap.get('template');
@@ -1546,7 +1546,7 @@ export class AdminChangeControl implements OnInit, OnDestroy {
         type: 'success',
         text: result.duplicate
           ? `기존 요청 ${result.requestId}을 사용합니다.`
-          : `Gitea PR #${result.pullRequest?.number || '—'}을 생성했습니다. 두 번째 운영자 승인 후 설치와 Ready 검증이 자동 실행됩니다.`,
+          : `Gitea PR #${result.pullRequest?.number || '—'}을 생성했습니다. 권한 있는 운영자의 명시적 승인 후 반영과 Ready 검증이 자동 실행됩니다. 제안자 본인도 승인할 수 있습니다.`,
       });
       this.activeTab.set('approval');
       await this.refresh(true);

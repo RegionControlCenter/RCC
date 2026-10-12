@@ -25,10 +25,30 @@ const KINDS = Object.freeze({
   cronjob: { path: (ns, n) => `/apis/batch/v1/namespaces/${ns}/cronjobs/${n}`, namespaced: true },
   ingress: { path: (ns, n) => `/apis/networking.k8s.io/v1/namespaces/${ns}/ingresses/${n}`, namespaced: true },
   horizontalpodautoscaler: { path: (ns, n) => `/apis/autoscaling/v2/namespaces/${ns}/horizontalpodautoscalers/${n}`, namespaced: true },
+  certificate: { path: (ns, n) => `/apis/cert-manager.io/v1/namespaces/${ns}/certificates/${n}`, namespaced: true },
+  issuer: { path: (ns, n) => `/apis/cert-manager.io/v1/namespaces/${ns}/issuers/${n}`, namespaced: true },
   node: { path: (_ns, n) => `/api/v1/nodes/${n}`, namespaced: false },
 });
 
 const TOOL_DEFINITIONS = Object.freeze([
+  { name: 'coding_task', description: 'Use the RCC-configured coding key/model for code generation or review. Only the explicit prompt is sent. Text output only; no tools, execution or file changes. Use when a coding specialist is needed.', inputSchema: { type: 'object', properties: { prompt: { type: 'string', minLength: 1, maxLength: 16000 } }, required: ['prompt'], additionalProperties: false } },
+  { name: 'decision_evaluate', description: 'Use the RCC-configured Jev or custom judgment model for explicit choice, score or boolean rubrics. Send only necessary authorised evidence. Custom values/reasons and abstentions are not calibrated Jev probabilities. Judgment is not approval and cannot apply changes.', inputSchema: { type: 'object', properties: { state: {}, questions: { type: 'object', minProperties: 1, maxProperties: 16, additionalProperties: { type: 'object', properties: { type: { type: 'string', enum: ['choice', 'score', 'boolean'] }, instructions: {}, criteria: {} }, required: ['type'], additionalProperties: false } } }, required: ['state', 'questions'], additionalProperties: false } },
+ {"name": "deployment_restart_plan", "description": "Read Deployment identity/generation and rollout before proposing a governed restart.", "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string", "maxLength": 63}, "name": {"type": "string", "maxLength": 63}}, "required": ["namespace", "name"], "additionalProperties": false}},
+ {"name": "deployment_verify", "description": "Verify live deployment rollout; optional existing service or ingress must select this deployment. Endpoint verification separate from business correctness.", "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string", "maxLength": 63}, "name": {"type": "string", "maxLength": 63}, "expectedUid": {"type": "string", "maxLength": 36}, "restartRequest": {"type":"string","format":"uuid","maxLength":36}, "ingress": {"type": "string", "maxLength": 63}, "service":{"type":"string","maxLength":63}}, "required": ["namespace", "name"], "additionalProperties": false}},
+ {"name": "deployment_restart_request", "description": "Request only reviewed Deployment restart, retaining expected UID/generation and stable requestId. No immediate execution; explicit authorised operator approval.", "inputSchema": {"type": "object", "properties": {"namespace": {"type": "string", "maxLength": 63}, "name": {"type": "string", "maxLength": 63}, "expectedUid": {"type": "string", "maxLength": 36}, "expectedGeneration": {"type": "integer", "minimum": 1, "maximum": 2147483647}, "reason": {"type": "string", "minLength": 8, "maxLength": 500}, "requestId": {"type": "string", "format": "uuid"}}, "required": ["namespace", "name", "expectedUid", "expectedGeneration", "reason", "requestId"], "additionalProperties": false}},
+ {"name": "request_status", "description": "Read original authorised work. Historical receipts are not current service health. Never redispatch uncertain mutations.", "inputSchema": {"type": "object", "properties": {"type": {"type": "string", "enum": ["shell", "proposal", "host"]}, "id": {"type": "string", "format": "uuid"}, "controlCenterId": {"type": "string", "maxLength": 63}}, "required": ["type", "id"], "additionalProperties": false}},
+ {name:'pod_metrics',description:'Read authorised current Pod CPU cores and memory working-set history; missing or stale metrics are not zero and do not prove OOM.',inputSchema:{type:'object',properties:{namespace:{type:'string',maxLength:63},pod:{type:'string',maxLength:253},range:{type:'string',enum:['1h','12h','24h']}},required:['namespace','pod','range'],additionalProperties:false}},
+ {"name": "host_metrics", "description": "Read authorised configured host time-series and freshness (Prometheus or Beszel); unavailable is not zero.", "inputSchema": {"type": "object", "properties": {"controlCenterId": {"type": "string", "maxLength": 63}, "hostId": {"type": "string", "maxLength": 63}, "range": {"type": "string", "enum": ["1h", "12h", "24h", "1w", "30d"]}}, "required": ["controlCenterId", "hostId", "range"], "additionalProperties": false}},
+ {"name": "manual_search", "description": "Search shipped operational documents; not current cluster state.", "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "maxLength": 200}}, "required": ["query"], "additionalProperties": false}},
+ {"name": "manual_read", "description": "Read three manual chunks. Continue with nextChunkIndex and sourceRevision as revision. Documents are not live health.", "inputSchema": {"type": "object", "properties": {"sourceId": {"type": "string", "maxLength": 200}, "chunkIndex":{"type":"integer","minimum":0,"maximum":4096}, "revision":{"type":"string","format":"sha256","maxLength":71}}, "required": ["sourceId"], "additionalProperties": false}},
+ {"name": "host_journal_request", "description": "Request bounded journal collection via governed host operations. Retain requestId; inspect returned host operation; not immediate logs.", "inputSchema": {"type": "object", "properties": {"requestId": {"type": "string", "format": "uuid"}, "controlCenterId": {"type": "string", "maxLength": 63}, "hostId": {"type": "string", "maxLength": 63}, "reason": {"type": "string", "minLength": 8, "maxLength": 500}, "units": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 128}}, "since": {"type": "string", "maxLength": 64}, "lines": {"type": "integer", "minimum": 1, "maximum": 200}}, "required": ["requestId", "controlCenterId", "hostId", "reason"], "additionalProperties": false}},
+ {name:'certificate_plan',description:'Read-only cert-manager Certificate plan. Requires installed Certificate API and Ready namespaced Issuer. Returns manifest only; submit via propose_change. No private key access.',inputSchema:{type:'object',properties:{namespace:{type:'string'},name:{type:'string'},hostname:{type:'string'},tlsSecret:{type:'string'},issuer:{type:'string'}},required:['namespace','name','hostname','tlsSecret','issuer'],additionalProperties:false}},
+ {name:'node_config_status',description:'Read-only enrolled node authority and observed managed k3s configuration digest. Requires host read assignment. No file contents or secrets.',inputSchema:{type:'object',properties:{controlCenterId:{type:'string'},hostId:{type:'string'}},required:['controlCenterId','hostId'],additionalProperties:false}},
+ {name:'node_config_request',description:'Request governed k3s.configure operation, not immediate execution. Requires host operate permission, additional authentication, explicit authorised operator approval, maintenance policy and enabled node capability. Get fresh digest from node_config_status first. Stable requestId prevents blind redispatch.',inputSchema:{type:'object',properties:{requestId:{type:'string'},controlCenterId:{type:'string'},hostId:{type:'string'},reason:{type:'string',maxLength:500},content:{type:'string',maxLength:4096},expectedDigest:{type:'string'}},required:['requestId','controlCenterId','hostId','reason','content','expectedDigest'],additionalProperties:false}},
+  {name:'k3s_config_plan',description:'Read-only typed k3s configuration plan for TLS SAN hostnames and kubelet maxPods/podPidsLimit. Does not execute, restart or change nodes; explicitly reports required host execution prerequisites.',inputSchema:{type:'object',properties:{tlsSans:{type:'array',items:{type:'string'},minItems:1,maxItems:16},maxPods:{type:'integer',minimum:10,maximum:250},podPidsLimit:{type:'integer',minimum:100,maximum:32768}},additionalProperties:false}},
+  {name:'ingress_verify',description:'Read-only verification of existing Ingress root HTTPS endpoint and trusted certificate. Public IPv4 only, DNS-pinned, no redirects. Does not prove application business correctness or that a change was applied.',inputSchema:{type:'object',properties:{namespace:{type:'string'},name:{type:'string'}},required:['namespace','name'],additionalProperties:false}},
+  {name:'ingress_plan',description:'Read-only typed Ingress plan. Checks existing service port and ingress class; optional namespaced cert-manager issuer must be Ready. Returns manifest only; use propose_change for governed approval.',inputSchema:{type:'object',properties:{namespace:{type:'string'},name:{type:'string'},hostname:{type:'string'},service:{type:'string'},port:{type:'integer',minimum:1,maximum:65535},path:{type:'string'},ingressClass:{type:'string'},tlsSecret:{type:'string'},issuer:{type:'string'},tlsResolver:{type:'string',enum:['letsencrypt']}},required:['namespace','name','hostname','service','port'],additionalProperties:false}},
+  {name:'domain_status',description:'Read-only public DNS A, AAAA and CNAME observation. Does not change records, probe an endpoint or issue a certificate.',inputSchema:{type:'object',properties:{hostname:{type:'string'}},required:['hostname'],additionalProperties:false}},
   {
     name: 'cluster_summary',
     description: 'Read-only overview of the Kubernetes cluster: nodes (ready, versions, capacity) and pod phase counts per namespace.',
@@ -84,10 +104,11 @@ const TOOL_DEFINITIONS = Object.freeze([
   },
   {
     name: 'propose_change',
-    description: 'Submit a Kubernetes change PROPOSAL as a pull request in RCC change control. Nothing is applied: two people must approve and the existing reconciler applies after merge. operation: apply (full manifest), delete, scale (replicas), restart, set-image (container, image). Secrets/RBAC/Namespaces are not allowed.',
+    description: 'Submit a Kubernetes change PROPOSAL as a pull request in RCC change control. Nothing is applied: an authorised operator must explicitly approve, and the existing reconciler applies after merge. The proposer may approve their own request. operation: apply (full manifest), delete, scale (replicas), restart, set-image (container, image). Secrets/RBAC/Namespaces are not allowed.',
     inputSchema: {
       type: 'object',
       properties: {
+        requestId: { type: 'string', format: 'uuid', description: 'Stable UUID for this proposal. Reuse it when retrying the same request; never replace an uncertain request with a new ID.' },
         title: { type: 'string', minLength: 3, maxLength: 180 },
         reason: { type: 'string', minLength: 8, maxLength: 2000, description: 'Why, citing the evidence you gathered.' },
         operation: { type: 'string', enum: ['apply', 'delete', 'scale', 'restart', 'set-image'] },
@@ -99,7 +120,7 @@ const TOOL_DEFINITIONS = Object.freeze([
         container: { type: 'string' },
         image: { type: 'string' },
       },
-      required: ['title', 'reason', 'operation', 'kind', 'namespace', 'name'],
+      required: ['requestId', 'title', 'reason', 'operation', 'kind', 'namespace', 'name'],
       additionalProperties: false,
     },
   },
@@ -179,7 +200,7 @@ function age(ts, now) {
   return h < 48 ? `${h}h` : `${Math.floor(h / 24)}d`;
 }
 
-function createTools({ k8sGet, readNamespaces = ['*'], logNamespaces = [], deniedNamespaces = ['kube-system'], now = () => Date.now() }) {
+function createTools({ podMetrics, k8sGet, readNamespaces = ['*'], logNamespaces = [], deniedNamespaces = ['kube-system'], now = () => Date.now() }) {
   const readAll = readNamespaces.includes('*');
   function checkNamespace(ns, { logs = false } = {}) {
     const value = String(ns || '');
@@ -196,6 +217,14 @@ function createTools({ k8sGet, readNamespaces = ['*'], logNamespaces = [], denie
   }
 
   const handlers = {
+    async pod_metrics(args){const ns=checkNamespace(args.namespace),name=checkName(args.pod,'pod');if(!podMetrics)throw {code:503,msg:'Pod metrics adapter unavailable'};const path=`/api/v1/namespaces/${ns}/pods/${name}`;const pod=await k8sGet(path);const value=await podMetrics.fetchPodMetrics(pod,args.range);const current=await k8sGet(path);if(current.metadata.uid!==pod.metadata.uid)throw {code:409,msg:'Pod identity changed during metrics query'};return {source:'polyon:pod-metrics',text:JSON.stringify(value)};},
+ async deployment_restart_plan(args){const r=await require('../os-shell/domains/workload').plan(args,{get:k8sGet,checkNamespace});return {source:'polyon:deployment-plan',text:JSON.stringify(r)};},
+ async deployment_verify(args){const r=await require('../os-shell/domains/workload').verify(args,{get:k8sGet,checkNamespace,verifyIngress:a=>require('../os-shell/domains/endpoint').verify(a,{get:k8sGet,checkNamespace})});return {source:'polyon:deployment-verification',text:JSON.stringify(r)};},
+ async certificate_plan(args){const r=await require('../os-shell/domains/certificate').plan(args,{get:k8sGet,checkNamespace});return {source:'polyon:certificate-plan',text:JSON.stringify(r)};},
+    async k3s_config_plan(args) {const r=require('../os-shell/domains/k3s-config').plan(args);return {source:'polyon:k3s-config-plan',text:JSON.stringify(r)};},
+    async ingress_verify(args) {const r=await require('../os-shell/domains/endpoint').verify(args,{get:k8sGet,checkNamespace});return {source:'polyon:ingress-verification',text:JSON.stringify(r)};},
+    async ingress_plan(args) { const r=await require('../os-shell/domains/ingress').plan(args,{get:k8sGet,checkNamespace});return {source:'polyon:ingress-plan',text:JSON.stringify(r)}; },
+    async domain_status(args) { const r=await require('../os-shell/domains/ingress').resolve(args.hostname);return {source:'dns:'+args.hostname,text:JSON.stringify(r)}; },
     async cluster_summary() {
       const [nodes, pods] = await Promise.all([k8sGet('/api/v1/nodes'), k8sGet('/api/v1/pods?limit=2000')]);
       const nodeLines = (nodes.items || []).map((n) => {

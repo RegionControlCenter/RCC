@@ -1,5 +1,6 @@
 import { Injectable, signal } from '@angular/core';
 import { normalizeTotpQrCode } from './totp-qr';
+import { canAdoptSession } from './session-sync';
 
 interface SupabaseMfaFactor {
   id: string;
@@ -52,8 +53,8 @@ export interface TotpEnrollment {
 }
 
 /**
- * Console identity authority is Supabase Auth.  Tokens are kept per browser
- * tab and are never exchanged through a parallel identity provider.
+ * Console identity authority is Supabase Auth.  Tokens remain in tab-local storage. Same-account tabs exchange current
+ * sessions in memory only, verified against the existing identity authority.
  */
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -82,6 +83,56 @@ export class AuthService {
   private pendingMfaFactorId = '';
   private refreshTimer: number | null = null;
   private refreshInFlight: Promise<void> | null = null;
+
+  private readonly sessionChannel = typeof BroadcastChannel === 'undefined'
+    ? null : new BroadcastChannel('polyon.auth.session.v1');
+  private sessionEpoch = 0;
+
+  constructor() {
+    if (this.sessionChannel) this.sessionChannel.onmessage = (event) => {
+      void this.receiveSessionMessage(event.data).catch(() => { /* ignore rejected/stale peer sessions */ });
+    };
+    window.addEventListener('focus', () => this.requestPeerSession());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.requestPeerSession();
+    });
+  }
+
+  private requestPeerSession(): void {
+    if (this.subject()) this.sessionChannel?.postMessage({ type: 'request', subject: this.subject() });
+  }
+
+  private async receiveSessionMessage(message: unknown): Promise<void> {
+    if (!message || typeof message !== 'object') return;
+    const data = message as { type?: string; subject?: string; session?: SupabaseSession };
+    if (!this.subject() || data.subject !== this.subject()) return;
+    if (data.type === 'logout') {
+      this.clearSession(false);
+      this.loginRequired.set(true);
+      return;
+    }
+    if (data.type === 'request') {
+      const session = this.loadSession();
+      if (session && this.hasValidToken()) this.sessionChannel?.postMessage({ type: 'session', subject: this.subject(), session });
+      return;
+    }
+    const incoming = data.session;
+    if (data.type !== 'session' || !incoming || !canAdoptSession(this.accessToken, incoming.access_token)) return;
+    const epoch = this.sessionEpoch;
+    const token = this.accessToken;
+    // JWT decoding is not authorization. The server validates the peer token
+    // before it can replace the active tab's identity or privilege display.
+    const verified = await this.authJson<{ subject?: string; groups?: string[] }>('/api/identity/session', { method: 'GET' }, incoming.access_token);
+    if (epoch !== this.sessionEpoch || token !== this.accessToken ||
+        !canAdoptSession(this.accessToken, incoming.access_token)) return;
+    if (verified.subject && verified.subject !== this.subject()) return;
+    if (!this.apply(incoming)) return;
+    this.saveSession(incoming);
+    this.scheduleSessionRefresh(incoming);
+    const groups = Array.isArray(verified.groups) ? verified.groups : [];
+    this.groups.set(groups); this.roles.set(groups);
+    this.loginRequired.set(false);
+  }
 
   setInitError(error: unknown): void {
     this.initError.set(String(error instanceof Error ? error.message : error || '인증 초기화 실패'));
@@ -228,12 +279,16 @@ export class AuthService {
   }
 
   async stepUpWithTotp(code: string): Promise<void> {
-    if (!this.accessToken) throw new Error('로그인 세션이 없습니다. 다시 로그인하세요.');
-    const factors = await this.listMfaFactors(this.accessToken);
+    if (!/^\d{6}$/.test(String(code || '').trim())) throw new Error('현재 6자리 인증 코드를 입력하세요.');
+    const token = this.accessToken, subject = this.subject(), epoch = this.sessionEpoch;
+    if (!token || !subject) throw new Error('로그인 세션이 없습니다. 다시 로그인하세요.');
+    const factors = await this.listMfaFactors(token);
+    if (epoch !== this.sessionEpoch || token !== this.accessToken || subject !== this.subject()) throw new Error('로그인 세션이 변경됐습니다. 현재 계정에서 다시 인증하세요.');
     const factor = this.factorItems(factors)
       .find((item) => item.factor_type === 'totp' && item.status === 'verified');
     if (!factor?.id) throw new Error('등록된 인증 앱이 없습니다. 내 정보 → 보안에서 먼저 등록하세요.');
-    const session = await this.challengeAndVerify(factor.id, code, this.accessToken);
+    const session = await this.challengeAndVerify(factor.id, code, token);
+    if (epoch !== this.sessionEpoch || token !== this.accessToken || subject !== this.subject() || this.jwtSubject(session.access_token) !== subject) throw new Error('로그인 세션이 변경됐습니다. 현재 계정에서 다시 인증하세요.');
     await this.activateSession(session);
   }
 
@@ -296,6 +351,7 @@ export class AuthService {
     const exp = Number(session.expires_at || this.jwtExp(session.access_token) || 0);
     if (!session.access_token || exp <= Math.floor(Date.now() / 1000) + 5) return false;
     const metadata = session.user?.user_metadata ?? {};
+    this.sessionEpoch++;
     this.accessToken = session.access_token;
     this.subject.set(String(session.user?.id || this.jwtSubject(session.access_token) || ''));
     this.email.set(String(session.user?.email || this.jwtClaim(session.access_token, 'email') || ''));
@@ -319,7 +375,9 @@ export class AuthService {
     try { window.sessionStorage.setItem(this.sessionKey, JSON.stringify(session)); } catch { /* storage unavailable */ }
   }
 
-  private clearSession(): void {
+  private clearSession(broadcast = true): void {
+    if (broadcast && this.subject()) this.sessionChannel?.postMessage({ type: 'logout', subject: this.subject() });
+    this.sessionEpoch++;
     if (this.refreshTimer !== null) {
       window.clearTimeout(this.refreshTimer);
       this.refreshTimer = null;
@@ -337,8 +395,12 @@ export class AuthService {
     if (!this.apply(session)) throw new Error('인증 서비스가 유효한 세션을 반환하지 않았습니다.');
     this.saveSession(session);
     this.scheduleSessionRefresh(session);
+    const epoch = this.sessionEpoch, token = this.accessToken;
     await this.refreshAuthorization();
+    if (epoch !== this.sessionEpoch || token !== this.accessToken) throw new Error('로그인 세션이 변경됐습니다. 현재 계정에서 다시 인증하세요.');
     this.loginRequired.set(false);
+    this.sessionChannel?.postMessage({ type: 'session', subject: this.subject(), session });
+    this.requestPeerSession();
   }
 
   /**
@@ -350,6 +412,7 @@ export class AuthService {
     if (this.refreshInFlight) return this.refreshInFlight;
     if (!session?.refresh_token) throw new Error('세션 갱신 토큰이 없습니다.');
 
+    const epoch = this.sessionEpoch;
     const previousAssurance = session.access_token ? this.jwtAssurance(session.access_token) : 'aal1';
     const request = (async () => {
       const response = await fetch('/auth/v1/token?grant_type=refresh_token', {
@@ -365,6 +428,7 @@ export class AuthService {
       if (!body.access_token || !body.refresh_token) {
         throw new Error('인증 서비스가 갱신된 세션을 반환하지 않았습니다.');
       }
+      if (epoch !== this.sessionEpoch) return;
       if (previousAssurance === 'aal2' && this.jwtAssurance(body.access_token) !== 'aal2') {
         throw new Error('갱신된 세션의 MFA 보증 수준이 낮아졌습니다.');
       }

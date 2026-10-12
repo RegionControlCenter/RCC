@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "repository": "openclaw/openclaw",
+  "approved": {
+    "version": "2026.10.1",
+    "sourceRef": "v2026.10.1",
+    "sourceCommit": "e178c39e9aae3fa440735217f9aef9574f286677",
+    "platform": "linux/arm64",
+    "image": "ghcr.io/openclaw/openclaw@sha256:7d9b121b1d03779689ac802321403bd049cee0ebdcd552db95f81418f1ddb4f5",
+    "schemaFixture": "docs/design/openclaw-2026.10.1-config-keys.json",
+    "gatewayProtocol": 4
+  },
+  "previous": [
+    {
+      "version": "2026.9.8",
+      "sourceRef": "v2026.9.8",
+      "sourceCommit": "fc23bc864e4553c2d215e479eeec47b67a0bf943",
+      "platform": "linux/arm64",
+      "image": "ghcr.io/openclaw/openclaw@sha256:d9af04f6ff74936e0dab1a780251f89a85ae70189529c8139eaf5e1c6be534fb",
+      "schemaFixture": "docs/design/openclaw-2026.9.8-config-keys.json",
+      "gatewayProtocol": 4
+    }
+  ],
+  "policy": {
+    "channel": "stable",
+    "automaticPromotion": false,
+    "candidateMayUseProductionState": false
+  }
+}

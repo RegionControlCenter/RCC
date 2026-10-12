@@ -418,7 +418,7 @@ const PLUGIN_LOCKED = Object.freeze({
   'admin-http-rpc': '관리 HTTP RPC 엔드포인트 노출(RCC 프록시 우회)',
   bonjour: 'mDNS 광고 = 게이트웨이 노출',
   'session-share': '공개 공유 링크 = 대화 외부 노출',
-  github: 'GitHub 직접 쓰기 = PR·2인 승인 우회',
+  github: 'GitHub 직접 쓰기 = PR·권한 있는 사용자 승인 우회',
   telegram: '외부 메신저 채널 = 대화 외부 반출 경로',
 });
 // Catalog categories that are locked surfaces, and categories whose plugins work by

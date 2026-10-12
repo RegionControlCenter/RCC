@@ -14,12 +14,13 @@
  *   - nothing is written, cached to disk, or fetched over the network
  *   - the seed is read once at startup and never reloaded from a request
  *
- * Scope boundary: this is the manual *reader* contract only. Concept graphs,
- * embeddings, semantic search, action-binding authoring and knowledge ingestion
- * remain gateway-owned and are not reimplemented here.
+ * Scope boundary: legacy manual endpoints preserve their lexical reader contract.
+ * mode=domain adds a release-published, authenticated PolyON corpus and internal
+ * multilingual embedding retrieval. No arbitrary ingestion or private sources.
  */
 
 const fs = require('fs');
+const {createDomainKnowledge}=require('./domain-knowledge');
 
 const MANUAL_ROUTE_PREFIX = '/api/manual/';
 const MAX_QUERY_CHARS = 200;
@@ -326,7 +327,9 @@ function loadSeed(seedPath) {
  * @param seedPath   absolute path to the generated manual seed
  * @param verifyReader  async (req) => actor; must throw {code,msg} when denied
  */
-function createManualApi({ seedPath, verifyReader, audit = async () => {}, now = () => Date.now() }) {
+function createManualApi({ seedPath, domainSeedPath, embedding, verifyReader, audit = async () => {}, now = () => Date.now() }) {
+  let domain=null,domainError="";
+  if(domainSeedPath)try{domain=createDomainKnowledge({seedPath:domainSeedPath,embedding});void domain.warm();}catch(e){domainError=e.message;}
   let index = null;
   let loadError = '';
   try {
@@ -393,12 +396,12 @@ function createManualApi({ seedPath, verifyReader, audit = async () => {}, now =
           schema: 'manual-search.opensphere.io/v1alpha1',
           generatedAt,
           query: q,
-          items: q ? searchManual(index, { q, limit }) : [],
+          ...(url.searchParams.get("mode")==="domain" ? (domain ? await domain.search(q,limit) : (()=>{throw {code:503,msg:"domain knowledge unavailable"};})()) : {items:q ? searchManual(index, { q, limit }) : []}),
         });
       } else {
         const sourceId = identifierParam(url.searchParams.get('sourceId'), 'sourceId', MAX_SOURCE_ID_CHARS);
         if (!sourceId) throw { code: 400, msg: 'sourceId required' };
-        const detail = documentDetail(index, sourceId);
+        const detail = domain?.detail(sourceId) || documentDetail(index, sourceId);
         await audit(actor, { action: 'rcc.manual.read', target: sourceId });
         sendJson(res, 200, {
           schema: 'manual-document.opensphere.io/v1alpha1',
@@ -416,7 +419,7 @@ function createManualApi({ seedPath, verifyReader, audit = async () => {}, now =
     handle,
     ready: () => Boolean(index),
     stats: () => (index
-      ? { documents: index.documents.length, seedVersion: index.seedVersion, sourceId: index.sourceMeta.id }
+      ? { documents: index.documents.length, seedVersion: index.seedVersion, sourceId: index.sourceMeta.id, domain:domain?.stats()||{error:domainError||"not configured"} }
       : { documents: 0, error: loadError }),
   };
 }

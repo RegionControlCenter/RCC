@@ -202,7 +202,7 @@ test('the backend image build context can reach everything the backend loads', (
   // The image is built from `backend/`, so a runtime path outside that
   // directory cannot be packaged no matter what the Dockerfile says.
   const dockerfile = read('backend/opensphere-console-backend/Dockerfile');
-  for (const match of dockerfile.matchAll(/^COPY\s+(?!--from)(\S+)/gm)) {
+  for (const match of dockerfile.matchAll(/^COPY\s+(?!--from)(?:--\S+\s+)*(\S+)/gm)) {
     const source = match[1];
     assert.ok(!source.startsWith('..'), `COPY ${source} escapes the backend build context`);
     assert.ok(

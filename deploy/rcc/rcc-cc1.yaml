@@ -217,6 +217,11 @@ spec:
             # and refuses the heartbeat route entirely when it is absent or
             # malformed, so an unenrolled cluster cannot accept host reports.
             - { name: RCC_AGENT_KEYS_FILE, value: /etc/rcc/agent-keys/agent-keys.json }
+            - { name: RCC_KNOWLEDGE_EMBEDDING_URL, value: "http://polyon-knowledge-embedding.polyon-rcc.svc.cluster.local:8080" }
+            - { name: RCC_PROMETHEUS_URL, value: "http://kps-prometheus.monitoring.svc.cluster.local:9090" }
+            - name: RCC_PROMETHEUS_HOST_BINDINGS
+              value: '{"cc1/cmars-oci-cc-01-4x24":"cmars-oci-cc-01-4x24"}'
+            # CC1 Shell host metrics use the existing Prometheus node-exporter.
             # Beszel host metrics are NOT configured on CC1: there is no Beszel
             # hub here (no beszel-system namespace, no beszel.cc1 ingress) and
             # no `readonly` reader. Without RCC_BESZEL_URL/RCC_BESZEL_CONFIG_FILE
@@ -246,7 +251,11 @@ spec:
             # Gateways trust identity headers only from the k3s pod range; the
             # gateway NetworkPolicy further limits ingress to this backend pod.
             - { name: AGENT_TRUSTED_PROXY_CIDRS, value: "10.42.0.0/16" }
-            - { name: AGENT_LLM_ALLOWED_HOSTS, value: "api.openai.com,api.anthropic.com,generativelanguage.googleapis.com,api.x.ai,api.deepseek.com,openrouter.ai,api.mistral.ai" }
+            - { name: AGENT_LLM_ALLOWED_HOSTS, value: "api.openai.com,api.anthropic.com,generativelanguage.googleapis.com,api.x.ai,api.deepseek.com,openrouter.ai,api.mistral.ai,api.typesafe.ai" }
+            # Optional roots for older/operator-managed connections. New
+            # custom connections approve their exact root on admin+AAL2 save;
+            # no env edit is needed. Preserve destination-specific routing.
+            - { name: AGENT_LLM_CUSTOM_ENDPOINTS, value: "[]" }
             - { name: AGENT_PROPOSAL_DENIED_NAMESPACES, value: "kube-system,kube-public,kube-node-lease,polyon-rcc-agent" }
             - name: POD_IP
               valueFrom:
@@ -266,6 +275,12 @@ spec:
             - name: GITEA_WEBHOOK_SECRET
               valueFrom:
                 secretKeyRef: { name: polyon-gitea-control-plane, key: webhook-secret, optional: true }
+            - name: WORKLOAD_RECONCILER_TOKEN
+              valueFrom:
+                secretKeyRef: { name: polyon-workload-reconciler, key: token }
+            - name: NETWORK_RECONCILER_TOKEN
+              valueFrom:
+                secretKeyRef: { name: polyon-network-reconciler, key: token }
             - name: RECONCILER_RECEIPT_TOKEN
               valueFrom:
                 secretKeyRef: { name: polyon-gitea-control-plane, key: reconciler-token, optional: true }

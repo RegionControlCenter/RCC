@@ -1,0 +1,52 @@
+name: OpenClaw Upstream Compatibility
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 0,12 * * *'
+  pull_request:
+    paths:
+      - backend/opensphere-console-backend/agent-*.js
+      - backend/opensphere-console-backend/openclaw-release.json
+      - scripts/*openclaw*
+      - scripts/lib/openclaw-*
+      - .github/workflows/openclaw-upstream.yml
+permissions:
+  contents: read
+concurrency:
+  group: openclaw-upstream-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.21.0'
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - name: Install isolated test dependency (no SDK checkout or production keys)
+        run: npm install --prefix "$RUNNER_TEMP/r2d2-deps" --ignore-scripts --no-audit --no-fund --no-save js-yaml@4.3.0
+      - name: Verify approved pin
+        run: node scripts/openclaw-pin.mjs --check
+      - name: Discover, compare complete source trees, and validate synthetic candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: NODE_PATH="$RUNNER_TEMP/r2d2-deps/node_modules" node scripts/maintain-openclaw.mjs --out "$RUNNER_TEMP/openclaw-upstream" --probe --force
+      - name: Publish review artifacts, including failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openclaw-upstream-${{ github.run_id }}
+          path: ${{ runner.temp }}/openclaw-upstream
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Review summary
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/openclaw-upstream/status.md"; then
+            cat "$RUNNER_TEMP/openclaw-upstream/status.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo 'No production deploy, pin changes, write token, or automatic merge.' >> "$GITHUB_STEP_SUMMARY"

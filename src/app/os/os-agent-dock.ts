@@ -35,7 +35,7 @@ import { OsAgentTranscript } from './os-agent-transcript';
     <div class="dk-head">
       <span class="dk-mark" aria-hidden="true">✦</span>
       <div class="dk-title">
-        <strong>AI 에이전트</strong>
+        <strong>R2D2(22)</strong>
         <span class="dk-sub" [title]="store.sessionTitle()">{{ store.sessionTitle() }}</span>
       </div>
       <button type="button" class="dk-icon" (click)="newChat()" [disabled]="store.busy()" title="새 대화" aria-label="새 대화">
@@ -90,7 +90,7 @@ import { OsAgentTranscript } from './os-agent-transcript';
     </div>
     <div class="dk-foot">
       <os-agent-composer [showContext]="true" placeholder="무엇이든 물어보세요… (Enter 보내기)" />
-      <div class="dk-legal">읽기 전용 도구로 근거를 수집합니다 · 변경은 Gitea PR 제안(2인 승인)만</div>
+      <div class="dk-legal">읽기 전용 도구로 근거를 수집합니다 · 변경은 Gitea PR 제안(사용자 승인)만</div>
     </div>
   `,
   styles: [`

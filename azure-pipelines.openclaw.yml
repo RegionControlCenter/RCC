@@ -1,0 +1,37 @@
+# Current source repository is Azure DevOps. This pipeline is opt-in until
+# registered there; the local OpenClaw command automation can run immediately.
+trigger: none
+pr: none
+schedules:
+  - cron: '15 0,12 * * *'
+    displayName: OpenClaw upstream review twice daily
+    branches:
+      include:
+        - feat/rcc-cc1-openclaw-agent
+    always: true
+pool:
+  vmImage: ubuntu-24.04
+jobs:
+  - job: OpenClawCompatibility
+    timeoutInMinutes: 35
+    steps:
+      - checkout: self
+        persistCredentials: false
+      - task: NodeTool@0
+        inputs:
+          versionSpec: '24.21.0'
+      - script: |
+          # Hosted x64 runner needs arm64 emulation; production image stays arm64.
+          docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install arm64
+          npm install --prefix "$(Agent.TempDirectory)/r2d2-deps" --ignore-scripts --no-audit --no-fund --no-save js-yaml@4.3.0
+          node scripts/openclaw-pin.mjs --check
+        displayName: Prepare isolated compatibility runner
+      - script: |
+          NODE_PATH="$(Agent.TempDirectory)/r2d2-deps/node_modules" node scripts/maintain-openclaw.mjs --out "$(Agent.TempDirectory)/openclaw-upstream" --probe --force
+        displayName: Discover and validate candidate (no deployment)
+      - task: PublishPipelineArtifact@1
+        condition: always()
+        inputs:
+          targetPath: '$(Agent.TempDirectory)/openclaw-upstream'
+          artifact: openclaw-upstream-review
+        displayName: Retain success/failure evidence

@@ -119,6 +119,7 @@ const MAX_RECEIPT_OUTPUT = 48 * 1024;
 
 /** Per-operation lease budget, mirroring console.host_operation_type. */
 const LEASE_SECONDS = {
+  'k3s.configure': 900,
   'journal.query': 120,
   'service.restart': 300,
   'host.reboot': 900,
@@ -207,6 +208,15 @@ function boundedReason(value) {
 function normalizeParameters(operation, raw, context = {}) {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   switch (operation) {
+    case 'k3s.configure': {
+      if(Object.keys(input).some(k=>!['content','expectedDigest'].includes(k)))throw {code:400,msg:'unexpected k3s argument'};
+      let values;try{values=JSON.parse(input.content);}catch{throw {code:400,msg:'k3s content must be bounded JSON'};}
+      const typed={};for(const [k,v] of Object.entries(values||{})){if(k==='tls-san+')typed.tlsSans=v;else if(k==='kubelet-arg+'){if(!Array.isArray(v))throw {code:400,msg:'invalid kubelet args'};for(const arg of v){const m=/^(max-pods|pod-max-pids)=([0-9]+)$/.exec(arg);if(!m)throw {code:400,msg:'unsupported kubelet option'};const key=m[1]==='max-pods'?'maxPods':'podPidsLimit';if(typed[key]!==undefined)throw {code:400,msg:'duplicate kubelet option'};typed[key]=Number(m[2]);}}else throw {code:400,msg:'unsupported k3s key'};}
+      require('../os-shell/domains/k3s-config').normalize(typed);
+      if(typeof input.content!=='string'||Buffer.byteLength(input.content)>4096||!/^sha256:[0-9a-f]{64}$/.test(input.expectedDigest||''))throw {code:400,msg:'content and pre-state digest required'};
+      if(context.snapshot?.operations?.k3sConfigDigest!==input.expectedDigest)throw {code:409,msg:'k3s pre-state digest does not match current host snapshot'};
+      return {content:input.content,expectedDigest:input.expectedDigest};
+    }
     case 'network.configure':
       return normalizeNetworkConfigure(input, context);
     case 'mount.configure':
@@ -887,7 +897,9 @@ function planFor(row, nowMs) {
       lines: parameters.lines || 200,
       maxBytes: 0,
     };
-  } else if (row.operation === 'service.restart') {
+  } else if (row.operation === 'k3s.configure') {
+ plan.k3s={content:parameters.content,expectedDigest:parameters.expectedDigest,drainConfirmed:row.maintenance?.drain?.drained===true};
+ } else if (row.operation === 'service.restart') {
     plan.service = { unit: parameters.unit };
   } else if (row.operation === 'package.refresh') {
     plan.packageRefresh = { manager: parameters.manager || SUPPORTED_PACKAGE_MANAGER };
@@ -1606,6 +1618,11 @@ function createOperationApi({
     const snapshot = snapshotPayload(host);
     const operations = snapshot?.operations;
 
+    if (operation === 'k3s.configure') {
+      if(operations?.k3sEnabled!==true||operations.k3sConfigDigest!==parameters.expectedDigest)throw {code:409,msg:'host has not granted k3s configuration authority or its state changed'};
+      const collected=Date.parse(snapshot.collectedAt||'');if(!Number.isFinite(collected)||now()-collected>120000||collected-now()>5000)throw {code:409,msg:'fresh k3s host snapshot is required'};
+      return;
+    }
     if (operation === 'service.restart') {
       const granted = Array.isArray(host?.restart_allowlist) ? host.restart_allowlist : [];
       const reported = agentAllowlist(snapshot, 'restartAllowlist');
@@ -1797,8 +1814,8 @@ function createOperationApi({
   }
 
 
-  async function handleCreate(req, res, controlCenterId, hostId) {
-    const body = parseBody(await readRawBody(req, 64 * 1024));
+  async function handleCreate(req, res, controlCenterId, hostId, suppliedBody=null) {
+    const body = suppliedBody||parseBody(await readRawBody(req, 64 * 1024));
     const operation = String(body.operation ?? '');
     const spec = await restRequest('host_operation_type', {
       query: `operation=eq.${encodeURIComponent(operation)}&select=*`,
@@ -1906,7 +1923,7 @@ function createOperationApi({
     // High-risk work waits for a second person; low-risk work is approved by
     // the requester in the same step, which the database still re-checks.
     let row;
-    if (type.requires_second_person) {
+    if (type.risk_level === 'high') {
       row = await transition(id, 'requested', { status: 'awaiting_approval' });
       await recordEvent(id, 'awaiting_approval', 'human', actor.sub, 'ok', { operation });
     } else {
@@ -1996,10 +2013,7 @@ function createOperationApi({
     if (row.host_operation_type?.risk_level === 'high') requireAssurance(actor);
 
     if (decision === 'approve') {
-      // Two-person control is enforced here and again by the database trigger.
-      if (row.host_operation_type?.requires_second_person && row.requested_by === actor.sub) {
-        throw { code: 403, msg: 'this operation requires a different person to approve it' };
-      }
+      // Explicit approval may be performed by the requester; authority and digest remain checked.
       const updated = await transition(operationId, ['requested', 'awaiting_approval'], {
         status: 'approved',
         approved_by: actor.sub,
@@ -2583,7 +2597,7 @@ function createOperationApi({
     }
   }
 
-  return { handle, parseRoute, prepare, reconcileUncordon, contentDigest, normalizeParameters, planFor, validateReceipt };
+  return { handle, parseRoute, prepare, reconcileUncordon, contentDigest, normalizeParameters, planFor, validateReceipt, requestFromAgent:handleCreate };
 }
 
 module.exports = {

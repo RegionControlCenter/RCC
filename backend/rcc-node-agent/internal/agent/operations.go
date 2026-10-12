@@ -28,6 +28,7 @@ type PlanSource interface {
 
 // OperationRunner drives one operation at a time from claim to receipt.
 type OperationRunner struct {
+	K3s      *execute.K3sExecutor
 	Source   PlanSource
 	Store    *state.Store
 	Executor *execute.Executor
@@ -77,6 +78,14 @@ func (r *OperationRunner) RecoverPending(ctx context.Context) error {
 		// settings go back on now rather than waiting for somebody to notice.
 		recovery := map[string]string{"recovered": "true"}
 		message := "agent restarted while the operation was in flight; the result is unknown and it was not retried"
+		if record.Operation == plan.OpK3sConfigure && r.K3s != nil {
+			if err := r.K3s.Rollback(ctx, record.Evidence); err != nil {
+				message = "k3s interrupted recovery failed: " + err.Error()
+			} else {
+				message = "interrupted k3s configuration rolled back and readiness verified"
+				recovery["rollback"] = "verified"
+			}
+		}
 		if record.Operation == plan.OpNetworkConfigure {
 			message = r.restoreInterruptedNetwork(ctx, record, recovery)
 		}
@@ -364,6 +373,27 @@ func (r *OperationRunner) run(ctx context.Context, p *plan.Plan, record *state.R
 	}
 
 	switch p.Operation {
+	case plan.OpK3sConfigure:
+		receipt.FinishedAt = r.now()
+		if r.K3s == nil {
+			receipt.Outcome = plan.OutcomeFailed
+			receipt.Message = "k3s configuration authority is unavailable"
+			return receipt
+		}
+		executor := *r.K3s
+		executor.Persist = func(evidence map[string]string) error { return r.Store.SetEvidence(p.OperationID, evidence) }
+		evidence, err := executor.Apply(ctx, p.K3s)
+		receipt.Evidence = evidence
+		receipt.FinishedAt = r.now()
+		if err != nil {
+			receipt.Outcome = plan.OutcomeFailed
+			receipt.Message = err.Error()
+			receipt.ExitCode = -1
+		} else {
+			receipt.Outcome = plan.OutcomeSucceeded
+			receipt.Message = "managed k3s configuration applied and node readiness verified"
+		}
+		return receipt
 	case plan.OpJournalQuery:
 		result, err := r.Executor.Journal(ctx, p.Journal)
 		receipt.FinishedAt = r.now()

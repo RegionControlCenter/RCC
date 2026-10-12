@@ -1,0 +1,28 @@
+#!/usr/bin/env node
+import { readFile, writeFile, readdir } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { values } = parseArgs({ options: { id: { type: 'string' }, upstream: { type: 'string' } } });
+if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,99}$/.test(values.id || '')) throw new Error('--id must be an explicit build identifier');
+const files = ['package.json', 'src/app/core/agent.service.ts', 'src/app/core/http.service.ts', 'src/app/pages/admin-agent.ts'];
+for (const dir of ['backend/opensphere-console-backend', 'src/app/pages/openclaw']) {
+  for (const file of await readdir(path.join(root, dir))) if (/\.(?:js|ts|json)$/.test(file) && !file.includes('.test.') && file !== 'r2d2-build.json') files.push(`${dir}/${file}`);
+}
+const sourceDigest = createHash('sha256').update((await Promise.all(files.sort().map(async (f) => `${f}:${createHash('sha256').update(await readFile(path.join(root, f))).digest('hex')}`))).join('\n')).digest('hex');
+const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+let upstream = null;
+if (values.upstream) {
+  const snapshot = JSON.parse(await readFile(path.resolve(values.upstream), 'utf8'));
+  if (snapshot.draft !== false || snapshot.prerelease !== false || !/^v20\d{2}\.\d{1,2}\.\d{1,2}(?:-\d+)?$/.test(snapshot.tag || '')) throw new Error('Invalid official upstream snapshot');
+  upstream = { version: snapshot.tag.slice(1), url: snapshot.url, publishedAt: snapshot.publishedAt, checkedAt: snapshot.checkedAt, source: 'official-github-release-api' };
+  if (!Number.isFinite(Date.parse(upstream.checkedAt || ''))) throw new Error('Snapshot needs its real checkedAt');
+}
+const build = { schemaVersion: 1, name: 'R2D2(22)', packageName: pkg.name, packageVersion: pkg.version, id: values.id,
+  builtAt: new Date().toISOString(), sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+  modified: execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim().length > 0, sourceDigest, upstream };
+await writeFile(path.join(root, 'backend/opensphere-console-backend/r2d2-build.json'), `${JSON.stringify(build, null, 2)}\n`);
+console.log(JSON.stringify({ name: build.name, packageVersion: build.packageVersion, id: build.id, sourceDigest }));

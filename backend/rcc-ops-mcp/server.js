@@ -11,6 +11,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { TOOL_DEFINITIONS, createTools } = require('./tools');
+const {IDS,REVISION}=require('../os-shell/commands');
 // Single source of truth: the backend module. The image copies it next to this
 // file (see Dockerfile); in the repository it is resolved from the backend.
 const { signRequest } = (() => {
@@ -92,32 +93,25 @@ function createMcpServer({
   async function callTool(hash, name, args) {
     if (!definitions.some((t) => t.name === name)) return textResult(`Tool ${name} is not available.`, true);
     if (limited(hash)) return textResult('Rate limit exceeded for this agent runtime; wait a minute.', true);
-    if (name === 'propose_change') {
-      const r = await backend('/internal/agent/proposals', hash, args || {});
-      log({ level: 'info', msg: 'propose_change', user: hash, status: r.status });
-      if (!r.ok) return textResult(`Proposal was NOT created: ${r.body?.error || `backend ${r.status}`}`, true);
-      return textResult(JSON.stringify({
-        proposal: r.body,
-        reminder: 'This is a proposal (Gitea pull request) only. Nothing has been applied. Two people must approve it in RCC change control.',
-      }, null, 1));
+    if (['coding_task', 'decision_evaluate'].includes(name)) {
+      const r = await backend('/internal/agent/model-task', hash, { tool: name, arguments: args }).catch(() => ({ ok: false, status: 503 }));
+      log({ level: 'info', msg: 'model.task', tool: name, user: hash, status: r.status });
+      if (!r.ok) return textResult('Selected model unavailable: ' + String(r.body?.error || 'model task service unavailable'), true);
+      const result = r.body;
+      if (result?.schema !== 'polyon.agent.model-task/v1' || result.purpose !== (name === 'coding_task' ? 'coding' : 'judgment') || result.applied !== false || result.approved !== false) return textResult('Model task result rejected: invalid purpose binding.', true);
+      return textResult(JSON.stringify(result));
     }
-    let result;
-    let error = null;
-    try { result = await tools.run(name, args || {}); } catch (e) { error = e; }
-    // Evidence is recorded before the data is released. The backend refuses
-    // (409) when this user has no active chat turn, so tools cannot be driven
-    // outside a user-initiated conversation.
-    const evidence = await backend('/internal/agent/evidence', hash, {
-      tool: name,
-      arguments: args || {},
-      ok: !error,
-      resultDigest: result?.digest || null,
-      summary: error ? String(error.msg || 'tool failed').slice(0, 500) : result.summary,
-    }).catch(() => ({ ok: false, status: 503 }));
-    log({ level: 'info', msg: 'tool', tool: name, user: hash, ok: !error, evidence: evidence.status });
-    if (!evidence.ok) return textResult('Tool result withheld: evidence could not be recorded for an active user turn.', true);
-    if (error) return textResult(`Tool failed: ${String(error.msg || 'error')}`, true);
-    return textResult(result.wrapped);
+    const cleanArgs={...(args||{})};
+    const requestId=['propose_change','node_config_request','host_journal_request','deployment_restart_request'].includes(name)?cleanArgs.requestId:crypto.randomUUID();
+    delete cleanArgs.requestId;
+    if(['propose_change','node_config_request','host_journal_request','deployment_restart_request'].includes(name)&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId||''))return textResult('A stable requestId UUID is required for a proposal.',true);
+    const r=await backend('/internal/agent/commands',hash,{command:IDS[name],arguments:cleanArgs,requestId,contractRevision:REVISION}).catch(()=>({ok:false,status:503}));
+    log({level:'info',msg:'shell.command',tool:name,user:hash,status:r.status});
+    if(!r.ok)return textResult('OS Shell command failed: '+String(r.body?.error||'command service unavailable')+'; no result released.',true);
+    const result=r.body;
+    const at=Date.parse(result?.observedAt);
+    if(result?.schema!=='polyon.os-shell.result/v1'||result.owner!=='polyon'||result.command!==IDS[name]||result.requestId!==requestId.toLowerCase()||result.contractRevision!==REVISION||result.applied!==false||result.verified!==false||!Number.isFinite(at)||(now()-at>60000&&!(['propose_change','node_config_request','host_journal_request','deployment_restart_request'].includes(name)&&result.replayed===true))||at-now()>30000||result.state!==(['propose_change','node_config_request','host_journal_request','deployment_restart_request'].includes(name)?'Proposed':'Observed'))return textResult('OS Shell result rejected: invalid command binding.',true);
+    return textResult(JSON.stringify(result));
   }
 
   async function dispatch(hash, message) {

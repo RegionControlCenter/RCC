@@ -379,6 +379,8 @@ type SSHBanState struct {
 // for the console UI; the agent enforces the same allowlist itself when a plan
 // actually arrives, so a stale or edited snapshot cannot widen it.
 type Operations struct {
+	K3sEnabled       bool     `json:"k3sEnabled"`
+	K3sConfigDigest  string   `json:"k3sConfigDigest"`
 	Enabled          bool     `json:"enabled"`
 	RestartAllowlist []string `json:"restartAllowlist"`
 	// Packages this agent will consider updating. Like RestartAllowlist this is
@@ -493,6 +495,7 @@ func (s *Snapshot) Normalize() {
 		s.Packages.PendingTotal = 0
 		s.Packages.PendingSecurity = 0
 		s.Packages.Truncated = false
+		s.Operations.K3sEnabled = false
 		s.Operations.PackagesEnabled = false
 	}
 	s.normalizeStage4()

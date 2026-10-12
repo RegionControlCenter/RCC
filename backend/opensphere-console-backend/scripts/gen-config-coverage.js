@@ -12,7 +12,8 @@ const path = require('path');
 const cov = require('../agent-console-coverage');
 
 const ROOT = path.resolve(__dirname, '../../..');
-const KEYS = path.join(ROOT, 'docs/design/openclaw-2026.9.8-config-keys.json');
+const release = require('../openclaw-release.json');
+const KEYS = path.join(ROOT, release.approved.schemaFixture);
 const VERIFY = path.join(ROOT, 'docs/design/openclaw-config-verification.json');
 const OUT = path.join(ROOT, 'docs/design/OPENCLAW-CONFIG-COVERAGE.md');
 
@@ -36,14 +37,14 @@ const topRows = keys.topLevel.map((k) => {
 });
 
 const L = [];
-L.push('# OpenClaw 설정 커버리지 (RCC 콘솔, OpenClaw 2026.9.8)');
+L.push(`# OpenClaw 설정 커버리지 (RCC 콘솔, OpenClaw ${release.approved.version})`);
 L.push('');
 L.push('> 생성 파일 — 직접 고치지 말고 `backend/opensphere-console-backend/agent-console-coverage.js`를 고친 뒤');
 L.push('> `node backend/opensphere-console-backend/scripts/gen-config-coverage.js` 를 실행한다. 정책(agent-console-policy.js)과');
 L.push('> 시작 시 병합(enforceConfig, rcc-policy.json)이 같은 모듈을 쓰므로 이 표가 곧 집행 규칙이다.');
 L.push('');
 L.push(`- 대상: OpenClaw ${keys.openclaw} — 스키마 출처 \`${keys.source}\``);
-L.push(`- 스키마 최상위 키 ${keys.topLevel.length}개, 3단계까지 키 경로 ${keys.paths.length}개(\`openclaw-2026.9.8-config-keys.json\`) — 모두 아래 규칙으로 분류됨(규칙 없는 키 = C).`);
+L.push(`- 스키마 최상위 키 ${keys.topLevel.length}개, 3단계까지 키 경로 ${keys.paths.length}개(\`${path.basename(release.approved.schemaFixture)}\`) — 모두 아래 규칙으로 분류됨(규칙 없는 키 = C).`);
 L.push('- Control UI 설정 앱 28개 화면(사이드바 27 + 에이전트 기본 설정) 각각의 키를 화면별로 나눴다.');
 L.push('');
 L.push('## 분류 기준');
@@ -108,7 +109,7 @@ for (const g of [
   '플러그인별 설정(`plugins.entries.*.config`)은 메모리 드림(dreaming)만 B로 열었다. 나머지 플러그인 설정·설치·업데이트는 C.',
 ]) L.push(`- ${g}`);
 L.push('');
-const text = L.join('\n');
+const text = L.map((line) => line.replace(/[ \t]+$/g, '')).join('\n');
 if (process.argv.includes('--check')) {
   const cur = fs.existsSync(OUT) ? fs.readFileSync(OUT, 'utf8') : '';
   if (cur !== text) { console.error('OPENCLAW-CONFIG-COVERAGE.md is stale: run gen-config-coverage.js'); process.exit(1); }

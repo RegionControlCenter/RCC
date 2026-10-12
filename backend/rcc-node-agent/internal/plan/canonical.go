@@ -72,6 +72,11 @@ func (p *Plan) VerifyContentDigest() error {
 // or the digests will not agree.
 func (p *Plan) canonicalParameters() (map[string]any, error) {
 	switch p.Operation {
+	case OpK3sConfigure:
+		if p.K3s == nil {
+			return nil, fmt.Errorf("k3s arguments missing")
+		}
+		return map[string]any{"content": p.K3s.Content, "expectedDigest": p.K3s.ExpectedDigest}, nil
 	case OpJournalQuery:
 		if p.Journal == nil {
 			return nil, fmt.Errorf("journal arguments are missing")

@@ -63,7 +63,7 @@ test('BBSS is a first-level hierarchy with overview and three product evidence r
   assert.equal(packageJson.dependencies['@carbon/charts'], '1.27.17');
   assert.equal(packageJson.dependencies['@carbon/charts-angular'], '1.27.17');
   assert.match(styles, /@import '@carbon\/charts\/styles\.css'/);
-  for (const logo of ['supabase-2.svg', 'gitea.svg', 'beszel-light.svg']) {
+  for (const logo of ['supabase.svg', 'gitea.svg', 'beszel.svg']) {
     assert.match(product, new RegExp(logo.replace('.', '\\.')));
     assert.match(page, new RegExp(logo.replace('.', '\\.')));
   }

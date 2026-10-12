@@ -399,7 +399,7 @@ test('unknown control centers and actions fail closed', () => {
 
 // ── approval authority ───────────────────────────────────────────────────────
 
-test('the requester cannot approve their own high-risk operation', async () => {
+test('authorised requester may explicitly approve their own high-risk operation', async () => {
   const { api } = buildApi(
     { operation: operationRow({ status: 'awaiting_approval', approved_by: null, requested_by: APPROVER }) },
   );
@@ -410,8 +410,8 @@ test('the requester cannot approve their own high-risk operation', async () => {
     rawBody: JSON.stringify({ reason: 'approving my own request' }),
     headers: {},
   }, res);
-  assert.equal(res.statusCode, 403);
-  assert.match(res.body.error, /different person/);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.operation.status, 'approved');
 });
 
 test('a distinct approver succeeds and the approval binds the content digest', async () => {

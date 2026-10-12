@@ -78,6 +78,25 @@ export interface AgentGateways {
   tools: { tools: Array<{ id: string; enabled: boolean }> } | null;
 }
 
+export interface AgentGatewayResources {
+  gateway: AgentConsoleGatewayId;
+  name: string;
+  namespace: string;
+  state: string;
+  generatedAt: string;
+  allocation: {
+    requests: { cpuCores: number | null; memoryBytes: number | null };
+    limits: { cpuCores: number | null; memoryBytes: number | null };
+  };
+  pod: { name: string; uid: string; node: string | null; createdAt: string } | null;
+  usage: {
+    state: 'fresh' | 'stale' | 'unavailable' | 'absent' | 'starting' | 'stopped' | 'transitioning';
+    cpuCores: number | null;
+    memoryWorkingSetBytes: number | null;
+    latestSampleAt: string | null;
+  };
+}
+
 export interface AgentGatewayDetail {
   state: string;
   name: string;
@@ -184,7 +203,21 @@ export interface AgentLlmView {
   catalog?: Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number; reasoning?: boolean }>;
   /** Models the console may pick (null = any model of the configured provider). */
   allowedModels?: string[] | null;
+  profiles?: AgentKeyProfile[];
+  routes?: AgentModelRoutes;
 }
+
+export type AgentModelPurpose = 'primary' | 'coding' | 'embedding' | 'judgment' | 'utility';
+export type AgentModelRoutes = Record<AgentModelPurpose, string | null>;
+export interface AgentKeyProfile {
+  id: string; label: string; kind: 'language' | 'embedding' | 'decision'; provider: string | null; api: string | null;
+  authMode?: 'api-key' | 'none';
+  endpointApproval?: { baseUrl: string; approvedBy: string; approvedAt: string };
+  baseUrl: string | null; model: string | null; fallbacks: string[]; allowedModels?: string[] | null; fingerprint: string | null;
+  updatedAt: string | null; updatedBy: string | null; configured?: boolean; secretPresent?: boolean; state?: string; roles?: AgentModelPurpose[];
+}
+export interface AgentProfilePreset { kind: AgentKeyProfile['kind']; provider: string; api: string; baseUrl: string; model: string; authMode?: 'api-key' | 'none'; }
+export interface AgentProfileInput { label: string; kind: AgentKeyProfile['kind']; provider: string; api: string; baseUrl: string; model: string; authMode?: 'api-key' | 'none'; fallbacks?: string[]; allowedModels?: string[] | null; apiKey?: string; expectedRevision?: number; }
 
 export interface AgentPolicy {
   enabled: boolean;
@@ -205,6 +238,9 @@ export interface AgentKeysView {
   provider: string | null;
   updatedAt: string | null;
   updatedBy: string | null;
+  profiles?: AgentKeyProfile[];
+  routes?: AgentModelRoutes;
+  revision?: number;
 }
 
 export interface AgentRuntimeRow {
@@ -265,7 +301,11 @@ export interface AgentVersionView {
   namespace: string;
   state: string;
   backend: { version: string | null; image: string | null };
-  openclaw: { image: string; digest: string | null; controlUi: boolean; terminal: boolean; plugins: boolean };
+  r2d2: { name: string; packageVersion: string | null; build: string | null; builtAt: string | null; sourceCommit: string | null; sourceDigest: string | null; modified: boolean | null };
+  upstream: { version: string | null; url: string | null; publishedAt: string | null; checkedAt: string | null; state: 'checked' | 'stale' | 'unavailable'; error: string | null };
+  openclaw: { image: string; digest: string | null; approvedVersion: string; sourceCommit: string; currentVersions: string[]; configuredImage: string; configuredVersion: string | null; configuredMatchesApproved: boolean;
+    runtimes: Array<{ name: string; state: string; configuredVersion: string | null; configuredImage: string | null; version: string | null; versions: string[]; observedImages: string[]; evidence: string }>;
+    controlUi: boolean | null; terminal: boolean; plugins: boolean };
   mcp: { name: string; state: string; ready: number | null; replicas: number | null; image: string | null; error: string | null };
   system: { name: string; enabled: boolean; state: string; ready: number | null; image: string | null; error: string | null };
   gateways: { total: number; running: number; stopped: number } | null;
@@ -295,7 +335,7 @@ export type AgentStreamEvent =
   | { type: 'done'; status: string };
 
 export class AgentApiError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(readonly status: number, message: string, readonly reason?: string) {
     super(message);
   }
 }
@@ -335,13 +375,13 @@ export class AgentService {
     }
   }
 
-  private async call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private async call<T>(path: string, init: RequestInit = {}, timeoutMs?: number): Promise<T> {
     const headers = new Headers(init.headers);
     if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-    const response = await this.http.request(path, { ...init, headers });
+    const response = await this.http.request(path, { ...init, headers }, timeoutMs);
     if (response.status === 204) return null as T;
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new AgentApiError(response.status, String(body?.error || `HTTP ${response.status}`));
+    if (!response.ok) throw new AgentApiError(response.status, String(body?.error || `HTTP ${response.status}`), typeof body?.reason === 'string' ? body.reason : undefined);
     return body as T;
   }
 
@@ -368,7 +408,7 @@ export class AgentService {
     return this.call(`/api/agent/proposals/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify({ reason }) });
   }
   runtime(action: 'start' | 'stop'): Promise<unknown> {
-    return this.call('/api/agent/runtime', { method: 'POST', body: JSON.stringify({ action }) });
+    return this.call('/api/agent/runtime', { method: 'POST', body: JSON.stringify({ action }) }, action === 'start' ? 150000 : undefined);
   }
   retention(): Promise<AgentRetention> {
     return this.call('/api/agent/retention');
@@ -381,11 +421,20 @@ export class AgentService {
   overview(): Promise<AgentOverview> {
     return this.call('/api/agent/admin/overview');
   }
-  models(): Promise<{ presets: Record<string, { api: string; baseUrl: string }>; current: AgentLlmView; allowedHosts: string[] }> {
+  models(): Promise<{ presets: Record<string, { api: string; baseUrl: string }>; profilePresets?: Record<string, AgentProfilePreset>; current: AgentLlmView; allowedHosts: string[]; customEndpoints?: string[]; customRegistration?: 'admin-direct' }> {
     return this.call('/api/agent/models');
   }
   saveModels(body: { provider: string; api?: string; baseUrl?: string; model: string; fallbacks?: string[]; allowedModels?: string[] | null }): Promise<AgentLlmView> {
     return this.call('/api/agent/models', { method: 'PUT', body: JSON.stringify(body) });
+  }
+  saveKeyProfile(id: string | null, body: AgentProfileInput): Promise<AgentKeysView> {
+    return this.call(id ? `/api/agent/keys/profiles/${encodeURIComponent(id)}` : '/api/agent/keys/profiles', { method: id ? 'PUT' : 'POST', body: JSON.stringify(body) });
+  }
+  removeKeyProfile(id: string, expectedRevision: number): Promise<AgentKeysView> {
+    return this.call(`/api/agent/keys/profiles/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({ expectedRevision }) });
+  }
+  saveModelRoutes(routes: AgentModelRoutes, expectedRevision: number): Promise<AgentKeysView> {
+    return this.call('/api/agent/keys/routes', { method: 'PUT', body: JSON.stringify({ routes, expectedRevision }) });
   }
   keys(): Promise<AgentKeysView> {
     return this.call('/api/agent/keys');
@@ -439,9 +488,14 @@ export class AgentService {
     // Not the bare /api/agent/console: browsers may hold a cached 301 for it (old nginx trailing-slash redirect).
     return this.call('/api/agent/console/info');
   }
-  /** Control UI iframe용 HttpOnly 쿠키 티켓 발급(관리자 + AAL2). refresh=true는 감사 기록을 남기지 않는 연장. */
+  consoleResources(gateway: AgentConsoleGatewayId): Promise<AgentGatewayResources> {
+    return this.call(`/api/agent/console/resources?gateway=${encodeURIComponent(gateway)}`);
+  }
+  /** 읽기 세션 티켓과 필요 시 게이트웨이 기동. 변경 작업의 추가 인증은 별도로 유지한다. */
   consoleSession(gateway: AgentConsoleGatewayId, refresh = false): Promise<AgentConsoleSession> {
-    return this.call('/api/agent/console/session', { method: 'POST', body: JSON.stringify({ gateway, refresh }) });
+    // Cold starts can include state/config migration. Match the backend's 120 s
+    // start budget with transport headroom without relaxing other requests.
+    return this.call('/api/agent/console/session', { method: 'POST', body: JSON.stringify({ gateway, refresh }) }, refresh ? undefined : 150000);
   }
   version(): Promise<AgentVersionView> {
     return this.call('/api/agent/admin/version');

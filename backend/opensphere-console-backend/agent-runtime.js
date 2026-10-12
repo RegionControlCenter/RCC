@@ -1,4 +1,6 @@
 'use strict';
+const llmProfiles = require('./agent-llm-profiles');
+const { createHash } = require('node:crypto');
 
 // Per-user OpenClaw runtime controller.
 //
@@ -18,6 +20,7 @@ const {
   runtimeName,
 } = require('./agent-openclaw');
 const { skillsConfigMap, SKILLS_CONFIGMAP, SKILLS_MOUNT } = require('./agent-skills');
+const { createGatewayResourcesReader } = require('./gateway-resources');
 
 const FIELD_MANAGER = 'polyon-rcc-agent-controller';
 const LOG_TAIL_MAX = 200;
@@ -61,6 +64,7 @@ function maskLogLine(line) {
 function createAgentRuntimeController({
   namespace,
   k8sRequest,
+  podMetrics = null,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = () => Date.now(),
   startTimeoutMs = 120000,
@@ -189,6 +193,7 @@ function createAgentRuntimeController({
       hash: d.metadata?.labels?.[LABEL_USER] || null,
       replicas: Number(d.spec?.replicas || 0),
       ready: Number(d.status?.readyReplicas || 0),
+      image: (d.spec?.template?.spec?.containers || []).find((c) => c.name === 'gateway')?.image || null,
       llmRevision: d.spec?.template?.metadata?.annotations?.[ANNOTATION_LLM_REVISION] || null,
       createdAt: d.metadata?.creationTimestamp || null,
     }));
@@ -206,7 +211,10 @@ function createAgentRuntimeController({
     const pods = (podsResp.ok ? podsResp.body?.items || [] : []).map((p) => ({
       name: p.metadata?.name,
       phase: p.status?.phase || null,
-      ready: (p.status?.containerStatuses || []).every((c) => c.ready),
+      ready: (p.status?.containerStatuses || []).find((c) => c.name === 'gateway')?.ready === true,
+      deleting: Boolean(p.metadata?.deletionTimestamp),
+      image: (p.spec?.containers || []).find((c) => c.name === 'gateway')?.image || null,
+      imageID: (p.status?.containerStatuses || []).find((c) => c.name === 'gateway')?.imageID || null,
       restarts: (p.status?.containerStatuses || []).reduce((n, c) => n + Number(c.restartCount || 0), 0),
       startedAt: p.status?.startTime || null,
       node: p.spec?.nodeName || null,
@@ -283,10 +291,14 @@ function createAgentRuntimeController({
 
   /** The provider key lives only in this Secret; the API never reads it back. */
   async function writeLlmSecret(apiKey, meta = {}) {
+    const name = llmProfiles.secretName(meta.id || 'legacy', llmSecretName);
+    const current = await call('GET', `${nsBase}/secrets/${name}`);
+    if (current.ok && current.body?.metadata?.labels?.[LABEL_MANAGED] !== MANAGED_BY) throw { code: 409, msg: 'LLM secret is not owned by RCC' };
+    if (!current.ok && current.status !== 404) throw { code: 502, msg: 'LLM secret state unavailable' };
     const secret = {
       apiVersion: 'v1', kind: 'Secret',
       metadata: {
-        name: llmSecretName, namespace,
+        name, namespace,
         labels: { [LABEL_MANAGED]: MANAGED_BY, [LABEL_COMPONENT]: 'agent-llm-credential' },
         annotations: { 'rcc.polyon.io/fingerprint': String(meta.fingerprint || ''), 'rcc.polyon.io/provider': String(meta.provider || '') },
       },
@@ -294,25 +306,44 @@ function createAgentRuntimeController({
       stringData: { 'api-key': apiKey },
     };
     await apply(`${nsBase}/secrets`, secret);
-    return { name: llmSecretName };
+    return { name: secret.metadata.name };
   }
 
-  async function deleteLlmSecret() {
-    const r = await call('DELETE', `${nsBase}/secrets/${llmSecretName}`);
+  async function deleteLlmSecret(id = 'legacy') {
+    const name = llmProfiles.secretName(id, llmSecretName);
+    const owned = await call('GET', `${nsBase}/secrets/${name}`);
+    if (owned.ok && owned.body?.metadata?.labels?.[LABEL_MANAGED] !== MANAGED_BY) throw { code: 409, msg: 'LLM secret is not owned by RCC' };
+    if (!owned.ok && owned.status !== 404) throw { code: 502, msg: 'LLM secret state unavailable' };
+    const r = await call('DELETE', `${nsBase}/secrets/${name}`);
     if (!r.ok && r.status !== 404) throw { code: 502, msg: `agent LLM secret delete failed (${r.status})` };
     return { deleted: r.ok };
   }
 
   /** Metadata only: never returns data/stringData. */
-  async function llmSecretPresent() {
-    const r = await call('GET', `${nsBase}/secrets/${llmSecretName}`);
+  async function llmSecretPresent(id = 'legacy') {
+    const r = await call('GET', `${nsBase}/secrets/${llmProfiles.secretName(id, llmSecretName)}`);
     if (r.status === 404) return { present: false };
     if (!r.ok) return { present: false, error: r.status };
+    if (r.body?.metadata?.labels?.[LABEL_MANAGED] !== MANAGED_BY) return { present: false, error: 'not-owned' };
     const data = r.body?.data || {};
     return { present: Boolean(data['api-key']), fingerprint: r.body?.metadata?.annotations?.['rcc.polyon.io/fingerprint'] || null };
   }
 
-  return { namespace, ensure, scale, remove, status, detail, logs, restart, mcpStatus, list, bumpLlmRevision, writeLlmSecret, deleteLlmSecret, llmSecretPresent, serviceUrl, assertScoped };
+  // Server-only credential consumption; never exported through HTTP or logs.
+  async function withLlmCredential(profile, consume) {
+    if (profile.authMode === 'none') return consume(null);
+    const r = await call('GET', `${nsBase}/secrets/${llmProfiles.secretName(profile.id, llmSecretName)}`);
+    if (!r.ok || r.body?.metadata?.labels?.[LABEL_MANAGED] !== MANAGED_BY || r.body?.metadata?.annotations?.['rcc.polyon.io/fingerprint'] !== profile.fingerprint) {
+      throw { code: 503, msg: 'selected model credential is unavailable or changed' };
+    }
+    const key = Buffer.from(r.body?.data?.['api-key'] || '', 'base64').toString('utf8');
+    const fingerprint = `sha256:${createHash('sha256').update(key).digest('hex').slice(0,16)}`;
+    if (!key || fingerprint !== profile.fingerprint) throw { code: 503, msg: 'selected model credential is unavailable or changed' };
+    return consume(key);
+  }
+
+  const resources = createGatewayResourcesReader({ namespace, k8sRequest, podMetrics, now });
+  return { namespace, ensure, scale, remove, status, detail, resources, logs, restart, mcpStatus, list, bumpLlmRevision, writeLlmSecret, deleteLlmSecret, llmSecretPresent, withLlmCredential, serviceUrl, assertScoped };
 }
 
 module.exports = { createAgentRuntimeController, FIELD_MANAGER, sanitizeConfig, maskLogLine, LOG_TAIL_MAX };

@@ -539,14 +539,14 @@ function createBeszelMetricsApi({
       const actor = await verifyReader(req, route.controlCenterId);
       const host = await loadHost(route.controlCenterId, route.hostId);
       if (!host) throw new BeszelMetricsError(404, 'host not found');
-      if (!client) throw new BeszelMetricsError(503, 'Beszel metrics source is not configured');
+      if (!client) throw new BeszelMetricsError(503, 'Host metrics source is not configured');
 
       const metrics = await client.fetchMetrics(route);
       await audit(actor, {
         action: 'rcc.host.metrics.read',
         controlCenterId: route.controlCenterId,
         hostId: route.hostId,
-        source: 'beszel',
+        source: String(metrics.source?.name||'metrics').toLowerCase(),
         range: route.range,
         pointCount: metrics.points.length,
         freshness: metrics.system.freshness,
@@ -556,7 +556,7 @@ function createBeszelMetricsApi({
       const code = Number.isInteger(error?.code) ? error.code : 502;
       sendJson(res, code, {
         error: error instanceof BeszelMetricsError
-          ? error.message : 'Beszel metrics are unavailable',
+          ? error.message : 'Host metrics are unavailable',
       });
     }
     return true;

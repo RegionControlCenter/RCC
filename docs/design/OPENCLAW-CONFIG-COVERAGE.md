@@ -1,11 +1,11 @@
-# OpenClaw 설정 커버리지 (RCC 콘솔, OpenClaw 2026.9.8)
+# OpenClaw 설정 커버리지 (RCC 콘솔, OpenClaw 2026.10.1)
 
 > 생성 파일 — 직접 고치지 말고 `backend/opensphere-console-backend/agent-console-coverage.js`를 고친 뒤
 > `node backend/opensphere-console-backend/scripts/gen-config-coverage.js` 를 실행한다. 정책(agent-console-policy.js)과
 > 시작 시 병합(enforceConfig, rcc-policy.json)이 같은 모듈을 쓰므로 이 표가 곧 집행 규칙이다.
 
-- 대상: OpenClaw 2026.9.8 (fc23bc8) — 스키마 출처 `openclaw config schema --json (rcc-system-agent, ghcr.io/openclaw/openclaw@sha256:d9af04f6…e534fb)`
-- 스키마 최상위 키 43개, 3단계까지 키 경로 1553개(`openclaw-2026.9.8-config-keys.json`) — 모두 아래 규칙으로 분류됨(규칙 없는 키 = C).
+- 대상: OpenClaw 2026.10.1 (e178c39) — 스키마 출처 `ghcr.io/openclaw/openclaw@sha256:7d9b121b1d03779689ac802321403bd049cee0ebdcd552db95f81418f1ddb4f5 (isolated synthetic config schema)`
+- 스키마 최상위 키 45개, 3단계까지 키 경로 1684개(`openclaw-2026.10.1-config-keys.json`) — 모두 아래 규칙으로 분류됨(규칙 없는 키 = C).
 - Control UI 설정 앱 28개 화면(사이드바 27 + 에이전트 기본 설정) 각각의 키를 화면별로 나눴다.
 
 ## 분류 기준
@@ -19,94 +19,96 @@
 
 ## 요약
 
-- 설정 규칙 160개: **A 27 · B 35 · C 98**
+- 설정 규칙 164개: **A 26 · B 34 · C 104**
 - 게이트웨이 메서드(설정 키가 아닌 화면 기능) 35개: A 9 · B 4 · C 18 · 읽기 전용 4
-- 스키마 키 경로 1553개의 실효 분류: A 134 · B 98 · C 1321
-- 이전(이번 변경 전) 상태: 편집 가능 22 · 잠김 136 · 깨짐 9
+- 스키마 키 경로 1684개의 실효 분류: A 149 · B 120 · C 1415
+- 이전(이번 변경 전) 상태: 편집 가능 22 · 잠김 137 · 깨짐 9
 
 ### 화면별
 
-| 화면 | 경로 | A | B | C | 읽기 | 
+| 화면 | 경로 | A | B | C | 읽기 |
 |---|---|---|---|---|---|
-| 프로필 (`profile`) | `/settings/profile` | 1 | 0 | 1 | 0 | 
-| 화면 설정 (`appearance`) | `/settings/appearance` | 2 | 0 | 1 | 0 | 
-| 알림 (`notifications`) | `/settings/notifications` | 1 | 0 | 1 | 0 | 
-| Gateway(연결) (`connection`) | `/settings/connection` | 0 | 0 | 1 | 1 | 
-| 채널 (`channels`) | `/settings/channels` | 0 | 0 | 4 | 0 | 
-| 커뮤니케이션 (`communications`) | `/settings/communications` | 2 | 1 | 0 | 0 | 
-| 음성 대화 (`talk`) | `/settings/talk` | 0 | 1 | 0 | 0 | 
-| 기기 (`devices`) | `/settings/devices` | 0 | 0 | 2 | 0 | 
-| 클라우드 워커 (`cloud-workers`) | `/settings/cloud-workers` | 0 | 0 | 2 | 0 | 
-| 에이전트 (`agents`) | `/settings/agents` | 3 | 14 | 24 | 0 | 
-| 에이전트 기본 설정 (`ai-agents`) | `/settings/ai-agents` | 4 | 11 | 24 | 0 | 
-| 모델 (`model-providers`) | `/settings/model-providers` | 0 | 1 | 3 | 0 | 
-| 검색 (`search`) | `/settings/search` | 0 | 1 | 3 | 0 | 
-| 플러그인 (`plugins`) | `/plugins` | 1 | 2 | 2 | 0 | 
-| 플러그인 설정 (`plugin-settings`) | `/settings/plugins` | 0 | 2 | 1 | 0 | 
-| Skills (`skills-hub`) | `/skills` | 1 | 1 | 1 | 0 | 
-| 스킬 워크숍 (`skill-workshop`) | `/skills/workshop` | 1 | 0 | 0 | 0 | 
-| Skills 설정 (`skills`) | `/settings/skills` | 4 | 0 | 1 | 0 | 
-| MCP (`mcp`) | `/settings/mcp` | 1 | 1 | 4 | 0 | 
-| 메모리 (`memory`) | `/settings/memory` | 1 | 2 | 3 | 0 | 
-| 자동화 (`automation`) | `/settings/automation` | 5 | 2 | 14 | 0 | 
-| 개인정보 보호 및 보안 (`security`) | `/settings/security` | 0 | 0 | 2 | 0 | 
-| 비밀 정보 (`secrets`) | `/settings/secrets` | 0 | 0 | 2 | 0 | 
-| 승인 (`approvals`) | `/settings/approvals` | 0 | 0 | 1 | 0 | 
-| 인프라 (`infrastructure`) | `/settings/infrastructure` | 0 | 0 | 5 | 0 | 
-| 실험실 (`labs`) | `/settings/labs` | 2 | 0 | 3 | 0 | 
-| 고급 (`advanced`) | `/settings/advanced` | 7 | 0 | 9 | 0 | 
-| 디버그 (`debug`) | `/debug` | 0 | 0 | 0 | 1 | 
-| 로그 (`logs`) | `/logs` | 0 | 0 | 0 | 1 | 
-| 업데이트 (`updates`) | `/settings/updates` | 0 | 0 | 2 | 0 | 
-| 정보 (`about`) | `/settings/about` | 0 | 0 | 0 | 1 | 
+| 프로필 (`profile`) | `/settings/profile` | 1 | 0 | 1 | 0 |
+| 화면 설정 (`appearance`) | `/settings/appearance` | 2 | 0 | 1 | 0 |
+| 알림 (`notifications`) | `/settings/notifications` | 1 | 0 | 1 | 0 |
+| Gateway(연결) (`connection`) | `/settings/connection` | 0 | 0 | 1 | 1 |
+| 채널 (`channels`) | `/settings/channels` | 0 | 0 | 4 | 0 |
+| 커뮤니케이션 (`communications`) | `/settings/communications` | 2 | 1 | 0 | 0 |
+| 음성 대화 (`talk`) | `/settings/talk` | 0 | 1 | 0 | 0 |
+| 기기 (`devices`) | `/settings/devices` | 0 | 0 | 2 | 0 |
+| 클라우드 워커 (`cloud-workers`) | `/settings/cloud-workers` | 0 | 0 | 2 | 0 |
+| 에이전트 (`agents`) | `/settings/agents` | 3 | 14 | 25 | 0 |
+| 에이전트 기본 설정 (`ai-agents`) | `/settings/ai-agents` | 4 | 10 | 25 | 0 |
+| 모델 (`model-providers`) | `/settings/model-providers` | 0 | 1 | 3 | 0 |
+| 검색 (`search`) | `/settings/search` | 0 | 1 | 3 | 0 |
+| 플러그인 (`plugins`) | `/plugins` | 1 | 2 | 2 | 0 |
+| 플러그인 설정 (`plugin-settings`) | `/settings/plugins` | 0 | 2 | 1 | 0 |
+| Skills (`skills-hub`) | `/skills` | 1 | 1 | 1 | 0 |
+| 스킬 워크숍 (`skill-workshop`) | `/skills/workshop` | 1 | 0 | 0 | 0 |
+| Skills 설정 (`skills`) | `/settings/skills` | 4 | 0 | 1 | 0 |
+| MCP (`mcp`) | `/settings/mcp` | 1 | 1 | 4 | 0 |
+| 메모리 (`memory`) | `/settings/memory` | 1 | 2 | 3 | 0 |
+| 자동화 (`automation`) | `/settings/automation` | 5 | 2 | 14 | 0 |
+| 개인정보 보호 및 보안 (`security`) | `/settings/security` | 0 | 0 | 2 | 0 |
+| 비밀 정보 (`secrets`) | `/settings/secrets` | 0 | 0 | 2 | 0 |
+| 승인 (`approvals`) | `/settings/approvals` | 0 | 0 | 1 | 0 |
+| 인프라 (`infrastructure`) | `/settings/infrastructure` | 0 | 0 | 5 | 0 |
+| 실험실 (`labs`) | `/settings/labs` | 2 | 0 | 3 | 0 |
+| 고급 (`advanced`) | `/settings/advanced` | 6 | 0 | 13 | 0 |
+| 디버그 (`debug`) | `/debug` | 0 | 0 | 0 | 1 |
+| 로그 (`logs`) | `/logs` | 0 | 0 | 0 | 1 |
+| 업데이트 (`updates`) | `/settings/updates` | 0 | 0 | 2 | 0 |
+| 정보 (`about`) | `/settings/about` | 0 | 0 | 0 | 1 |
 
 ## 스키마 최상위 키
 
 | 키 | 화면 | 규칙 | 하위 키(≤3단계) A / B / C | 사유 |
 |---|---|---|---|---|
-| `meta` | 고급 | A 편집 | 5 / 0 / 0 | 게이트웨이가 저장할 때 자동 기록하는 버전 메타데이터 |
-| `env` | 고급 | C 잠금 | 0 / 0 / 6 | 환경 변수·셸 env = 비밀값 주입·명령 실행 경로 |
-| `wizard` | 고급 | C 잠금 | 0 / 0 / 9 | 설정 마법사 상태는 RCC 프로비저닝이 소유 |
-| `diagnostics` | 고급 | A 편집 | 4 / 0 / 18 | 진단 플래그·캐시 추적(게이트웨이 내부) |
-| `logging` | 고급 | C 잠금 | 4 / 0 / 7 | 로그 경로·마스킹·감사는 RCC 감사 요건 |
-| `update` | 업데이트 | C 잠금 | 0 / 0 / 5 | 이미지는 digest 고정, 업데이트는 RCC 배포 파이프라인만 |
-| `telemetry` | 고급 | C 잠금 | 0 / 0 / 3 | 외부 텔레메트리 전송(egress) |
-| `browser` | 인프라 | C 잠금 | 0 / 0 / 25 | 브라우저 자동화 = 임의 웹 접근·코드 실행(SSRF) |
-| `ui` | 화면 설정 | A 편집 | 13 / 0 / 0 | Control UI 언어·테마·채팅 표시 설정 |
-| `secrets` | 비밀 정보 | C 잠금 | 0 / 0 / 11 | 비밀은 K8s Secret + SecretRef(RCC_LLM_API_KEY·RCC_MCP_TOKEN)로만 |
-| `auth` | 모델 | C 잠금 | 0 / 0 / 5 | 모델 인증 프로필 = 자격 증명(LLM 키는 RCC LLM · API 키 페이지) |
+| `$schema` | 고급 | C 잠금 | 0 / 0 / 1 | 설정 스키마 참조는 엔진 메타데이터: 사용자 편집 금지 |
 | `accessGroups` | 고급 | C 잠금 | 0 / 0 / 6 | 외부 채널 접근 그룹 — 접근 제어는 RCC RBAC |
 | `acp` | 인프라 | C 잠금 | 0 / 0 / 14 | ACP = 외부 코딩 에이전트 프로세스 실행 |
-| `models` | 모델 | C 잠금 | 0 / 0 / 7 | RCC 단일 제공자(rcc): 제공자·Base URL·키는 RCC LLM · API 키 페이지(허용 호스트 + K8s Secret) |
-| `nodeHost` | 인프라 | C 잠금 | 0 / 0 / 17 | 노드 호스트 = 원격 에이전트/워커 실행 |
-| `agents` | 에이전트 | A 편집 | 32 / 9 / 18 | 이름·이모지·아바타·설명·생각/추론 수준·응답 동작·스킬 목록 등 |
-| `worktreeRoot` | 고급 | C 잠금 | 0 / 0 / 1 | git 워크트리 = 파일시스템 쓰기. 파일시스템 경로·작업 공간은 RCC가 관리(PVC) |
-| `worktreeAcceleration` | 고급 | C 잠금 | 0 / 0 / 1 | git 워크트리 기능은 RCC에서 사용하지 않음 |
-| `tools` | 에이전트 기본 설정 | C 잠금 | 7 / 13 / 76 | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·2인 승인) |
-| `security` | 개인정보 보호 및 보안 | C 잠금 | 0 / 0 / 7 | 보안 감사·설치 정책은 RCC 보안 기준 |
-| `bindings` | 자동화 | C 잠금 | 0 / 0 / 1 | 채널 라우팅·ACP 바인딩 — 외부 채널 잠금 |
-| `broadcast` | 채널 | C 잠금 | 0 / 0 / 2 | 다중 채널 브로드캐스트 |
-| `attachments` | 고급 | A 편집 | 2 / 0 / 0 | 첨부 파일 보관 시간 |
-| `messages` | 커뮤니케이션 | A 편집 | 25 / 0 / 0 | 응답 접두사·반응·대기열 등 메시지 동작 |
-| `tts` | 커뮤니케이션 | B RCC 정책 | 0 / 22 / 0 | TTS 제공자: 외부 제공자 = egress: AGENT_CONSOLE_EGRESS_PROVIDERS 허용 목록만, 키는 SecretRef; 요약 모델은 RCC 제공자(rcc/*) 모델만, 허용 목록 검사 |
-| `commands` | 자동화 | C 잠금 | 3 / 0 / 11 | 채팅 명령 권한은 RCC가 관리 |
+| `agents` | 에이전트 | A 편집 | 51 / 15 / 28 | 이름·이모지·아바타·설명·생각/추론 수준·응답 동작·스킬 목록 등 |
 | `approvals` | 개인정보 보호 및 보안 | C 잠금 | 0 / 0 / 14 | 실행·플러그인 승인 전달(채널) — 승인 우회 방지 |
-| `session` | 에이전트 기본 설정 | A 편집 | 25 / 0 / 18 | 세션 범위·리셋·스레드 바인딩·전송 정책 |
-| `cron` | 자동화 | B RCC 정책 | 0 / 12 / 10 | 자동화(크론): 켜기·보관·누락 처리. 작업은 agentTurn/systemEvent·세션 전달만(명령/스크립트/웹훅/외부 채널 불가) |
-| `transcripts` | 커뮤니케이션 | A 편집 | 3 / 0 / 0 | 녹취록 저장 켜기/자동 시작 |
-| `hooks` | 자동화 | C 잠금 | 2 / 0 / 28 | 외부 웹훅 수신(HTTP 인그레스)·Gmail 연동 |
+| `attachments` | 고급 | A 편집 | 2 / 0 / 0 | 첨부 파일 보관 시간 |
+| `auth` | 모델 | C 잠금 | 0 / 0 / 7 | 모델 인증 프로필 = 자격 증명(LLM 키는 RCC LLM · API 키 페이지) |
+| `bindings` | 자동화 | C 잠금 | 0 / 0 / 1 | 채널 라우팅·ACP 바인딩 — 외부 채널 잠금 |
+| `broadcast` | 채널 | C 잠금 | 0 / 0 / 6 | 다중 채널 브로드캐스트 |
+| `browser` | 인프라 | C 잠금 | 0 / 0 / 34 | 브라우저 자동화 = 임의 웹 접근·코드 실행(SSRF) |
 | `channels` | 채널 | C 잠금 | 0 / 0 / 790 | 외부 메신저 채널 = 대화 외부 반출 경로(RCC는 알림을 자체 채널로만 전송) |
-| `discovery` | 인프라 | C 잠금 | 0 / 0 / 5 | mDNS·광역 검색 = 게이트웨이 광고 |
-| `talk` | 음성 대화 | B RCC 정책 | 0 / 25 / 0 | 실시간 음성 제공자: 외부 제공자 = egress: AGENT_CONSOLE_EGRESS_PROVIDERS 허용 목록만, 키는 SecretRef |
-| `gateway` | 인프라 | C 잠금 | 0 / 0 / 81 | 게이트웨이 인증·trusted-proxy·바인드·Control UI 경로·HTTP 엔드포인트는 RCC가 생성 |
-| `cloudWorkers` | 클라우드 워커 | C 잠금 | 0 / 0 / 8 | 원격 클라우드 워커 = 외부 컴퓨트·코드 실행 |
+| `cloudWorkers` | 클라우드 워커 | C 잠금 | 0 / 0 / 11 | 원격 클라우드 워커 = 외부 컴퓨트·코드 실행 |
+| `commands` | 자동화 | C 잠금 | 3 / 0 / 10 | 채팅 명령 권한은 RCC가 관리 |
+| `cron` | 자동화 | B RCC 정책 | 0 / 12 / 13 | 자동화(크론): 켜기·보관·누락 처리. 작업은 agentTurn/systemEvent·세션 전달만(명령/스크립트/웹훅/외부 채널 불가) |
 | `desktop` | 실험실 | C 잠금 | 0 / 0 / 6 | 데스크톱 공유·원격 제어 |
+| `diagnostics` | 고급 | A 편집 | 4 / 0 / 18 | 진단 플래그·캐시 추적(게이트웨이 내부) |
+| `discovery` | 인프라 | C 잠금 | 0 / 0 / 5 | mDNS·광역 검색 = 게이트웨이 광고 |
+| `env` | 고급 | C 잠금 | 0 / 0 / 5 | 환경 변수·셸 env = 비밀값 주입·명령 실행 경로 |
+| `gateway` | 인프라 | C 잠금 | 0 / 0 / 88 | 게이트웨이 인증·trusted-proxy·바인드·Control UI 경로·HTTP 엔드포인트는 RCC가 생성 |
+| `hooks` | 자동화 | C 잠금 | 2 / 0 / 28 | 외부 웹훅 수신(HTTP 인그레스)·Gmail 연동 |
+| `logging` | 고급 | C 잠금 | 4 / 0 / 7 | 로그 경로·마스킹·감사는 RCC 감사 요건 |
+| `mcp` | MCP | C 잠금 | 1 / 13 / 11 | MCP 설정은 RCC가 관리 |
 | `memory` | 메모리 | A 편집 | 1 / 16 / 4 | 메모리 인용 표시 |
-| `mcp` | MCP | C 잠금 | 1 / 1 / 6 | MCP 설정은 RCC가 관리 |
-| `skills` | Skills 설정 | C 잠금 | 7 / 0 / 16 | 스킬 외부 디렉터리·설치 관리자(패키지 관리자 실행)·워처는 RCC가 관리(스킬 설치·워크숍은 Skills 페이지 RPC로 허용) |
-| `plugins` | 플러그인 설정 | C 잠금 | 0 / 0 / 76 | 플러그인 전역 켜기·로드 경로·슬롯·전역 허용/거부 목록은 RCC가 관리(설치·켜기/끄기는 플러그인 페이지) |
-| `surfaces` | 채널 | C 잠금 | 0 / 0 / 3 | 전송 표면(채널)별 정책 — 외부 채널은 잠금 |
+| `messages` | 커뮤니케이션 | A 편집 | 23 / 0 / 0 | 응답 접두사·반응·대기열 등 메시지 동작 |
+| `meta` | 고급 | C 잠금 | 0 / 0 / 6 | 게이트웨이가 자동 기록하는 버전·이행 메타데이터: 사용자 편집 금지, 엔진 기록 보존 |
+| `models` | 모델 | C 잠금 | 0 / 0 / 21 | RCC 용도별 제공자: 제공자·Base URL·여러 키는 RCC LLM · API 키 페이지(허용 호스트 + K8s Secret) |
+| `nodeHost` | 인프라 | C 잠금 | 0 / 0 / 17 | 노드 호스트 = 원격 에이전트/워커 실행 |
+| `plugins` | 플러그인 설정 | C 잠금 | 0 / 2 / 80 | 플러그인 전역 켜기·로드 경로·슬롯·전역 허용/거부 목록은 RCC가 관리(설치·켜기/끄기는 플러그인 페이지) |
 | `proxy` | 고급 | C 잠금 | 0 / 0 / 6 | egress 프록시 = 네트워크 경로 변경 |
+| `secrets` | 비밀 정보 | C 잠금 | 0 / 0 / 26 | 비밀은 K8s Secret + SecretRef(RCC_LLM_API_KEY·RCC_MCP_TOKEN)로만 |
+| `security` | 개인정보 보호 및 보안 | C 잠금 | 0 / 0 / 7 | 보안 감사·설치 정책은 RCC 보안 기준 |
+| `session` | 에이전트 기본 설정 | A 편집 | 27 / 0 / 17 | 세션 범위·리셋·스레드 바인딩·전송 정책 |
+| `skills` | Skills 설정 | C 잠금 | 8 / 0 / 18 | 스킬 외부 디렉터리·설치 관리자(패키지 관리자 실행)·워처는 RCC가 관리(스킬 설치·워크숍은 Skills 페이지 RPC로 허용) |
+| `storage` | 고급 | C 잠금 | 0 / 0 / 5 | 저장소·암호화·외부 공급자 연결은 RCC가 관리: 업스트림 추가로 자동 개방하지 않음 |
+| `surfaces` | 채널 | C 잠금 | 0 / 0 / 3 | 전송 표면(채널)별 정책 — 외부 채널은 잠금 |
+| `talk` | 음성 대화 | B RCC 정책 | 0 / 24 / 1 | 실시간 음성 제공자: 외부 제공자 = egress: AGENT_CONSOLE_EGRESS_PROVIDERS 허용 목록만, 키는 SecretRef |
+| `telemetry` | 고급 | C 잠금 | 0 / 0 / 3 | 외부 텔레메트리 전송(egress) |
+| `tools` | 에이전트 기본 설정 | C 잠금 | 7 / 13 / 81 | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·권한 있는 사용자 승인) |
+| `transcripts` | 커뮤니케이션 | A 편집 | 3 / 0 / 0 | 녹취록 저장 켜기/자동 시작 |
+| `tts` | 커뮤니케이션 | B RCC 정책 | 0 / 25 / 1 | TTS 제공자: 외부 제공자 = egress: AGENT_CONSOLE_EGRESS_PROVIDERS 허용 목록만, 키는 SecretRef; 요약 모델은 RCC 제공자(rcc/*) 모델만, 허용 목록 검사 |
+| `ui` | 화면 설정 | A 편집 | 13 / 0 / 0 | Control UI 언어·테마·채팅 표시 설정 |
+| `update` | 업데이트 | C 잠금 | 0 / 0 / 5 | 이미지는 digest 고정, 업데이트는 RCC 배포 파이프라인만 |
+| `wizard` | 고급 | C 잠금 | 0 / 0 / 9 | 설정 마법사 상태는 RCC 프로비저닝이 소유 |
+| `worktreeAcceleration` | 고급 | C 잠금 | 0 / 0 / 1 | git 워크트리 기능은 RCC에서 사용하지 않음 |
+| `worktreeRoot` | 고급 | C 잠금 | 0 / 0 / 1 | git 워크트리 = 파일시스템 쓰기. 파일시스템 경로·작업 공간은 RCC가 관리(PVC) |
 
 ## 전체 표 (화면 → 키)
 
@@ -184,6 +186,7 @@
 |---|---|---|---|---|
 | `agents` | 편집 가능 | A 편집 | — | 이름·이모지·아바타·설명·생각/추론 수준·응답 동작·스킬 목록 등 |
 | `agents.ownership` | 편집 가능 | C 잠금 | — | 에이전트 소유권 = 사용자 접근 제어(RCC RBAC) |
+| `agents.entries.rcc-coding.model` | 잠김 | C 잠금 | — | 코딩 모델은 RCC LLM · API 키의 코딩 용도로 연결 |
 | `agents.entries.*.id` | 잠김 | C 잠금 | — | 에이전트 ID·추가/삭제는 RCC가 관리 |
 | `agents.entries.*.default` | 편집 가능 | C 잠금 | — | 기본 에이전트 지정은 RCC가 관리 |
 | `agents.entries.*.model` | 잠김 | B RCC 정책 | 모델 허용 목록(rcc/*) + agent_policy 동기화 | 에이전트별 모델: RCC 제공자(rcc/*) 모델만, 허용 목록 검사 |
@@ -196,10 +199,10 @@
 | `agents.entries.*.workspace` | 잠김 | C 잠금 | — | 파일시스템 경로·작업 공간은 RCC가 관리(PVC) |
 | `agents.entries.*.cwd` | 잠김 | C 잠금 | — | 파일시스템 경로·작업 공간은 RCC가 관리(PVC) |
 | `agents.entries.*.agentDir` | 잠김 | C 잠금 | — | 파일시스템 경로·작업 공간은 RCC가 관리(PVC) |
-| `agents.entries.*.tools` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·2인 승인) |
+| `agents.entries.*.tools` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·권한 있는 사용자 승인) |
 | `agents.entries.*.sandbox` | 잠김 | C 잠금 | — | 샌드박스 = 실행 격리 경계 |
 | `agents.entries.*.heartbeat` | 잠김 | C 잠금 | — | 무인 주기 실행 — RCC 스케줄러가 소유 |
-| `agents.entries.*.subagents` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·2인 승인) |
+| `agents.entries.*.subagents` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·권한 있는 사용자 승인) |
 | `agents.entries.*.runtime` | 잠김 | C 잠금 | — | 에이전트 런타임(외부 하네스/ACP) |
 | `agents.entries.*.embeddedAgent` | 편집 가능 | C 잠금 | — | 에이전트 런타임 하네스(외부 프로세스) |
 | `agents.list.*.id` | 잠김 | C 잠금 | — | 에이전트 ID·추가/삭제는 RCC가 관리 |
@@ -214,10 +217,10 @@
 | `agents.list.*.workspace` | 잠김 | C 잠금 | — | 파일시스템 경로·작업 공간은 RCC가 관리(PVC) |
 | `agents.list.*.cwd` | 잠김 | C 잠금 | — | 파일시스템 경로·작업 공간은 RCC가 관리(PVC) |
 | `agents.list.*.agentDir` | 잠김 | C 잠금 | — | 파일시스템 경로·작업 공간은 RCC가 관리(PVC) |
-| `agents.list.*.tools` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·2인 승인) |
+| `agents.list.*.tools` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·권한 있는 사용자 승인) |
 | `agents.list.*.sandbox` | 잠김 | C 잠금 | — | 샌드박스 = 실행 격리 경계 |
 | `agents.list.*.heartbeat` | 잠김 | C 잠금 | — | 무인 주기 실행 — RCC 스케줄러가 소유 |
-| `agents.list.*.subagents` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·2인 승인) |
+| `agents.list.*.subagents` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·권한 있는 사용자 승인) |
 | `agents.list.*.runtime` | 잠김 | C 잠금 | — | 에이전트 런타임(외부 하네스/ACP) |
 | `agents.list.*.embeddedAgent` | 편집 가능 | C 잠금 | — | 에이전트 런타임 하네스(외부 프로세스) |
 | `rpc:agents.update (name·emoji·avatar)` | 편집 가능 | A 편집 | — | 에이전트 표시 정보 |
@@ -230,7 +233,7 @@
 |---|---|---|---|---|
 | `agents.defaults` | 편집 가능 | A 편집 | — | 전체 에이전트 기본 동작(생각 수준·타임아웃·압축·컨텍스트·스트리밍 등) |
 | `agents.defaults.model` | 잠김 | B RCC 정책 | 모델 허용 목록(rcc/*) + agent_policy 동기화 · agent_policy 동기화(llm) | 기본/대체 모델 → agent_policy(LLM 페이지)와 동기화, RCC 제공자(rcc/*) 모델만, 허용 목록 검사 |
-| `agents.defaults.utilityModel` | 잠김 | B RCC 정책 | 모델 허용 목록(rcc/*) + agent_policy 동기화 | 보조 모델: RCC 제공자(rcc/*) 모델만, 허용 목록 검사 |
+| `agents.defaults.utilityModel` | 잠김 | C 잠금 | — | 보조 모델은 RCC LLM · API 키의 용도별 연결에서 관리 |
 | `agents.defaults.decisionModel` | 잠김 | B RCC 정책 | 모델 허용 목록(rcc/*) + agent_policy 동기화 | 보조 모델: RCC 제공자(rcc/*) 모델만, 허용 목록 검사 |
 | `agents.defaults.imageModel` | 잠김 | B RCC 정책 | 모델 허용 목록(rcc/*) + agent_policy 동기화 | 보조 모델: RCC 제공자(rcc/*) 모델만, 허용 목록 검사 |
 | `agents.defaults.mediaModels` | 잠김 | B RCC 정책 | 모델 허용 목록(rcc/*) + agent_policy 동기화 | 보조 모델: RCC 제공자(rcc/*) 모델만, 허용 목록 검사 |
@@ -248,19 +251,19 @@
 | `agents.defaults.sandbox` | 잠김 | C 잠금 | — | 샌드박스 = 실행 격리 경계 |
 | `agents.defaults.elevatedDefault` | 잠김 | C 잠금 | — | 권한 상승(elevated) 실행 |
 | `agents.defaults.heartbeat` | 잠김 | C 잠금 | — | 무인 주기 실행 — 시스템 점검은 RCC 스케줄러가 소유 |
-| `agents.defaults.subagents` | 잠김 | C 잠금 | — | 하위 에이전트 = 도구 표면 확대. 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·2인 승인) |
+| `agents.defaults.subagents` | 잠김 | C 잠금 | — | 하위 에이전트 = 도구 표면 확대. 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·권한 있는 사용자 승인) |
 | `agents.defaults.embeddedAgent` | 편집 가능 | C 잠금 | — | 에이전트 런타임 하네스(외부 프로세스) |
 | `agents.defaults.systemAgent` | 편집 가능 | C 잠금 | — | 내장 시스템 에이전트 런타임 |
 | `agents.defaults.authInheritance` | 잠김 | C 잠금 | — | 인증 프로필 상속 = 자격 증명 |
 | `agents.defaults.cliBackends` | 잠김 | C 잠금 | — | CLI 백엔드 = 외부 프로세스 실행 |
-| `agents.defaults.tools` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·2인 승인) |
-| `tools` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·2인 승인) |
+| `agents.defaults.tools` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·권한 있는 사용자 승인) |
+| `tools` | 잠김 | C 잠금 | — | 도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·권한 있는 사용자 승인) |
 | `tools.loopDetection` | 잠김 | A 편집 | — | 반복 호출 감지(안전 장치, 도구 표면 불변) |
 | `tools.media` | 잠김 | B RCC 정책 | egress 허용 공급자 | 미디어 이해 모델·제공자: RCC 제공자(rcc/*) 모델만, 허용 목록 검사 / 외부 제공자 = egress: AGENT_CONSOLE_EGRESS_PROVIDERS 허용 목록만, 키는 SecretRef |
 | `tools.links` | 잠김 | B RCC 정책 | egress 허용 공급자 | 링크 이해(URL 가져오기): 외부 제공자 = egress: AGENT_CONSOLE_EGRESS_PROVIDERS 허용 목록만, 키는 SecretRef |
 | `tools.exec` | 잠김 | C 잠금 | — | 셸 실행(exec) — 영구 차단 |
 | `tools.elevated` | 잠김 | C 잠금 | — | 권한 상승 실행 — 영구 차단 |
-| `tools.github` | 잠김 | C 잠금 | — | GitHub 직접 쓰기 = PR·2인 승인 우회 |
+| `tools.github` | 잠김 | C 잠금 | — | GitHub 직접 쓰기 = PR·권한 있는 사용자 승인 우회 |
 | `tools.message` | 잠김 | C 잠금 | — | 외부 메시지 전송 |
 | `session` | 잠김 | A 편집 | — | 세션 범위·리셋·스레드 바인딩·전송 정책 |
 | `session.store` | 잠김 | C 잠금 | — | 파일시스템 경로·작업 공간은 RCC가 관리(PVC) |
@@ -273,7 +276,7 @@
 | 키 / 기능 | 이전 상태 | 분류 | 검사 | 사유 |
 |---|---|---|---|---|
 | `auth` | 잠김 | C 잠금 | — | 모델 인증 프로필 = 자격 증명(LLM 키는 RCC LLM · API 키 페이지) |
-| `models` | 잠김 | C 잠금 | — | RCC 단일 제공자(rcc): 제공자·Base URL·키는 RCC LLM · API 키 페이지(허용 호스트 + K8s Secret) |
+| `models` | 잠김 | C 잠금 | — | RCC 용도별 제공자: 제공자·Base URL·여러 키는 RCC LLM · API 키 페이지(허용 호스트 + K8s Secret) |
 | `models.providers.rcc.models` | 잠김 | B RCC 정책 | 모델 허용 목록(rcc/*) + agent_policy 동기화 · agent_policy 동기화(catalog) | RCC 제공자 모델 목록(id·name) → agent_policy.llm_catalog 동기화, RCC 제공자(rcc/*) 모델만, 허용 목록 검사 |
 | `rpc:models.authSetApiKey / authLogin / probe` | 잠김 | C 잠금 | — | 모델 키·로그인 = 자격 증명(K8s Secret만) |
 
@@ -420,7 +423,10 @@
 
 | 키 / 기능 | 이전 상태 | 분류 | 검사 | 사유 |
 |---|---|---|---|---|
-| `meta` | 편집 가능 | A 편집 | — | 게이트웨이가 저장할 때 자동 기록하는 버전 메타데이터 |
+| `$schema` | — | C 잠금 | — | 설정 스키마 참조는 엔진 메타데이터: 사용자 편집 금지 |
+| `storage` | — | C 잠금 | — | 저장소·암호화·외부 공급자 연결은 RCC가 관리: 업스트림 추가로 자동 개방하지 않음 |
+| `meta` | 편집 가능 | C 잠금 | — | 게이트웨이가 자동 기록하는 버전·이행 메타데이터: 사용자 편집 금지, 엔진 기록 보존 |
+| `meta.migrations` | — | C 잠금 | — | 엔진 소유 상태 이행 기록: 사용자 편집 금지, 엔진이 기록한 값은 재시작 시 보존 |
 | `env` | 잠김 | C 잠금 | — | 환경 변수·셸 env = 비밀값 주입·명령 실행 경로 |
 | `wizard` | 잠김 | C 잠금 | — | 설정 마법사 상태는 RCC 프로비저닝이 소유 |
 | `diagnostics` | 잠김 | A 편집 | — | 진단 플래그·캐시 추적(게이트웨이 내부) |

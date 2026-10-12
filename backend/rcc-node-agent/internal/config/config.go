@@ -95,6 +95,7 @@ type File struct {
 	// Stage 4: three separate authorities. They are separate because each needs
 	// a different widening of the systemd sandbox and none implies another — a
 	// host that may grow a filesystem has no business reconfiguring its network.
+	K3sEnabled           *bool    `json:"k3sEnabled"`
 	NetworkEnabled       *bool    `json:"networkEnabled"`
 	NetworkAllowlist     []string `json:"networkAllowlist"`
 	StorageEnabled       *bool    `json:"storageEnabled"`
@@ -143,6 +144,7 @@ type Config struct {
 	// Stage 4. All three authorities default to off for the same reason the
 	// package authority does: installing a build that can reconfigure a network
 	// must not by itself make a host reconfigurable.
+	K3sEnabled           bool
 	NetworkEnabled       bool
 	NetworkAllowlist     []string
 	StorageEnabled       bool
@@ -250,6 +252,7 @@ func Validate(file File, stat statFunc, read readFunc) (*Config, error) {
 		StateDir:          strings.TrimSpace(file.StateDir),
 		PollInterval:      clampDuration(file.PollIntervalSeconds, DefaultPollInterval, MinPollInterval, MaxPollInterval),
 
+		K3sEnabled:          file.K3sEnabled != nil && *file.K3sEnabled,
 		NetworkEnabled:      file.NetworkEnabled != nil && *file.NetworkEnabled,
 		StorageEnabled:      file.StorageEnabled != nil && *file.StorageEnabled,
 		OSImageEnabled:      file.OSImageEnabled != nil && *file.OSImageEnabled,

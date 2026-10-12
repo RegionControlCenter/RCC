@@ -51,6 +51,7 @@ func main() {
 	collector := collect.New(cfg.ControlCenterID, cfg.HostID, Version, cfg.CollectSystemdUnits)
 	// Advisory only: the console shows this so an operator knows what may be
 	// requested. The agent still enforces the allowlist when a plan arrives.
+	collector.K3sEnabled = cfg.K3sEnabled
 	collector.OperationsEnabled = cfg.OperationsEnabled
 	collector.RestartAllowlist = cfg.RestartAllowlist
 	collector.PackagesEnabled = cfg.PackagesEnabled
@@ -143,6 +144,7 @@ func buildOperationRunner(cfg *config.Config, client *http.Client, logger *slog.
 	}
 	reporter := agent.NewReporter(cfg, client)
 	return &agent.OperationRunner{
+		K3s:    &execute.K3sExecutor{Enabled: cfg.K3sEnabled, Runner: execute.ExecRunner{}, Confirm: func(ctx context.Context) error { return execute.ConfirmK3sReady(ctx, execute.ExecRunner{}, cfg.HostID) }},
 		Source: agent.NewPlanSource(cfg, client, Version),
 		Store:  store,
 		Executor: &execute.Executor{

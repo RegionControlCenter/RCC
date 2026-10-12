@@ -156,6 +156,7 @@ var ErrUnknownField = errors.New("plan contains unknown fields")
 
 // Plan is the complete instruction an agent may act on.
 type Plan struct {
+	K3s             *K3sConfigureArgs   `json:"k3s,omitempty"`
 	SchemaVersion   string              `json:"schemaVersion"`
 	OperationID     string              `json:"operationId"`
 	Attempt         int                 `json:"attempt"`
@@ -562,6 +563,9 @@ func (p *Plan) Validate(self Identity, now time.Time) error {
 
 	// Exactly one argument block, matching the declared operation.
 	set := 0
+	if p.K3s != nil {
+		set++
+	}
 	if p.Journal != nil {
 		set++
 	}
@@ -609,6 +613,11 @@ func (p *Plan) Validate(self Identity, now time.Time) error {
 	}
 
 	switch p.Operation {
+	case OpK3sConfigure:
+		if p.Policy == nil {
+			return errors.New("k3s.configure requires approved maintenance policy")
+		}
+		return p.K3s.validate()
 	case OpJournalQuery:
 		if p.Journal == nil {
 			return errors.New("journal.query requires journal arguments")
@@ -855,7 +864,7 @@ func (r *Receipt) Validate() error {
 		return errors.New("receipt identity is malformed")
 	}
 	switch r.Operation {
-	case OpJournalQuery, OpServiceRestart, OpHostReboot,
+	case OpK3sConfigure, OpJournalQuery, OpServiceRestart, OpHostReboot,
 		OpPackageRefresh, OpPackageUpdate, OpKernelUpdate,
 		OpNetworkConfigure, OpMountConfigure, OpFilesystemGrow,
 		OpOSImageStage, OpOSImageRollback, OpSSHProtectionEnable, OpSSHBan, OpSSHUnban:

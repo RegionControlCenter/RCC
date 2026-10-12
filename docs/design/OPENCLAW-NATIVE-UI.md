@@ -2,12 +2,12 @@
 
 > 자동 생성 문서 — `node scripts/gen-openclaw-native-ui.mjs` (원본: `src/app/pages/openclaw/oc-catalog.ts`). 직접 고치지 마세요.
 
-- 대상: OpenClaw 2026.9.8 (fc23bc8) 고정 이미지(`ghcr.io/openclaw/openclaw@sha256:d9af04f6…`)의 Control UI 라우트 58개 + RCC 전용 화면 목록
+- 대상: OpenClaw 2026.10.1 (e178c39) 고정 이미지(`ghcr.io/openclaw/openclaw@sha256:7d9b121b1d03779689a…`)의 Control UI 라우트 58개 + RCC 전용 화면 목록
 - 화면 59개 = 네이티브 구현 43개 + 잠금(화면은 표시, 사유 카드) 16개 — 빠진 화면 없음(계약 테스트 `rcc-openclaw-native-ui.test.js`)
 - 구현: Angular 22 + Clarity(RCC 디자인 시스템), 1단 `AI 에이전트` 진입 링크 + 2단 OpenClaw 원본 그룹·순서·SVG 아이콘 메뉴(Angular/Clarity, 운영·RCC 관리는 별도 그룹) + 네이티브 콘텐츠
 - 호출 경로: 브라우저 → `POST /api/agent/console/session`(RCC 세션 + console.agent.admin; 중요 변경은 AAL2, HttpOnly 쿠키 티켓) → `wss://…/api/agent/console/<system|me>`(RCC 정책 중계: A/B/C 검사, 한국어 잠금 사유, 플러그인 공급망 검사, `agent_config_revision`/`agent_audit_event` 감사, 시스템 에이전트 PVC 저장) → OpenClaw 게이트웨이 프로토콜 v4(기기 서명)
 - 설정 편집: `config.schema`(게이트웨이 단일 원본)로 폼을 그리는 스키마 기반 편집기. 키마다 A/B/C 표시, C는 입력 잠금, 저장은 `config.patch`(JSON Merge Patch)
-- 설정 키 1553개 전부 도달 가능(`oc-schema.spec.ts`), 최상위 키 43개 전부 설정 섹션에 배정(전체 설정(일반)은 전체 트리)
+- 설정 키 1684개 전부 도달 가능(`oc-schema.spec.ts`), 최상위 키 45개 전부 설정 섹션에 배정(전체 설정(일반)은 전체 트리)
 - 세션: 목록·메타데이터만(대화 본문은 관리자도 열지 않음). 대화는 RCC 오른쪽 AI 대화 패널(변경 없음)
 - 메서드 표기: `허용` / ~~`잠김`~~🔒 (시스템 게이트웨이 RCC 정책 기준, 잠긴 메서드는 화면에서 버튼 비활성 + 한국어 사유)
 
@@ -62,7 +62,7 @@
 | 클라우드 워커 | `/settings/cloud-workers` | `/agent/oc/settings/cloud-workers` | C | 잠금(표시) | `environments.list` ~~`environments.prepare`~~🔒 ~~`environments.destroy`~~🔒 ~~`crabbox.images.list`~~🔒 `projects.list` | `cloudWorkers` — 원격 클라우드 워커 = 외부 컴퓨트·코드 실행이라 영구 잠금입니다. |
 | 인프라 | `/settings/infrastructure`<br>`/infrastructure` | `/agent/oc/settings/infrastructure` | C | 잠금(표시) | `config.get` | `gateway` `browser` `nodeHost` `discovery` `acp` `proxy` |
 | 실험실 | `/settings/labs` | `/agent/oc/settings/labs` | M | 구현 | `config.get` `config.patch` | `agents.defaults.experimental` `tools.toolSearch` `tools.codeMode` `desktop` `gateway.controlUi.experimental` |
-| 고급 | `/settings/advanced` | `/agent/oc/settings/advanced` | M | 구현 | `config.get` `config.patch` | `meta` `env` `wizard` `diagnostics` `logging` `telemetry` `accessGroups` `worktreeRoot` `worktreeAcceleration` `attachments` |
+| 고급 | `/settings/advanced` | `/agent/oc/settings/advanced` | M | 구현 | `config.get` `config.patch` | `$schema` `storage` `meta` `env` `wizard` `diagnostics` `logging` `telemetry` `accessGroups` `worktreeRoot` `worktreeAcceleration` `attachments` |
 | 업데이트 | `/settings/updates` | `/agent/oc/settings/updates` | R | 구현 | `update.status` ~~`update.run`~~🔒 ~~`update.runs.get`~~🔒 | `update` — 이미지는 digest 고정 — 업데이트 실행은 RCC 배포 파이프라인만(C) |
 | 정보 | `/settings/about` | `/agent/oc/settings/about` | R | 구현 | `system.info` `status` |  |
 | Lobsterdex | `/settings/lobsterdex`<br>`/lobsterdex` | `/agent/oc/settings/lobsterdex` | R | 구현 | — | Control UI의 장식용 마스코트 도감(설정·데이터 없음). RCC에서는 정보만 표시합니다. |
@@ -91,49 +91,51 @@
 
 | 최상위 키 | 설정 섹션 |
 |---|---|
-| `meta` | 고급 |
-| `env` | 고급 |
-| `wizard` | 고급 |
-| `diagnostics` | 고급 |
-| `logging` | 고급 |
-| `update` | 업데이트 |
-| `telemetry` | 고급 |
-| `browser` | 인프라 |
-| `ui` | 화면 설정 |
-| `secrets` | 비밀 정보 |
-| `auth` | 모델 |
+| `$schema` | 고급 |
 | `accessGroups` | 고급 |
 | `acp` | 인프라 |
-| `models` | 모델 |
-| `nodeHost` | 인프라 |
 | `agents` | 에이전트 설정, 에이전트 기본 설정, 실험실 |
-| `worktreeRoot` | 고급 |
-| `worktreeAcceleration` | 고급 |
-| `tools` | 에이전트 기본 설정, 검색, 실험실 |
-| `security` | 개인정보 보호 및 보안 |
+| `approvals` | 개인정보 보호 및 보안 |
+| `attachments` | 고급 |
+| `auth` | 모델 |
 | `bindings` | 자동화 설정 |
 | `broadcast` | 채널 |
-| `attachments` | 고급 |
-| `messages` | 커뮤니케이션 |
-| `tts` | 커뮤니케이션 |
-| `commands` | 자동화 설정 |
-| `approvals` | 개인정보 보호 및 보안 |
-| `session` | 에이전트 기본 설정 |
-| `cron` | 자동화 설정 |
-| `transcripts` | 커뮤니케이션 |
-| `hooks` | 자동화 설정 |
+| `browser` | 인프라 |
 | `channels` | 채널 |
-| `discovery` | 인프라 |
-| `talk` | 음성 대화 |
-| `gateway` | 기기 · 노드, 인프라, 실험실 |
 | `cloudWorkers` | 클라우드 워커 |
+| `commands` | 자동화 설정 |
+| `cron` | 자동화 설정 |
 | `desktop` | 실험실 |
-| `memory` | 메모리 |
+| `diagnostics` | 고급 |
+| `discovery` | 인프라 |
+| `env` | 고급 |
+| `gateway` | 기기 · 노드, 인프라, 실험실 |
+| `hooks` | 자동화 설정 |
+| `logging` | 고급 |
 | `mcp` | MCP |
-| `skills` | 스킬 설정 |
+| `memory` | 메모리 |
+| `messages` | 커뮤니케이션 |
+| `meta` | 고급 |
+| `models` | 모델 |
+| `nodeHost` | 인프라 |
 | `plugins` | 플러그인 설정 |
-| `surfaces` | 채널 |
 | `proxy` | 인프라 |
+| `secrets` | 비밀 정보 |
+| `security` | 개인정보 보호 및 보안 |
+| `session` | 에이전트 기본 설정 |
+| `skills` | 스킬 설정 |
+| `storage` | 고급 |
+| `surfaces` | 채널 |
+| `talk` | 음성 대화 |
+| `telemetry` | 고급 |
+| `tools` | 에이전트 기본 설정, 검색, 실험실 |
+| `transcripts` | 커뮤니케이션 |
+| `tts` | 커뮤니케이션 |
+| `ui` | 화면 설정 |
+| `update` | 업데이트 |
+| `wizard` | 고급 |
+| `worktreeAcceleration` | 고급 |
+| `worktreeRoot` | 고급 |
 
 미배정 최상위 키: 0개(모두 전체 설정(일반) 트리에서 편집 가능)
 

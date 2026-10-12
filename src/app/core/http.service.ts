@@ -8,7 +8,7 @@ export class HttpService {
   private readonly auth = inject(AuthService);
   readonly reauthRequired = signal(false);
 
-  async request(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  async request(input: RequestInfo | URL, init: RequestInit = {}, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
     const target = this.sameOrigin(input);
     const headers = new Headers(input instanceof Request ? input.headers : init.headers);
     headers.delete('X-OpenSphere-User');
@@ -26,7 +26,8 @@ export class HttpService {
 			headers.set('X-OS-Idempotency-Key', crypto.randomUUID());
 		}
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 1000 || timeoutMs > 180000) throw new Error('invalid request timeout');
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
     if (init.signal) {
       if (init.signal.aborted) controller.abort();
       else init.signal.addEventListener('abort', () => controller.abort(), { once: true });

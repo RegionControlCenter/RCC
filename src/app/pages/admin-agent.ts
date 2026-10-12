@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { JsonPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -12,6 +12,11 @@ import {
   AgentGatewayDetail,
   AgentGateways,
   AgentOverview,
+  AgentKeyProfile,
+  AgentModelPurpose,
+  AgentModelRoutes,
+  AgentProfileInput,
+  AgentProfilePreset,
   AgentProposalRow,
   AgentService,
   AgentSessionSummary,
@@ -35,17 +40,19 @@ function splitIds(raw: string): string[] {
 export type OpenClawSection = 'overview' | 'llm' | 'gateways' | 'system' | 'skills' | 'activity' | 'retention' | 'version';
 
 export const OPENCLAW_SECTIONS: ReadonlyArray<{ id: OpenClawSection; label: string; route: string; lead: string }> = [
-  { id: 'overview', label: '개요', route: '/agent/overview', lead: 'RCC 내장 OpenClaw 에이전트의 구성·실행 상태를 한눈에 봅니다. 사용자 대화는 사용자별 게이트웨이로 격리되고, 변경은 Gitea 변경 통제 PR(2인 승인)로만 제안됩니다.' },
-  { id: 'llm', label: 'LLM · API 키', route: '/agent/llm', lead: '에이전트가 사용할 LLM 공급자·모델과 API 키를 설정합니다. 키는 쓰기 전용으로 Kubernetes Secret에만 저장되고 화면에는 지문만 표시됩니다.' },
+  { id: 'overview', label: '개요', route: '/agent/overview', lead: 'RCC 내장 OpenClaw 에이전트의 구성·실행 상태를 한눈에 봅니다. 사용자 대화는 사용자별 게이트웨이로 격리되고, 변경은 Gitea 변경 통제 PR(사용자 승인)로만 제안됩니다.' },
+  { id: 'llm', label: 'LLM · API 키', route: '/agent/llm', lead: '여러 키를 등록하고 기본 대화·코딩·임베딩·판단·보조 작업에 연결합니다. OpenClaw는 필요한 작업의 모델과 키를 사용하며, 화면에는 키 원문 대신 지문만 표시됩니다.' },
   { id: 'gateways', label: '게이트웨이(사용자별)', route: '/agent/gateways', lead: '사용자마다 하나씩 생성되는 OpenClaw 게이트웨이입니다. 사용자는 해시로만 표시하며 대화 내용은 관리자에게도 보이지 않습니다.' },
   { id: 'system', label: '시스템 에이전트', route: '/agent/system', lead: '상시 실행되는 rcc-system-agent가 읽기 전용 도구로 주기 점검을 하고 보고서를 남깁니다. 경고 이상이면 RCC 알림으로 표시됩니다. 변경 제안 권한은 없습니다.' },
   { id: 'skills', label: '스킬 · 도구', route: '/agent/skills', lead: '에이전트가 쓸 수 있는 rcc-ops MCP 도구와 저장소에서 버전 관리되는 RCC 운영 스킬을 허용 목록 안에서 켜고 끕니다.' },
   { id: 'activity', label: '세션 · 사용량 · 감사', route: '/agent/activity', lead: '대화 세션·토큰 사용량·변경 제안·감사 기록의 메타데이터입니다. 대화 제목과 내용은 본인만 볼 수 있습니다.' },
   { id: 'retention', label: '보존 정책', route: '/agent/retention', lead: '대화 보관 기간, 유휴 게이트웨이 축소 시간, 시스템 점검 보고서 보관 기간을 정합니다. 만료 데이터는 예약 작업이 삭제합니다.' },
-  { id: 'version', label: '버전 · 상태', route: '/agent/version', lead: 'OpenClaw 게이트웨이 이미지, rcc-ops-mcp, 시스템 에이전트, 스킬 팩, LLM 설정의 버전과 상태입니다.' },
+  { id: 'version', label: '버전 · 상태', route: '/agent/version', lead: 'R2D2(22)의 관리 패키지·빌드, 실제 실행 엔진, 승인한 배포 대상과 업스트림 최신 안정 버전을 구분합니다.' },
 ];
 
 type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
+class StepUpCancelled extends Error {}
+type StepUpPending = { subject: string; epoch: number; resolve: () => void; reject: (error: Error) => void };
 
 /**
  * 1단 'AI 에이전트'(OpenClaw 관리) → RCC 관리 화면 (/agent/<section>).
@@ -67,10 +74,12 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
 
       @if (auth.assurance() !== 'aal2' && writes()) {
         <clr-alert clrAlertType="warning" [clrAlertClosable]="false">
-          <clr-alert-item><span class="alert-text">설정 변경에는 현재 세션의 MFA(AAL2) 추가 인증이 필요합니다. <a routerLink="/me" [queryParams]="{ tab: 'security' }">내 정보 · 보안</a>에서 인증하세요.</span></clr-alert-item>
+          <clr-alert-item><span class="alert-text">설정 변경에는 현재 세션의 추가 인증이 필요합니다.</span><button class="btn btn-sm btn-link" type="button" [disabled]="busy() || stepUpOpen()" (click)="authenticateNow()">추가 인증</button></clr-alert-item>
         </clr-alert>
+      } @else if (writes()) {
+        <div class="oc-auth-status"><span class="label label-success">추가 인증 완료</span><button class="btn btn-sm btn-link" type="button" [disabled]="busy() || stepUpOpen()" (click)="authenticateNow()">인증 갱신</button></div>
       }
-      @if (message(); as m) {
+      @if (!modelDialogOpen() && !stepUpOpen() && message(); as m) {
         <clr-alert [clrAlertType]="m.type" [clrAlertClosable]="true" (clrAlertClosedChange)="message.set(null)">
           <clr-alert-item><span class="alert-text">{{ m.text }}</span></clr-alert-item>
         </clr-alert>
@@ -104,7 +113,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
                   <div><span>API 키</span><strong>{{ o.keys.configured ? '설정됨' : 'LLM 키 미설정' }}</strong><code class="oc-fp" [title]="o.keys.fingerprint || ''">{{ o.keys.fingerprint || '—' }}</code></div>
                   <div><span>허용 도구</span><strong>{{ o.policy.enabledTools.length }}개</strong><a routerLink="/agent/skills">스킬 · 도구</a></div>
                   <div><span>에이전트 사용</span><strong>{{ o.policy.enabled ? '사용' : '비활성' }}</strong><a routerLink="/agent/retention">보존 정책</a></div>
-                  <div><span>쓰기 경로</span><strong>Gitea 변경 통제 PR (2인 승인)</strong><a routerLink="/manage/change-control">변경 통제</a></div>
+                  <div><span>쓰기 경로</span><strong>Gitea 변경 통제 PR (사용자 승인)</strong><a routerLink="/manage/change-control">변경 통제</a></div>
                   <div><span>Control UI</span><strong>RCC 콘솔(인증 프록시, 시스템 에이전트 편집 가능 · 잠긴 항목 제외)</strong><a routerLink="/agent/console">OpenClaw 콘솔</a></div>
                   <div><span>터미널 · 플러그인 · exec</span><strong>비활성</strong><span class="oc-muted">게이트웨이 설정에서 차단</span></div>
                 </div>
@@ -132,68 +141,82 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
         }
 
         @case ('llm') {
-          @if (overview(); as o) {
-            <section class="manage-status-rail" aria-label="LLM 상태">
-              <div><span>상태</span><strong [class.ok]="o.state === 'ready'" [class.warn]="o.state !== 'ready'">{{ stateLabel(o.state) }}</strong><small>대화 가능 여부</small></div>
-              <div><span>공급자</span><strong>{{ o.policy.llm.provider || '—' }}</strong><small>{{ o.policy.llm.api || 'API 형식 미설정' }}</small></div>
-              <div><span>모델</span><strong>{{ o.policy.llm.model || '—' }}</strong><small>revision {{ o.policy.llm.revision }}@if (o.policy.llm.fallbacks?.length) { · 대체 {{ o.policy.llm.fallbacks!.join(', ') }} }</small></div>
-              <div><span>API 키</span><strong [class.ok]="o.keys.configured" [class.warn]="!o.keys.configured">{{ o.keys.configured ? '설정됨' : '미설정' }}</strong><small>{{ o.keys.fingerprint || '지문 없음' }}</small></div>
-              <div><span>마지막 변경</span><strong>{{ fmt(o.keys.updatedAt || o.policy.llm.updatedAt) }}</strong><small>Secret polyon-agent-llm</small></div>
-            </section>
-          }
-          <div class="oc-grid agent-llm-fields">
-            <section class="os-card oc-form">
-              <div class="os-card-h">1. 공급자와 모델 @if (savedLlm(); as s) { <span class="label label-success">저장됨: {{ s.provider }} · {{ s.model }}</span> } @else { <span class="label label-warning">미저장</span> }</div>
-              <form clrForm clrLayout="vertical" (ngSubmit)="saveModels()">
-                <os-option-dropdown label="공급자" [options]="presetNames()" [value]="llm.provider" [disabled]="busy()"
-                  (valueChange)="llm.provider = $event; applyPreset()" />
-                <clr-input-container>
-                  <label>Base URL (https, 허용 목록)</label>
-                  <input clrInput name="baseUrl" [(ngModel)]="llm.baseUrl" placeholder="https://api.example.com/v1">
-                  <clr-control-helper>허용 호스트: {{ allowedHosts().join(', ') || '—' }}</clr-control-helper>
-                </clr-input-container>
-                <os-option-dropdown label="API 형식" [options]="apis" [value]="llm.api" [disabled]="busy()"
-                  (valueChange)="llm.api = $event" />
-                <clr-input-container>
-                  <label>모델</label>
-                  <input clrInput name="model" [(ngModel)]="llm.model" placeholder="예: deepseek-flash" required>
-                  <clr-control-helper>OpenClaw 콘솔(설정 → 모델/에이전트)에서 기본 모델을 바꾸면 RCC 정책 검사 후 이 값에 동기화됩니다.</clr-control-helper>
-                </clr-input-container>
-                <clr-input-container>
-                  <label>대체 모델(fallbacks, 쉼표 구분)</label>
-                  <input clrInput name="fallbacks" [(ngModel)]="llm.fallbacks" placeholder="예: deepseek-chat">
-                  <clr-control-helper>기본 모델이 실패하면 순서대로 시도합니다(최대 8개, 같은 공급자·같은 API 키).</clr-control-helper>
-                </clr-input-container>
-                <clr-input-container>
-                  <label>콘솔 허용 모델(쉼표 구분, 비우면 제한 없음)</label>
-                  <input clrInput name="allowedModels" [(ngModel)]="llm.allowedModels" placeholder="예: deepseek-flash, deepseek-chat">
-                  <clr-control-helper>OpenClaw 콘솔에서 고를 수 있는 모델 id 허용 목록(B 정책). 기본 모델과 대체 모델을 포함해야 합니다.</clr-control-helper>
-                </clr-input-container>
-                @if (overview()?.policy?.llm?.catalog?.length) {
-                  <p class="oc-hint">콘솔 모델 카탈로그(동기화됨): @for (c of overview()!.policy.llm.catalog!; track c.id) { <code>{{ c.id }}</code> }</p>
+          <section class="manage-status-rail" aria-label="용도별 모델 상태">
+            <div><span>기본 대화</span><strong [class.ok]="overview()?.keys?.configured">{{ overview()?.policy?.llm?.model || '미설정' }}</strong><small>{{ overview()?.policy?.llm?.provider || '키를 등록하고 연결하십시오' }}</small></div>
+            <div><span>등록한 모델·키</span><strong>{{ keyProfiles().length }}</strong><small>등록된 연결 {{ readyKeyCount() }} · 인증 키 또는 자체 서버의 무인증 연결</small></div>
+            <div><span>전용 용도</span><strong>{{ assignedRoleCount() }}/4</strong><small>코딩 · 임베딩 · 판단 · 보조 작업</small></div>
+            <div><span>마지막 변경</span><strong>{{ fmt(overview()?.policy?.llm?.updatedAt || null) }}</strong><small>설정 버전 {{ keyRevision() }}</small></div>
+          </section>
+
+          <section class="os-card oc-form" aria-label="용도별 키 연결">
+            <div class="os-card-h">용도별 키 연결</div>
+            <p class="oc-hint">등록과 사용은 별개입니다. 코딩·판단·외부 임베딩은 연결한 키만 사용하며, 다른 용도의 키로 자동 대체하지 않습니다.</p>
+            <form (ngSubmit)="saveRoutes()">
+              <div class="oc-role-grid">
+                @for (role of modelRoles; track role.id) {
+                  <div class="oc-role-card" [attr.data-purpose]="role.id">
+                    <strong>{{ role.label }}</strong><p>{{ role.description }}</p>
+                    <label [for]="'key-route-' + role.id">사용할 키</label>
+                    <select [id]="'key-route-' + role.id" [name]="'route-' + role.id" [(ngModel)]="modelRoutes[role.id]" [disabled]="busy()">
+                      <option [ngValue]="null">{{ role.id === 'primary' ? '기본 키를 선택하십시오' : role.id === 'embedding' ? '기존 내부 검색 모델 유지' : '전용 모델 사용 안 함' }}</option>
+                      @for (p of profilesFor(role.kind); track p.id) {
+                        <option [ngValue]="p.id" [disabled]="!p.configured">{{ p.label }} · {{ p.provider }} / {{ p.model || '모델 미설정' }}{{ p.configured ? '' : ' (키 확인 필요)' }}</option>
+                      }
+                    </select>
+                    <small>{{ roleStatus(role.id) }}</small>
+                  </div>
                 }
-                @if (baseUrlProblem(); as problem) { <p class="oc-error">{{ problem }}</p> }
-                <div class="oc-actions"><button class="btn btn-sm btn-primary" type="submit" [disabled]="busy() || !llm.model.trim() || !!baseUrlProblem()">공급자·모델 저장</button></div>
-              </form>
-            </section>
-            <section class="os-card oc-form">
-              <div class="os-card-h">2. API 키 (쓰기 전용)</div>
-              @if (!savedLlm()) {
-                <p class="oc-error">먼저 1단계에서 공급자와 모델을 저장하십시오. 저장 전에는 API 키를 저장할 수 없습니다.</p>
+              </div>
+              <p class="oc-hint">임베딩 모델을 바꾸면 문서 검색 벡터를 새 모델로 생성합니다. 자체 서버는 그 서버의 연산 자원을 사용하며, 외부 유료 공급자를 선택한 경우 해당 공급자의 요금 정책이 적용됩니다. 서로 다른 모델의 벡터는 섞지 않습니다.</p>
+              <div class="oc-actions"><button class="btn btn-sm btn-primary" type="submit" [disabled]="busy() || !modelRoutes.primary">용도 연결 저장</button></div>
+            </form>
+          </section>
+
+          <div class="manage-section-title"><h2>등록한 모델·키</h2><button class="btn btn-sm btn-outline" [disabled]="busy()" (click)="newProfile()">모델 추가</button></div>
+          <clr-datagrid>
+            <clr-dg-column>키 이름 · 공급자</clr-dg-column><clr-dg-column>모델 · 종류</clr-dg-column><clr-dg-column>연결한 용도</clr-dg-column><clr-dg-column>키 상태 · 지문</clr-dg-column><clr-dg-column>관리</clr-dg-column>
+            @for (p of keyProfiles(); track p.id) {
+              <clr-dg-row>
+                <clr-dg-cell><strong>{{ p.label }}</strong><br><small>{{ p.provider || '공급자 미설정' }}</small></clr-dg-cell>
+                <clr-dg-cell><code>{{ p.model || '모델 미설정' }}</code><br><small>{{ kindLabel(p.kind) }}</small></clr-dg-cell>
+                <clr-dg-cell>@for (r of p.roles || []; track r) { <span class="label label-info">{{ roleLabel(r) }}</span> } @empty { <span class="oc-muted">미연결 · 호출하지 않음</span> }</clr-dg-cell>
+                <clr-dg-cell><span class="label" [class.label-success]="p.configured" [class.label-warning]="!p.configured">{{ p.configured ? p.authMode === 'none' ? '자체 서버 · 인증 없음' : '키 등록됨' : p.state === 'unavailable' ? '확인 불가' : '연결 확인 필요' }}</span><br><code class="oc-fp">{{ p.authMode === 'none' ? '인증 키를 보관하지 않음' : p.fingerprint || '키 미등록' }}</code></clr-dg-cell>
+                <clr-dg-cell><button class="btn btn-sm btn-link" [disabled]="busy()" (click)="editProfile(p)">수정·키 교체</button><button class="btn btn-sm btn-danger-outline" [disabled]="busy() || !!p.roles?.length" (click)="removeProfile(p)">삭제</button>@if (p.roles?.length) { <small>용도 연결 해제 후 삭제</small> }</clr-dg-cell>
+              </clr-dg-row>
+            }
+          </clr-datagrid>
+
+          <clr-modal [clrModalOpen]="modelDialogOpen()" (clrModalOpenChange)="!$event && closeProfileModal()" (keydown.escape)="closeProfileModal(); $event.stopPropagation()" [clrModalClosable]="!busy()" [clrModalSize]="'lg'">
+            <h3 class="modal-title">{{ editingProfileId ? '모델 설정·키 교체' : '모델 추가' }}</h3>
+            <div class="modal-body">
+            <section class="oc-form oc-key-editor" aria-label="모델 등록 또는 수정">
+            @if (message(); as m) { <clr-alert [clrAlertType]="m.type" [clrAlertClosable]="false"><clr-alert-item><span class="alert-text" role="alert">{{ m.text }}</span></clr-alert-item></clr-alert> }
+            <p class="oc-hint">모델을 등록한 뒤 사용할 용도에 연결하십시오. 등록만으로 호출하거나 기존 모델을 교체하지 않습니다.</p>
+            <form id="oc-profile-form" clrForm clrLayout="vertical" (ngSubmit)="saveProfile()" autocomplete="off">
+              <fieldset class="oc-profile-fields" [disabled]="busy()">
+              <clr-input-container><label>연결 이름</label><input clrInput name="profile-label" [(ngModel)]="keyForm.label" [readonly]="editingProfileId === 'legacy'" maxlength="80" placeholder="예: 개발팀 코딩 / 검색 임베딩" required></clr-input-container>
+              <clr-select-container><label>모델 종류</label><select clrSelect name="profile-kind" [(ngModel)]="keyForm.kind" (ngModelChange)="changeProfileKind()" [disabled]="editingProfileId === 'legacy' || busy()"><option value="language">대화·코딩·보조 작업</option><option value="embedding">임베딩</option><option value="decision">판단 (Jev 또는 사용자 지정)</option></select></clr-select-container>
+              <os-option-dropdown label="공급자 설정" [options]="profilePresetNames()" [value]="profilePreset" [disabled]="busy()" (valueChange)="profilePreset = $event; applyProfilePreset()" />
+              <p class="oc-muted">자체 서버는 self-hosted 설정을 선택하고 주소·모델·인증 방식을 입력하십시오. 임베딩 연산은 연결한 서버에서 처리합니다.</p>
+              @if (keyForm.kind === 'language' && keyForm.provider === 'openai-compatible') {
+                <clr-select-container><label>통신 형식</label><select clrSelect name="profile-transport" [(ngModel)]="keyForm.api"><option value="openai-completions">OpenAI 호환 대화</option><option value="openai-responses">OpenAI 호환 Responses</option></select></clr-select-container>
               }
-              <form clrForm clrLayout="vertical" (ngSubmit)="saveKey()" autocomplete="off">
-                <clr-password-container>
-                  <label>새 API 키</label>
-                  <input clrPassword name="apiKey" [(ngModel)]="apiKey" autocomplete="new-password" spellcheck="false" [disabled]="!savedLlm()">
-                  <clr-control-helper>저장 후 원문은 다시 표시되지 않습니다. 교체하면 실행 중 게이트웨이가 다음 대화에서 갱신됩니다.</clr-control-helper>
-                </clr-password-container>
-                <div class="oc-actions">
-                  <button class="btn btn-sm btn-primary" type="submit" [disabled]="busy() || !savedLlm() || apiKey.trim().length < 16">키 저장/교체</button>
-                  <button class="btn btn-sm btn-danger-outline" type="button" [disabled]="busy() || !overview()?.keys?.fingerprint" (click)="deleteKey()">키 삭제</button>
-                </div>
-              </form>
+              <clr-select-container><label>서버 인증</label><select clrSelect name="profile-auth" [(ngModel)]="keyForm.authMode" (ngModelChange)="apiKey = ''" [disabled]="editingProfileId === 'legacy' || busy()"><option value="api-key">인증 키 사용</option><option value="none" [disabled]="keyForm.provider !== 'openai-compatible'">인증 없음 · 자체 서버</option></select><clr-control-helper>인증 없는 서버에 가짜 키를 저장하거나 다른 용도의 키를 보내지 않습니다.</clr-control-helper></clr-select-container>
+              <div class="oc-grid">
+                <clr-input-container><label>서비스 주소</label><input clrInput name="profile-url" [(ngModel)]="keyForm.baseUrl" [readonly]="keyForm.api === 'typesafe-systemone' || keyForm.api === 'google-embeddings'" placeholder="https://서버주소/v1"><clr-control-helper>{{ keyForm.provider === 'openai-compatible' ? '주소를 직접 등록할 수 있습니다. 서버에 따라 /v1 등 기본 경로까지 입력하십시오.' : '선택한 공급자의 공식 서비스 주소를 사용합니다.' }}</clr-control-helper></clr-input-container>
+                <clr-input-container><label>모델</label><input clrInput name="profile-model" [(ngModel)]="keyForm.model" maxlength="128" placeholder="모델 이름" required></clr-input-container>
+              </div>
+              @if (keyForm.kind === 'language') { <clr-input-container><label>대체 모델 (쉼표 구분, 선택사항)</label><input clrInput name="profile-fallbacks" [(ngModel)]="profileFallbacks"><clr-control-helper>같은 키로 접근 가능한 모델만 입력하십시오.</clr-control-helper></clr-input-container> }
+              @if (keyForm.kind === 'language') { <clr-input-container><label>콘솔 허용 모델 (쉼표 구분, 선택사항)</label><input clrInput name="profile-allowed-models" [(ngModel)]="profileAllowedModels"><clr-control-helper>기본·대체 모델을 포함하십시오. 비우면 이 공급자의 모델을 제한하지 않습니다.</clr-control-helper></clr-input-container> }
+              @if (keyForm.authMode !== 'none') { <clr-password-container><label>{{ editingProfileId ? '새 키 (비우면 현재 키 유지)' : '새 키' }}</label><input clrPassword name="profile-api-key" [(ngModel)]="apiKey" autocomplete="new-password" spellcheck="false"><clr-control-helper>저장 후 원문은 다시 표시되지 않습니다. 공급자나 서비스 주소를 바꾸면 새 키를 입력해야 합니다.</clr-control-helper></clr-password-container> }
+              @if (keyForm.api === 'openai-decision') { <p class="oc-muted">사용자 지정 판단 모델은 근거에 따른 값·사유를 반환합니다. Jev의 확률·신뢰도와 같은 보정된 측정값으로 취급하지 않습니다.</p> }
+              @if (profileUrlProblem(); as problem) { <p class="oc-error" role="alert">{{ problem }}</p> }
+              </fieldset>
+            </form>
             </section>
-          </div>
+            </div>
+            <div class="modal-footer"><button class="btn btn-outline" type="button" [disabled]="busy()" (click)="closeProfileModal()">취소</button><button class="btn btn-primary" type="submit" form="oc-profile-form" [disabled]="busy() || !keyForm.label.trim() || !keyForm.model.trim() || !!profileUrlProblem() || (keyForm.authMode !== 'none' && !editingProfileId && apiKey.trim().length < 16)">{{ busy() ? '저장 중…' : editingProfileId ? '설정·키 저장' : keyForm.authMode === 'none' ? '모델 연결 등록' : '키 등록' }}</button></div>
+          </clr-modal>
         }
 
         @case ('gateways') {
@@ -465,7 +488,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
                     <clr-dg-cell><button class="btn btn-sm btn-link" [disabled]="busy() || p.status !== 'proposed' || !p.change_request_id" (click)="approve(p)">승인</button></clr-dg-cell>
                   </clr-dg-row>
                 }
-                <clr-dg-placeholder>변경 제안이 없습니다. 제안은 2인 승인 후에만 반영됩니다.</clr-dg-placeholder>
+                <clr-dg-placeholder>변경 제안이 없습니다. 제안은 사용자 승인 후에만 반영됩니다.</clr-dg-placeholder>
               </clr-datagrid>
               @if (approving(); as target) {
                 <section class="os-card oc-form">
@@ -554,6 +577,30 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
 
         @case ('version') {
           @if (ver(); as v) {
+            <section class="manage-status-rail" aria-label="R2D2와 OpenClaw 버전 구분">
+              <div><span>R2D2(22) 관리 패키지</span><strong>{{ v.r2d2.packageVersion || '미확인' }}</strong><small>빌드 {{ v.r2d2.build || '미확인' }}</small></div>
+              <div><span>확인된 실행 엔진</span><strong>{{ v.openclaw.currentVersions.length ? v.openclaw.currentVersions.join(' · ') : '미확인 / 미실행' }}</strong><small>OpenClaw · 승인 대상 {{ v.openclaw.approvedVersion }}</small></div>
+              <div><span>업스트림 최신 안정 버전</span><strong [class.warn]="v.upstream.state !== 'checked'">{{ v.upstream.version || '미확인' }}</strong><small>{{ v.upstream.state === 'checked' ? '공식 릴리스 확인' : v.upstream.state === 'stale' ? '마지막 확인값 · 재조회 실패' : '조회 불가' }} · {{ fmt(v.upstream.checkedAt) }}</small></div>
+            </section>
+            @if (v.upstream.error) { <div class="alert alert-warning"><div class="alert-items"><div class="alert-item"><span class="alert-text">{{ v.upstream.error }}. 마지막 확인 시각의 자료이며 현재 최신 상태를 확인한 것은 아닙니다.</span></div></div></div> }
+            @if (!v.openclaw.configuredMatchesApproved) { <div class="alert alert-warning"><div class="alert-items"><div class="alert-item"><span class="alert-text">게이트웨이 생성 설정이 승인 이미지와 다릅니다. 생성 설정 버전 {{ v.openclaw.configuredVersion || '미확인' }} · 승인 {{ v.openclaw.approvedVersion }}</span></div></div></div> }
+            <section class="openclaw-section" aria-label="게이트웨이별 실제 실행 버전">
+              <div class="section-header">게이트웨이별 실제 실행 버전</div>
+              <div class="openclaw-section-body">
+                <p class="oc-muted">승인·배포 설정과 실행 상태는 별개입니다. 실행 버전은 준비된 실행 인스턴스의 고정 이미지로 확인하며, 중지·전환·미확인 상태를 최신 버전으로 간주하지 않습니다.</p>
+                <clr-datagrid>
+                  <clr-dg-column>실행 환경</clr-dg-column><clr-dg-column>상태</clr-dg-column><clr-dg-column>실행 버전</clr-dg-column><clr-dg-column>배포 설정 버전</clr-dg-column>
+                  @for (r of v.openclaw.runtimes; track r.name) {
+                    <clr-dg-row>
+                      <clr-dg-cell><strong>{{ r.name === 'rcc-system-agent' ? 'RCC 시스템 에이전트' : '사용자 게이트웨이' }}</strong><span class="oc-muted oc-block">{{ r.name }}</span></clr-dg-cell>
+                      <clr-dg-cell>{{ runtimeLabel(r.state) }}</clr-dg-cell>
+                      <clr-dg-cell>{{ r.evidence === 'not-running' ? '미실행' : r.evidence === 'mixed' ? '전환 중 · ' + r.versions.join(' / ') : r.version || '미확인' }}</clr-dg-cell>
+                      <clr-dg-cell>{{ r.configuredVersion || '미확인' }}</clr-dg-cell>
+                    </clr-dg-row>
+                  }
+                </clr-datagrid>
+              </div>
+            </section>
             <section class="manage-status-rail" aria-label="버전 · 상태 요약">
               <div><span>Agent plane</span><strong [class.ok]="v.configured" [class.danger]="!v.configured">{{ v.configured ? '구성됨' : '미구성' }}</strong><small>{{ v.namespace }}</small></div>
               <div><span>LLM</span><strong [class.ok]="v.state === 'ready'" [class.warn]="v.state !== 'ready'">{{ stateLabel(v.state) }}</strong><small>{{ v.llm.provider || '—' }} · {{ v.llm.model || '—' }} · rev {{ v.llm.revision }}</small></div>
@@ -568,12 +615,20 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
             <clr-datagrid>
               <clr-dg-column>구성 요소</clr-dg-column><clr-dg-column>상태</clr-dg-column><clr-dg-column>버전 · 이미지</clr-dg-column>
               <clr-dg-row>
+                <clr-dg-cell><strong>R2D2(22) 빌드 정보</strong></clr-dg-cell><clr-dg-cell><span class="label label-info">관리 패키지</span></clr-dg-cell>
+                <clr-dg-cell>{{ v.r2d2.packageVersion || '미확인' }} · {{ v.r2d2.build || '빌드 미확인' }}<span class="oc-muted oc-block">생성 {{ fmt(v.r2d2.builtAt) }}</span><code class="oc-wrap">{{ v.r2d2.sourceDigest || '소스 지문 미확인' }}</code><span class="oc-muted oc-block">저장소 {{ v.r2d2.sourceCommit || '미확인' }}{{ v.r2d2.modified ? ' · 작업 변경 포함' : '' }}</span></clr-dg-cell>
+              </clr-dg-row>
+              <clr-dg-row>
+                <clr-dg-cell><strong>업스트림 최신 안정 버전</strong></clr-dg-cell><clr-dg-cell><span class="label" [class.label-warning]="v.upstream.state !== 'checked'">{{ v.upstream.state === 'checked' ? '공식 확인' : v.upstream.state === 'stale' ? '이전 확인값' : '미확인' }}</span></clr-dg-cell>
+                <clr-dg-cell>@if (v.upstream.url) { <a [href]="v.upstream.url" target="_blank" rel="noopener noreferrer">OpenClaw {{ v.upstream.version }}</a> } @else { 미확인 }<span class="oc-muted oc-block">발행 {{ fmt(v.upstream.publishedAt) }} · 확인 {{ fmt(v.upstream.checkedAt) }}</span></clr-dg-cell>
+              </clr-dg-row>
+              <clr-dg-row>
                 <clr-dg-cell><strong>RCC 백엔드</strong></clr-dg-cell><clr-dg-cell><span class="label label-success">실행 중</span></clr-dg-cell>
                 <clr-dg-cell><code class="oc-wrap">{{ v.backend.image || '—' }}</code><span class="oc-muted oc-block">앱 버전 {{ v.backend.version }}</span></clr-dg-cell>
               </clr-dg-row>
               <clr-dg-row>
-                <clr-dg-cell><strong>OpenClaw 게이트웨이</strong></clr-dg-cell><clr-dg-cell><span class="label label-info">digest 고정</span></clr-dg-cell>
-                <clr-dg-cell><code class="oc-wrap">{{ v.openclaw.image }}</code></clr-dg-cell>
+                <clr-dg-cell><strong>OpenClaw 승인 배포 대상</strong></clr-dg-cell><clr-dg-cell><span class="label label-info">고정 이미지</span></clr-dg-cell>
+                <clr-dg-cell><strong>{{ v.openclaw.approvedVersion }}</strong><code class="oc-wrap oc-block">{{ v.openclaw.image }}</code><span class="oc-muted oc-block">소스 {{ v.openclaw.sourceCommit }}</span></clr-dg-cell>
               </clr-dg-row>
               <clr-dg-row>
                 <clr-dg-cell><strong>rcc-ops-mcp</strong></clr-dg-cell><clr-dg-cell><span class="label" [class.label-success]="v.mcp.state === 'ready'" [class.label-danger]="v.mcp.state !== 'ready'">{{ v.mcp.state }}</span></clr-dg-cell>
@@ -596,13 +651,29 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
                 <clr-dg-cell>읽기 전용 Kubernetes 도구 + propose_change(사용자 게이트웨이만)</clr-dg-cell>
               </clr-dg-row>
               <clr-dg-row>
-                <clr-dg-cell><strong>노출 제한</strong></clr-dg-cell><clr-dg-cell><span class="label label-success">비노출</span></clr-dg-cell>
-                <clr-dg-cell>Control UI {{ v.openclaw.controlUi ? '켜짐' : '꺼짐' }} · 터미널 {{ v.openclaw.terminal ? '켜짐' : '꺼짐' }} · 플러그인 {{ v.openclaw.plugins ? '켜짐' : '꺼짐' }}</clr-dg-cell>
+                <clr-dg-cell><strong>운영 통제</strong></clr-dg-cell><clr-dg-cell><span class="label label-info">기존 권한 유지</span></clr-dg-cell>
+                <clr-dg-cell>관리 화면 {{ v.openclaw.controlUi === null ? '미확인' : v.openclaw.controlUi ? '제공' : '중지' }} · 터미널 제한 · 검증된 플러그인 설치만 허용</clr-dg-cell>
               </clr-dg-row>
             </clr-datagrid>
           }
         }
       }
+      <clr-modal [clrModalOpen]="stepUpOpen()" (clrModalOpenChange)="!$event && cancelStepUp()" (keydown.escape)="cancelStepUp(); $event.stopPropagation()" [clrModalClosable]="!stepUpBusy()" [clrModalSize]="'sm'">
+        <h3 class="modal-title">추가 인증</h3>
+        <div class="modal-body" aria-label="추가 인증 입력">
+          <p>{{ stepUpLabel() === '현재 세션 인증' ? '인증 앱의 현재 6자리 코드를 입력하십시오.' : '인증이 완료되면 ‘' + stepUpLabel() + '’ 요청을 한 번 이어갑니다.' }}</p>
+          @if (stepUpState() === 'loading') { <p role="status">등록된 인증 앱을 확인하고 있습니다.</p> }
+          @else if (stepUpState() === 'missing') { <p>이 계정에는 등록된 인증 앱이 없습니다.</p><a routerLink="/me" [queryParams]="{ tab: 'security' }" (click)="cancelStepUp()">내 정보 · 보안에서 인증 앱 등록</a> }
+          @else if (stepUpState() === 'error') { <p class="oc-error" role="alert">인증 앱을 확인하지 못했습니다. 연결 상태를 확인해 다시 시도하십시오.</p><button class="btn btn-sm btn-outline" type="button" (click)="loadStepUpFactor()">다시 확인</button> }
+          @else if (stepUpState() === 'ready') {
+            <form id="oc-step-up-form" clrForm clrLayout="vertical" (ngSubmit)="verifyStepUp()" autocomplete="off">
+              <clr-input-container><label>인증 앱 6자리 코드</label><input clrInput name="step-up-code" [(ngModel)]="stepUpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" [disabled]="stepUpBusy()" required></clr-input-container>
+            </form>
+          }
+          @if (stepUpError()) { <p class="oc-error" role="alert">{{ stepUpError() }}</p> }
+        </div>
+        <div class="modal-footer"><button class="btn btn-outline" type="button" [disabled]="stepUpBusy()" (click)="cancelStepUp()">취소</button><button class="btn btn-primary" type="submit" form="oc-step-up-form" [disabled]="stepUpBusy() || stepUpState() !== 'ready' || !validStepUpCode()">{{ stepUpBusy() ? '확인 중…' : '인증' }}</button></div>
+      </clr-modal>
     </div>
   `,
   styles: [
@@ -652,6 +723,21 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
       .oc-link span { font-size: 0.7rem; color: var(--os-ink-muted); line-height: 1.45; }
       :host ::ng-deep clr-dg-row.oc-selected .datagrid-row-scrollable { background: var(--os-accent-subtle); }
       .label { margin: 0 0.2rem 0 0; }
+      .oc-role-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .7rem; }
+      .oc-role-card { display: grid; align-content: start; gap: .4rem; padding: .85rem; border: 1px solid var(--os-hairline); border-top: 3px solid var(--os-accent); min-width: 0; }
+      .oc-role-card p { margin: 0; min-height: 3rem; font-size: .72rem; color: var(--os-ink-muted); }
+      .oc-role-card select { width: 100%; min-width: 0; padding: .35rem; background: var(--os-surface-1); color: var(--os-ink); border: 1px solid var(--os-hairline); }
+      .oc-key-editor { margin: 0; }
+      .oc-auth-status { display: flex; align-items: center; gap: .35rem; margin-bottom: .65rem; }
+      .oc-profile-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
+      .oc-key-editor input:not([type='checkbox']) { width: min(100%, 28rem); }
+      :host ::ng-deep .oc-key-editor .clr-control-container { width: 100%; }
+      :host ::ng-deep .oc-key-editor clr-input-container .clr-input-wrapper,
+      :host ::ng-deep .oc-key-editor clr-input-container .clr-input-group,
+      :host ::ng-deep .oc-key-editor clr-password-container .clr-input-group { width: min(100%, 28rem); }
+      :host ::ng-deep .oc-key-editor clr-input-container .clr-input { width: 100%; min-width: 0; box-sizing: border-box; }
+      .oc-key-editor .oc-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+      .oc-key-editor .oc-hint, .oc-key-editor .oc-muted, .oc-key-editor .oc-error { overflow-wrap: anywhere; }
       .oc-table { margin: 0 !important; border: 0 !important; }
       .oc-table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
       .oc-table-scroll .oc-table { min-width: 640px; }
@@ -691,8 +777,37 @@ export class AdminAgent {
   readonly loadedAt = signal('');
   readonly busy = signal(false);
   readonly message = signal<Notice | null>(null);
+  readonly modelDialogOpen = signal(false);
+  readonly stepUpOpen = signal(false);
+  readonly stepUpBusy = signal(false);
+  readonly stepUpState = signal<'idle' | 'loading' | 'ready' | 'missing' | 'error'>('idle');
+  readonly stepUpLabel = signal('현재 세션 인증');
+  readonly stepUpError = signal('');
+  stepUpCode = '';
+  private stepUpPending: StepUpPending | null = null;
+  private pageEpoch = 0;
+  private disposed = false;
   readonly presets = signal<Record<string, { api: string; baseUrl: string }>>({});
   readonly allowedHosts = signal<string[]>([]);
+  readonly customEndpoints = signal<string[]>([]);
+  readonly profilePresets = signal<Record<string, AgentProfilePreset>>({});
+  readonly keyProfiles = computed(() => this.overview()?.keys?.profiles || []);
+  readonly readyKeyCount = computed(() => this.keyProfiles().filter(p => p.configured).length);
+  readonly keyRevision = computed(() => this.overview()?.keys?.revision ?? this.overview()?.policy.llm.revision ?? 0);
+  readonly assignedRoleCount = computed(() => Object.entries(this.overview()?.keys?.routes || {}).filter(([r, id]) => r !== 'primary' && !!id).length);
+  readonly modelRoles: ReadonlyArray<{ id: AgentModelPurpose; label: string; kind: AgentKeyProfile['kind']; description: string }> = [
+    { id: 'primary', label: '기본 대화', kind: 'language', description: '사용자 대화와 운영 도구를 사용하는 기본 모델입니다.' },
+    { id: 'coding', label: '코딩', kind: 'language', description: 'OpenClaw가 코드 작성·검토에 필요할 때 호출합니다. 코드를 실행하거나 파일을 변경하지 않습니다.' },
+    { id: 'embedding', label: '임베딩', kind: 'embedding', description: '자체 서버 또는 외부 공급자에서 문서·검색어 벡터를 생성합니다. 미연결이면 기존 내부 모델을 유지하며 자체 서버의 연산 장치를 사용하지 않습니다.' },
+    { id: 'judgment', label: '판단 (Jev 등)', kind: 'decision', description: 'Jev 또는 사용자 지정 모델로 근거·기준에 따른 분류·점수·참/거짓을 평가합니다. 실행 승인이 아닙니다.' },
+    { id: 'utility', label: '보조 작업', kind: 'language', description: '제목·요약 등 짧은 내부 작업용 모델입니다. 제목 생성은 미연결·실패 시 기본 모델을 사용할 수 있습니다.' },
+  ];
+  modelRoutes: AgentModelRoutes = { primary: 'legacy', coding: null, embedding: null, judgment: null, utility: null };
+  editingProfileId: string | null = null;
+  profilePreset = 'openai';
+  profileFallbacks = '';
+  profileAllowedModels = '';
+  keyForm: AgentProfileInput = { label: '', kind: 'language', provider: 'openai', api: 'openai-responses', baseUrl: 'https://api.openai.com/v1', model: '', authMode: 'api-key' };
   readonly tools = signal<AgentToolView | null>(null);
   readonly sessions = signal<AgentSessionSummary[]>([]);
   readonly proposals = signal<AgentProposalRow[]>([]);
@@ -738,13 +853,21 @@ export class AdminAgent {
 
   constructor() {
     this.route.data.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((data) => {
+      this.pageEpoch++; this.cancelStepUp(true); this.busy.set(false);
       const next = (data['section'] as OpenClawSection) || 'overview';
       this.section.set(OPENCLAW_SECTIONS.some((s) => s.id === next) ? next : 'overview');
+      this.apiKey = '';
+      this.modelDialogOpen.set(false);
       this.message.set(null);
       this.gwDetail.set(null);
       this.gwLogs.set(null);
       this.report.set(null);
       void this.reload();
+    });
+    this.destroyRef.onDestroy(() => { this.disposed = true; this.pageEpoch++; this.cancelStepUp(true); this.apiKey = ''; });
+    effect(() => {
+      const subject = this.auth.subject();
+      if (this.stepUpOpen() && this.stepUpPending && subject !== this.stepUpPending.subject) this.cancelStepUp(true);
     });
   }
 
@@ -785,6 +908,9 @@ export class AdminAgent {
     const models = await this.agent.models();
     this.presets.set(models.presets);
     this.allowedHosts.set(models.allowedHosts);
+    this.customEndpoints.set(models.customEndpoints || []);
+    this.profilePresets.set(models.profilePresets || {});
+    this.modelRoutes = { primary: 'legacy', coding: null, embedding: null, judgment: null, utility: null, ...models.current.routes };
     const current = models.current;
     const provider = current.provider || 'openai';
     this.llm = {
@@ -837,12 +963,92 @@ export class AdminAgent {
     if (preset) this.llm = { ...this.llm, api: preset.api, baseUrl: preset.baseUrl };
   }
 
+  profilesFor(kind: AgentKeyProfile['kind']): AgentKeyProfile[] { return this.keyProfiles().filter(p => p.kind === kind); }
+  kindLabel(kind: string): string { return kind === 'embedding' ? '임베딩' : kind === 'decision' ? '판단 전용' : '대화·코딩'; }
+  roleLabel(role: AgentModelPurpose): string { return this.modelRoles.find(r => r.id === role)?.label || role; }
+  roleStatus(role: AgentModelPurpose): string {
+    const id = this.modelRoutes[role];
+    if (id !== (this.overview()?.keys?.routes?.[role] ?? (role === 'primary' ? 'legacy' : null))) return '변경됨 · 저장 후 적용';
+    if (!id) return role === 'embedding' ? '기존 내부 모델 사용' : '미연결';
+    return this.keyProfiles().find(p => p.id === id)?.configured ? '연결됨 · 필요할 때 사용' : '연결됨 · 키 확인 필요';
+  }
+  profilePresetNames(): string[] { return Object.entries(this.profilePresets()).filter(([, p]) => p.kind === this.keyForm.kind).map(([id]) => id); }
+  profileUrlProblem(): string {
+    try {
+      const url = new URL(this.keyForm.baseUrl);
+      const custom = this.editingProfileId !== 'legacy' && this.keyForm.provider === 'openai-compatible';
+      if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return '서비스 주소는 인증 정보·검색 인수가 없는 http(s) 주소여야 합니다.';
+      if (custom && (url.hostname === 'localhost' || /^(127\.|169\.254\.|0\.)/.test(url.hostname) || ['[::1]', '[::]'].includes(url.hostname))) return '서비스 주소에 로컬 루프백 또는 링크 로컬 주소는 사용할 수 없습니다.';
+      if (!custom && (url.protocol !== 'https:' || url.port && url.port !== '443' || !this.allowedHosts().includes(url.hostname.toLowerCase()))) return '공급자의 공식 서비스 주소를 사용하거나 self-hosted 설정을 선택하십시오.';
+      if (this.keyForm.authMode === 'none' && !custom) return '인증 없음은 자체 서버 설정에서만 사용할 수 있습니다.';
+      if (this.keyForm.authMode === 'none' && this.keyForm.kind === 'language' && (this.keyForm.api !== 'openai-completions' || !this.localModelEndpoint(url.hostname))) return '인증 없는 대화·코딩·보조 모델은 내부 주소의 OpenAI 호환 대화 형식을 사용하십시오.';
+      return '';
+    } catch { return '서비스 주소를 입력하십시오.'; }
+  }
+  private localModelEndpoint(host: string): boolean {
+    return host.endsWith('.local') || ['docker.orb.internal','host.docker.internal','host.orb.internal'].includes(host) || /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) && (/^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host));
+  }
+  newProfile(): void {
+    if (this.busy()) return;
+    this.resetProfile(); this.message.set(null); this.modelDialogOpen.set(true);
+  }
+  closeProfileModal(): void {
+    if (this.busy() || !this.modelDialogOpen()) return;
+    this.modelDialogOpen.set(false); this.resetProfile(); this.message.set(null);
+  }
+  private resetProfile(): void {
+    this.editingProfileId = null; this.apiKey = ''; this.profilePreset = 'openai'; this.profileFallbacks = ''; this.profileAllowedModels = '';
+    this.keyForm = { label: '', kind: 'language', provider: 'openai', api: 'openai-responses', baseUrl: 'https://api.openai.com/v1', model: '', authMode: 'api-key' };
+  }
+  changeProfileKind(): void {
+    this.apiKey = ''; this.profileFallbacks = ''; this.profileAllowedModels = '';
+    this.profilePreset = this.profilePresetNames()[0] || 'openai'; this.applyProfilePreset();
+  }
+  applyProfilePreset(): void {
+    this.apiKey = '';
+    const p = this.profilePresets()[this.profilePreset];
+    if (p) this.keyForm = { label: this.keyForm.label, ...p, authMode: p.authMode || 'api-key' };
+  }
+  editProfile(p: AgentKeyProfile): void {
+    if (this.busy()) return;
+    this.message.set(null); this.modelDialogOpen.set(true);
+    this.editingProfileId = p.id; this.apiKey = ''; this.profileFallbacks = p.fallbacks.join(', '); this.profileAllowedModels = (p.allowedModels || []).join(', ');
+    this.profilePreset = Object.entries(this.profilePresets()).find(([, x]) => x.provider === p.provider && x.api === p.api)?.[0] || (p.kind === 'embedding' ? 'openai-compatible-embedding' : 'openai-compatible');
+    this.keyForm = { label: p.label, kind: p.kind, provider: p.provider || 'openai', api: p.api || 'openai-responses', baseUrl: p.baseUrl || 'https://api.openai.com/v1', model: p.model || '', authMode: p.authMode || 'api-key' };
+  }
+  async saveProfile(): Promise<void> {
+    if (this.busy() || !this.modelDialogOpen() || this.profileUrlProblem() || !this.keyForm.label.trim() || !this.keyForm.model.trim()) return;
+    const key = this.apiKey.trim(); this.apiKey = '';
+    const body = { ...this.keyForm, fallbacks: splitIds(this.profileFallbacks), ...(this.keyForm.kind === 'language' ? { allowedModels: splitIds(this.profileAllowedModels).length ? splitIds(this.profileAllowedModels) : null } : {}), ...(key ? { apiKey: key } : {}), expectedRevision: this.keyRevision() };
+    const id = this.editingProfileId, epoch = this.pageEpoch;
+    this.busy.set(true); this.message.set(null);
+    try {
+      const keys = await this.withStepUp(() => this.agent.saveKeyProfile(id, body), id ? '모델 설정 저장' : '모델 등록');
+      if (epoch !== this.pageEpoch || this.disposed) return;
+      this.overview.update(o => o ? { ...o, keys } : o);
+      this.modelDialogOpen.set(false); this.resetProfile();
+      this.message.set({ type: 'success', text: '모델 설정을 저장했습니다. 사용할 용도에 연결하면 필요한 작업에서 호출됩니다.' });
+      await this.reload();
+    } catch (error) { if (epoch === this.pageEpoch && !this.disposed) this.message.set({ type: error instanceof StepUpCancelled ? 'info' : 'danger', text: this.describe(error) }); }
+    finally { if (epoch === this.pageEpoch) this.busy.set(false); }
+  }
+  async saveRoutes(): Promise<void> {
+    const routes = { ...this.modelRoutes }, revision = this.keyRevision();
+    await this.run('용도별 연결을 저장했습니다. 다음 작업부터 선택한 모델과 키를 사용합니다.', () => this.agent.saveModelRoutes(routes, revision), true, true, '용도 연결 저장');
+  }
+  async removeProfile(p: AgentKeyProfile): Promise<void> {
+    const id = p.id, revision = this.keyRevision();
+    await this.run('미연결 키를 삭제했습니다. 다른 키와 용도 연결은 유지됩니다.', () => this.agent.removeKeyProfile(id, revision), true, true, '모델 연결 삭제');
+    if (!this.keyProfiles().some(x => x.id === this.editingProfileId)) { this.modelDialogOpen.set(false); this.resetProfile(); }
+  }
+
   async saveModels(): Promise<void> {
-    await this.run('공급자와 모델을 저장했습니다. 이제 2단계에서 API 키를 저장하십시오.', () => this.agent.saveModels({
+    const body = {
       provider: this.llm.provider, api: this.llm.api, model: this.llm.model.trim(), baseUrl: this.llm.baseUrl.trim(),
       fallbacks: splitIds(this.llm.fallbacks),
       allowedModels: splitIds(this.llm.allowedModels).length ? splitIds(this.llm.allowedModels) : null,
-    }));
+    };
+    await this.run('공급자와 모델을 저장했습니다. 이제 2단계에서 API 키를 저장하십시오.', () => this.agent.saveModels(body));
   }
 
   async saveKey(): Promise<void> {
@@ -866,11 +1072,12 @@ export class AdminAgent {
   }
 
   async saveSystem(): Promise<void> {
-    await this.run('시스템 에이전트 설정을 저장했습니다.', () => this.agent.saveSystem({
+    const body = {
       enabled: this.system.enabled,
       intervalMinutes: Number(this.system.intervalMinutes),
       model: this.system.model.trim() || null,
-    }));
+    };
+    await this.run('시스템 에이전트 설정을 저장했습니다.', () => this.agent.saveSystem(body));
   }
 
   async runSystemCheck(): Promise<void> {
@@ -883,16 +1090,18 @@ export class AdminAgent {
   }
 
   async saveConfig(): Promise<void> {
-    await this.run('정책을 저장했습니다.', () => this.agent.saveConfig({
+    const body = {
       enabled: this.policy.enabled,
       defaultRetentionDays: Number(this.policy.defaultRetentionDays),
       maxRetentionDays: Number(this.policy.maxRetentionDays),
       idleMinutes: Number(this.policy.idleMinutes),
-    }));
+    };
+    await this.run('정책을 저장했습니다.', () => this.agent.saveConfig(body));
   }
 
   async saveReportRetention(): Promise<void> {
-    await this.run('보고서 보관 기간을 저장했습니다.', () => this.agent.saveReportRetention(Number(this.reportRetentionDays)));
+    const days = Number(this.reportRetentionDays);
+    await this.run('보고서 보관 기간을 저장했습니다.', () => this.agent.saveReportRetention(days));
   }
 
   async purgeNow(): Promise<void> {
@@ -926,8 +1135,9 @@ export class AdminAgent {
   async confirmApprove(): Promise<void> {
     const target = this.approving();
     if (!target) return;
+    const reason = this.approveReason.trim();
     await this.run('승인을 기록했습니다.', async () => {
-      await this.agent.approveProposal(target.id, this.approveReason.trim());
+      await this.agent.approveProposal(target.id, reason);
       this.approving.set(null);
     });
   }
@@ -982,23 +1192,92 @@ export class AdminAgent {
     }));
   }
 
-  private async run(success: string, action: () => Promise<unknown>, announce = true, reload = true): Promise<void> {
+  private async run(success: string, action: () => Promise<unknown>, announce = true, reload = true, label = '요청한 작업'): Promise<void> {
+    if (this.busy()) return;
+    const epoch = this.pageEpoch;
     this.busy.set(true);
     try {
-      await action();
+      await this.withStepUp(action, label);
+      if (epoch !== this.pageEpoch || this.disposed) return;
       if (announce) this.message.set({ type: 'success', text: success });
       if (reload) await this.reload();
     } catch (error) {
-      this.message.set({ type: 'danger', text: this.describe(error) });
+      if (epoch === this.pageEpoch && !this.disposed) this.message.set({ type: error instanceof StepUpCancelled ? 'info' : 'danger', text: this.describe(error) });
     } finally {
-      this.busy.set(false);
+      if (epoch === this.pageEpoch) this.busy.set(false);
     }
   }
 
+  private isStepUpError(error: unknown): boolean {
+    return error instanceof AgentApiError && error.status === 403 && (error.reason === 'mfa-required' || !error.reason && error.message === 'this agent administration action requires MFA assurance aal2');
+  }
+  private async withStepUp<T>(action: () => Promise<T>, label: string): Promise<T> {
+    const epoch = this.pageEpoch, subject = this.auth.subject();
+    try { return await action(); }
+    catch (error) {
+      if (!this.isStepUpError(error)) throw error;
+      if (epoch !== this.pageEpoch || this.disposed || !subject || subject !== this.auth.subject()) throw new StepUpCancelled();
+      // The server rejects this specific condition before applying the write.
+      // Never replay permission failures, conflicts, timeouts or unknown effects.
+      await this.requestStepUp(label);
+      if (epoch !== this.pageEpoch || this.disposed || subject !== this.auth.subject() || this.auth.assurance() !== 'aal2') throw new StepUpCancelled();
+      return action(); // At most one authenticated retry; another denial is shown.
+    }
+  }
+  private requestStepUp(label: string): Promise<void> {
+    if (this.stepUpPending) return Promise.reject(new StepUpCancelled());
+    return new Promise((resolve, reject) => {
+      this.stepUpPending = { subject: this.auth.subject(), epoch: this.pageEpoch, resolve, reject };
+      this.stepUpCode = ''; this.stepUpError.set(''); this.stepUpLabel.set(label); this.stepUpOpen.set(true);
+      void this.loadStepUpFactor();
+    });
+  }
+  authenticateNow(): void {
+    const epoch = this.pageEpoch;
+    void this.requestStepUp('현재 세션 인증').then(() => {
+      if (epoch === this.pageEpoch && !this.disposed) this.message.set({ type: 'success', text: '현재 세션의 추가 인증을 완료했습니다.' });
+    }).catch(() => {});
+  }
+  async loadStepUpFactor(): Promise<void> {
+    const pending = this.stepUpPending;
+    if (!pending || !this.stepUpOpen() || this.stepUpBusy()) return;
+    this.stepUpState.set('loading'); this.stepUpError.set('');
+    try {
+      const ready = await this.auth.hasVerifiedTotp();
+      if (pending === this.stepUpPending) this.stepUpState.set(ready ? 'ready' : 'missing');
+    } catch { if (pending === this.stepUpPending) this.stepUpState.set('error'); }
+  }
+  validStepUpCode(): boolean { return /^\d{6}$/.test(this.stepUpCode); }
+  cancelStepUp(force = false): void {
+    if (!this.stepUpOpen() || !force && this.stepUpBusy()) return;
+    const pending = this.stepUpPending; this.stepUpPending = null;
+    this.stepUpOpen.set(false); this.stepUpCode = ''; this.stepUpError.set(''); this.stepUpState.set('idle'); this.stepUpBusy.set(false);
+    pending?.reject(new StepUpCancelled());
+  }
+  async verifyStepUp(): Promise<void> {
+    const pending = this.stepUpPending;
+    if (!pending || this.stepUpBusy() || this.stepUpState() !== 'ready' || !this.validStepUpCode()) return;
+    const code = this.stepUpCode; this.stepUpCode = ''; this.stepUpBusy.set(true); this.stepUpError.set('');
+    try {
+      await this.auth.stepUpWithTotp(code);
+      if (pending !== this.stepUpPending) return;
+      if (pending.epoch !== this.pageEpoch || pending.subject !== this.auth.subject() || this.auth.assurance() !== 'aal2') { this.cancelStepUp(true); return; }
+      this.stepUpPending = null; this.stepUpOpen.set(false); this.stepUpState.set('idle');
+      pending.resolve();
+    } catch { if (pending === this.stepUpPending) this.stepUpError.set('추가 인증을 완료하지 못했습니다. 인증 앱의 현재 코드를 확인해 다시 입력하십시오.'); }
+    finally { if (!this.stepUpPending || this.stepUpPending === pending) this.stepUpBusy.set(false); }
+  }
+
   private describe(error: unknown): string {
+    if (error instanceof StepUpCancelled) return '추가 인증을 취소했습니다. 요청한 변경은 저장하지 않았습니다.';
     if (error instanceof AgentApiError) {
-      if (error.status === 403) return `권한 또는 MFA(AAL2)가 필요합니다: ${error.message}`;
+      if (this.isStepUpError(error)) return '서버가 추가 인증 상태를 확인하지 못했습니다. 다시 인증한 뒤 저장하십시오.';
+      if (error.status === 403) return '이 작업을 수행할 권한이 없습니다.';
       if (error.status === 409 && /configure the LLM provider/.test(error.message)) return '먼저 1단계에서 공급자와 모델을 저장하십시오. 저장된 공급자가 없어 API 키를 저장할 수 없습니다.';
+      if (error.status === 409 && /key settings changed/.test(error.message)) return '다른 작업에서 키 설정이 변경되었습니다. 새로고침 후 다시 저장하십시오.';
+      if (error.status === 409 && /credential destination/.test(error.message)) return '공급자나 서비스 주소를 바꾸려면 새 키를 입력하십시오.';
+      if (error.status === 409 && /unassign this key/.test(error.message)) return '연결된 용도를 해제한 후 키 종류를 바꾸거나 삭제하십시오.';
+      if (error.status === 409 && /credential is missing or changed/.test(error.message)) return '선택한 키를 확인할 수 없습니다. 키를 다시 등록한 후 연결하십시오.';
       if (error.status === 400 && /AGENT_LLM_ALLOWED_HOSTS/.test(error.message)) return `공급자·모델을 저장하지 못했습니다. Base URL 호스트가 허용 목록에 없습니다: ${error.message}`;
       if (error.status === 400) return `입력값을 확인하십시오: ${error.message}`;
       if (error.status === 503) return `AI 에이전트 평면이 이 제어센터에 구성되지 않았습니다: ${error.message}`;

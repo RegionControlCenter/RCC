@@ -515,6 +515,8 @@ function projectOperations(raw) {
     restartAllowlist: list(operations.restartAllowlist, MAX_RESTART_ALLOWLIST, 128),
     packageAllowlist: list(operations.packageAllowlist, MAX_PACKAGE_ALLOWLIST, 128),
     packagesEnabled: enabled && operations.packagesEnabled === true,
+ k3sEnabled: enabled && operations.k3sEnabled===true,
+ k3sConfigDigest:/^sha256:[0-9a-f]{64}$/.test(operations.k3sConfigDigest||'')?operations.k3sConfigDigest:null,
     networkEnabled: enabled && operations.networkEnabled === true,
     networkAllowlist: list(operations.networkAllowlist, MAX_STAGE4_ALLOWLIST, 128),
     storageEnabled: enabled && operations.storageEnabled === true,

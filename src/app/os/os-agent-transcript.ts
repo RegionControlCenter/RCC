@@ -9,7 +9,7 @@ import { AgentChatStore, ChatTurn } from '../core/agent-chat.store';
 /**
  * 대화 기록 렌더(헤더 패널과 /agent 공용).
  * 텍스트 바인딩만 사용한다(innerHTML 금지). PR 링크는 https만 앵커로 렌더.
- * "근거"(읽기 전용 도구 호출)와 "변경 제안"(Gitea PR, 2인 승인 전 미적용)을 구분한다.
+ * "근거"(읽기 전용 도구 호출)와 "변경 제안"(Gitea PR, 사용자 승인 전 미적용)을 구분한다.
  */
 @Component({
   selector: 'os-agent-transcript',
@@ -76,7 +76,7 @@ import { AgentChatStore, ChatTurn } from '../core/agent-chat.store';
                     }
                     <a class="btn btn-sm btn-link" routerLink="/manage/change-control">변경 통제에서 검토</a>
                   </div>
-                  <div class="ta-muted">아직 적용되지 않았습니다. 2인 승인 후 reconciler가 반영합니다.</div>
+                  <div class="ta-muted">아직 적용되지 않았습니다. 사용자 승인 후 reconciler가 반영합니다.</div>
                 }
               </div>
             }

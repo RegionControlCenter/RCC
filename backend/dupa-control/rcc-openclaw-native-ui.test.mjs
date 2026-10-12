@@ -13,7 +13,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
 const require = createRequire(import.meta.url);
 const { OC_SCREENS, PINNED_CONTROL_UI_ROUTES, ocUrl } = await import(join(root, 'src/app/pages/openclaw/oc-catalog.ts'));
-const keys = JSON.parse(read('docs/design/openclaw-2026.9.8-config-keys.json'));
+const release = require(join(root, 'backend/opensphere-console-backend/openclaw-release.json'));
+const keys = JSON.parse(read(release.approved.schemaFixture));
 const policy = require(join(root, 'backend/opensphere-console-backend/agent-console-policy.js'));
 
 test('every pinned Control UI route has an RCC screen (locked ones visible, never omitted)', () => {

@@ -143,7 +143,7 @@ export const OC_SCREENS: ReadonlyArray<OcScreen> = Object.freeze([
   S({ id: 'labs', ocPath: '/settings/labs', rcc: 'settings/labs', label: '실험실', group: 'settings', view: 'config', cls: 'M',
     methods: ['config.get', 'config.patch'], configPaths: ['agents.defaults.experimental', 'tools.toolSearch', 'tools.codeMode', 'desktop', 'gateway.controlUi.experimental'] }),
   S({ id: 'advanced', ocPath: '/settings/advanced', rcc: 'settings/advanced', label: '고급', group: 'settings', view: 'config', cls: 'M',
-    methods: ['config.get', 'config.patch'], configPaths: ['meta', 'env', 'wizard', 'diagnostics', 'logging', 'telemetry', 'accessGroups', 'worktreeRoot', 'worktreeAcceleration', 'attachments'] }),
+    methods: ['config.get', 'config.patch'], configPaths: ['$schema', 'storage', 'meta', 'env', 'wizard', 'diagnostics', 'logging', 'telemetry', 'accessGroups', 'worktreeRoot', 'worktreeAcceleration', 'attachments'] }),
   S({ id: 'updates', ocPath: '/settings/updates', rcc: 'settings/updates', label: '업데이트', group: 'settings', view: 'updates', cls: 'R',
     methods: ['update.status', 'update.run', 'update.runs.get'], configPaths: ['update'],
     note: '이미지는 digest 고정 — 업데이트 실행은 RCC 배포 파이프라인만(C)' }),

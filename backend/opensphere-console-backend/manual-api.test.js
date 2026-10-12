@@ -372,3 +372,11 @@ test('the route prefix constant matches what the UI calls', () => {
     assert.ok(service.includes(`${MANUAL_ROUTE_PREFIX}${route}`), `UI calls ${MANUAL_ROUTE_PREFIX}${route}`);
   }
 });
+
+test('domain search authenticates before retrieval and exposes only release-published CC1 corpus',async()=>{
+ const path=require('node:path');const api=createManualApi({seedPath:path.join(__dirname,'../manual-seeds/opensphere-core-manuals.json'),domainSeedPath:path.join(__dirname,'../manual-seeds/polyon-domain-knowledge.json'),verifyReader:async req=>{if(!req.headers?.authorization)throw {code:401,msg:'denied'};return {sub:'u'};}});
+ async function call(url,authorised){let code,body;await api.handle({url,method:'GET',headers:authorised?{authorization:'Bearer test'}:{}},{writeHead:c=>code=c,end:b=>body=JSON.parse(b)});return {code,body};}
+ assert.equal((await call('/api/manual/search?mode=domain&q=OOMKilled',false)).code,401);
+ const x=await call('/api/manual/search?mode=domain&q=OOMKilled',true);assert.equal(x.code,200);assert.ok(x.body.items.length);assert.equal(x.body.retrieval.environment,'cc1');
+ const read=await call('/api/manual/document?sourceId='+encodeURIComponent(x.body.items[0].sourceId),true);assert.equal(read.code,200);assert.equal(read.body.item.revision,x.body.items[0].revision);assert.ok(read.body.chunks.some(c=>c.chunkIndex===x.body.items[0].chunkIndex));
+});

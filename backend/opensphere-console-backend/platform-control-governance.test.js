@@ -61,11 +61,14 @@ test('rollback proposals retain their source request in the reviewed Gitea decla
   assert.match(governed, /spec: \{ action: action\.toLowerCase\(\), target, reason, desiredState: declaration\.value,[\s\S]*rollbackOf/);
 });
 
-test('two-person approval is enforced in both backend and database', () => {
-  assert.match(server, /change creator cannot approve their own request/);
-  assert.match(approvals, /change creator cannot approve their own request/);
-  assert.match(approvals, /length\(btrim\(p_reason\)\) < 8/i);
-  assert.match(server, /authToken: GITEA_REVIEW_TOKEN/);
+test('single-operator explicit approval preserves authority, reason and audit', () => {
+ const latest=read('supabase/migrations/0047_polyon_single_operator_approval.sql');
+ assert.doesNotMatch(server,/change creator cannot approve their own request/);
+ assert.doesNotMatch(latest,/actor_id = p_approver_id/);
+ assert.match(latest,/length\(btrim\(p_reason\)\) < 8/i);
+ assert.match(latest,/INSERT INTO audit.event/);
+ assert.match(server,/requireActorPermission\(actor, 'console.git.change'\)/);
+ assert.match(server,/authToken: GITEA_REVIEW_TOKEN/);
 });
 
 test('Supabase session projection carries the legacy Cluster Manager admin alias without changing canonical RBAC', () => {
@@ -83,7 +86,7 @@ test('legacy OAA backend surface is removed; the AI agent proposes through gover
   assert.match(server, /last active Console administrator cannot be disabled or demoted/);
   assert.match(server, /governedChange,\n\s+approveGovernedChange,/);
   const agentApi = read('opensphere-console-backend/agent-api.js');
-  assert.match(agentApi, /consumerId: 'rcc-agent-k8s'/);
+  assert.match(agentApi, /consumerId: proposal\.preconditions \? 'rcc-agent-workload' : \['Ingress','Certificate'\]\.includes\(proposal\.kind\) \? 'rcc-agent-network' : 'rcc-agent-k8s'/);
   assert.match(agentApi, /await governedChange\(actor, \{/);
 });
 

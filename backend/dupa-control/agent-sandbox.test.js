@@ -60,7 +60,9 @@ test('the base unit denies the syscall groups a package install needs', () => {
 test('the base unit exposes no listening socket and no shell', () => {
   assert.ok(!/ExecStart=.*(sh|bash)\s+-c/.test(unit), 'the agent is never started through a shell');
   assert.ok(!/ListenStream|ListenDatagram|Sockets=/.test(unit), 'the agent opens no inbound port');
-  assert.deepEqual(directives(unit, 'RestrictAddressFamilies'), ['AF_INET AF_INET6 AF_UNIX']);
+  // Read-only link inventory needs NETLINK; the base capability checks above
+  // still exclude CAP_NET_ADMIN and any network mutation authority.
+  assert.deepEqual(directives(unit, 'RestrictAddressFamilies'), ['AF_INET AF_INET6 AF_UNIX AF_NETLINK']);
 });
 
 // ── package maintenance is off unless somebody turns it on twice ────────────

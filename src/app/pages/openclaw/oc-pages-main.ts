@@ -1,9 +1,12 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
+import { AgentChatStore } from '../../core/agent-chat.store';
+import { AgentService, AgentGatewayResources } from '../../core/agent.service';
 import { ocUrl, screenById } from './oc-catalog';
 import { OcPage } from './oc-page';
-import { OC_STYLES, OcJson, OcMsg, OcProps, OcState, OcTable, asArr, asObj, fmtAgo, fmtDuration, fmtNum, fmtTime, str } from './oc-ui';
+import { OC_STYLES, OcJson, OcMsg, OcProps, OcState, OcTable, asArr, asObj, fmtAgo, fmtBytes, fmtDuration, fmtNum, fmtTime, str } from './oc-ui';
 
 type O = Record<string, unknown>;
 const link = (id: string) => ocUrl(screenById(id)!);
@@ -11,23 +14,77 @@ const link = (id: string) => ocUrl(screenById(id)!);
 /* ───────────────────────────── 대시보드 ───────────────────────────── */
 @Component({
   selector: 'oc-dashboard',
-  imports: [ClarityModule, RouterLink, OcState, OcProps, OcTable],
+  imports: [ClarityModule, RouterLink, NgTemplateOutlet, OcState, OcProps, OcTable],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <section class="oc-dashboard-purpose" [class.oc-dashboard-personal]="gw.gateway() === 'me'" aria-label="이 환경에서 할 수 있는 일">
+      @if (gw.gateway() === 'system') {
+        <div><h2>공통 운영·점검</h2><p>공통 에이전트의 가동 상태와 설정을 관리합니다. 아래 지표·세션은 시스템 게이트웨이의 값입니다.</p></div>
+        <div class="oc-actions">
+          <a class="btn btn-sm btn-primary" [routerLink]="links.settings" [queryParams]="{ gw: 'system' }">공통 설정 관리</a>
+          <a class="btn btn-sm btn-outline" routerLink="/agent/system">시스템 점검·보고서</a>
+        </div>
+      } @else {
+        <div><h2>내 대화·작업</h2><p>내 에이전트의 연결 상태와 최근 활동을 확인합니다. 공통 모델·설정을 사용해도 세션과 작업 공간은 나만의 환경입니다.</p></div>
+        <div class="oc-actions">
+          <button type="button" class="btn btn-sm btn-primary" (click)="chat.openPanel()">내 대화 열기</button>
+          <a class="btn btn-sm btn-outline" [routerLink]="links.sessions" [queryParams]="{ gw: 'me' }">내 세션 보기</a>
+        </div>
+      }
+    </section>
+    <section class="os-card oc-gateway-resources" aria-label="선택한 게이트웨이의 자원">
+      <div class="os-card-h oc-resource-heading"><span>{{ gw.gateway() === 'system' ? '시스템 게이트웨이 자원' : '내 게이트웨이 자원' }}</span><button type="button" class="btn btn-sm btn-link" (click)="resources.reload()" [disabled]="resources.loading()">자원 새로고침</button></div>
+      <oc-state [load]="resources" />
+      @if (resources.data(); as r) {
+        <div class="oc-resource-grid">
+          <div class="oc-resource-group"><h3>현재 사용량 <span class="label" [class.label-success]="r.usage.state === 'fresh'">{{ usageState(r.usage.state) }}</span></h3>
+            <dl>
+              <div><dt>프로세서 사용량</dt><dd>{{ cores(r.usage.cpuCores, '미수집') }}</dd></div>
+              <div><dt>메모리 사용량</dt><dd>{{ bytes(r.usage.memoryWorkingSetBytes, '미수집') }}</dd></div>
+            </dl>
+            @if (ratio(r.usage.memoryWorkingSetBytes, r.allocation.limits.memoryBytes) !== null) {
+              <progress aria-label="메모리 제한 대비 현재 사용량" [value]="ratio(r.usage.memoryWorkingSetBytes, r.allocation.limits.memoryBytes)" max="100"></progress><small>메모리 제한 대비 {{ fmtNum(ratio(r.usage.memoryWorkingSetBytes, r.allocation.limits.memoryBytes)) }}%</small>
+            }
+            <p class="oc-note">{{ r.usage.latestSampleAt ? '측정 ' + fmtAgo(r.usage.latestSampleAt) : '유효한 측정값이 없습니다.' }} · 메모리는 현재 작업 집합 기준입니다. 프로세서 사용량은 최근 5분 평균이며 새로 시작한 뒤 5분 동안은 미수집으로 표시합니다.</p>
+          </div>
+          <div class="oc-resource-group"><h3>게이트웨이 할당</h3>
+            <dl>
+              <div><dt>프로세서 요청 / 제한</dt><dd>{{ cores(r.allocation.requests.cpuCores, '미설정') }} / {{ cores(r.allocation.limits.cpuCores, '미설정') }}</dd></div>
+              <div><dt>메모리 요청 / 제한</dt><dd>{{ bytes(r.allocation.requests.memoryBytes, '미설정') }} / {{ bytes(r.allocation.limits.memoryBytes, '미설정') }}</dd></div>
+            </dl>
+            <p class="oc-note">실행 Pod당 설정입니다. 요청량은 스케줄링 기준, 제한량은 사용 상한입니다. 실행 호스트 전체 자원과 다릅니다.</p>
+            <small class="oc-resource-target">{{ r.name }}@if (r.pod) { · {{ r.pod.node || '배치 노드 미확인' }} }</small>
+          </div>
+        </div>
+      } @else if (!resources.loading()) {
+        <p class="oc-note">게이트웨이 자원을 조회하지 못했습니다. 아래의 호스트 전체 자원을 이 게이트웨이의 사용량으로 해석하지 마세요.</p>
+      }
+    </section>
     <oc-state [load]="data" />
     @if (data.data(); as d) {
-      <section class="manage-status-rail" aria-label="게이트웨이 상태">
-        <div><span>게이트웨이</span><strong [class.ok]="h(d)['ok'] === true" [class.danger]="h(d)['ok'] === false">{{ h(d)['ok'] === true ? '정상' : h(d)['ok'] === false ? '이상' : '—' }}</strong><small>상태 점검 {{ fmtAgo(h(d)['ts']) }}</small></div>
+      @if (gw.gateway() === 'me') {
+        <section class="manage-status-rail" aria-label="내 게이트웨이 상태">
+          <div><span>내 게이트웨이</span><strong [class.ok]="h(d)['ok'] === true" [class.danger]="h(d)['ok'] === false">{{ h(d)['ok'] === true ? '정상' : h(d)['ok'] === false ? '이상' : '미확인' }}</strong><small>상태 점검 {{ fmtAgo(h(d)['ts']) }}</small></div>
+          <div><span>내 세션</span><strong>{{ fmtNum(o(h(d)['sessions'])['count']) }}</strong><small>이 게이트웨이의 세션만</small></div>
+          <div><span>내 에이전트</span><strong>{{ count(o(d.agents)['agents']) }}</strong><small>다른 사용자 환경 제외</small></div>
+          <div><span>가동 시간</span><strong>{{ fmtDuration(gw.hello()?.snapshot?.uptimeMs) }}</strong><small>내 실행 환경</small></div>
+        </section>
+        <ng-container [ngTemplateOutlet]="recentSessions" [ngTemplateOutletContext]="{ $implicit: d }" />
+      } @else {
+      <section class="manage-status-rail" [attr.aria-label]="gw.gateway() === 'system' ? '시스템 게이트웨이 상태' : '내 게이트웨이 상태'">
+        <div><span>{{ gw.gateway() === 'system' ? '시스템 게이트웨이' : '내 게이트웨이' }}</span><strong [class.ok]="h(d)['ok'] === true" [class.danger]="h(d)['ok'] === false">{{ h(d)['ok'] === true ? '정상' : h(d)['ok'] === false ? '이상' : '—' }}</strong><small>상태 점검 {{ fmtAgo(h(d)['ts']) }}</small></div>
         <div><span>버전</span><strong>{{ str(st(d)['runtimeVersion']) || gw.hello()?.server?.version || '—' }}</strong><small>빌드 {{ (gw.hello()?.server?.buildId || '').slice(0, 24) }}</small></div>
         <div><span>가동 시간</span><strong>{{ fmtDuration(gw.hello()?.snapshot?.uptimeMs) }}</strong><small>pid {{ str(si(d)['pid']) || '—' }}</small></div>
-        <div><span>플러그인</span><strong>{{ arr(o(h(d)['plugins'])['loaded']).length }}</strong><small>로드됨 · 오류 {{ arr(o(h(d)['plugins'])['errors']).length }}</small></div>
-        <div><span>세션</span><strong>{{ fmtNum(o(h(d)['sessions'])['count']) }}</strong><small>에이전트 {{ arr(h(d)['agents']).length }}</small></div>
-        <div><span>이벤트 루프</span><strong [class.ok]="o(h(d)['eventLoop'])['degraded'] === false" [class.warn]="o(h(d)['eventLoop'])['degraded'] === true">{{ o(h(d)['eventLoop'])['degraded'] ? '지연' : '정상' }}</strong><small>p99 {{ fmtNum(o(h(d)['eventLoop'])['delayP99Ms']) }}ms</small></div>
-        <div><span>자동화</span><strong>{{ fmtNum(o(d.cron)['jobs']) }}</strong><small>{{ o(d.cron)['enabled'] ? '스케줄러 켜짐' : '스케줄러 꺼짐' }}</small></div>
+        <div><span>플러그인</span><strong>{{ count(o(h(d)['plugins'])['loaded']) }}</strong><small>로드됨 · 오류 {{ count(o(h(d)['plugins'])['errors']) }}</small></div>
+        <div><span>세션</span><strong>{{ fmtNum(o(h(d)['sessions'])['count']) }}</strong><small>에이전트 {{ count(h(d)['agents']) }}</small></div>
+        <div><span>이벤트 루프</span><strong [class.ok]="o(h(d)['eventLoop'])['degraded'] === false" [class.warn]="o(h(d)['eventLoop'])['degraded'] === true">{{ o(h(d)['eventLoop'])['degraded'] === true ? '지연' : o(h(d)['eventLoop'])['degraded'] === false ? '정상' : '미확인' }}</strong><small>p99 {{ fmtNum(o(h(d)['eventLoop'])['delayP99Ms']) }}ms</small></div>
+        <div><span>자동화</span><strong>{{ fmtNum(o(d.cron)['jobs']) }}</strong><small>{{ o(d.cron)['enabled'] === true ? '스케줄러 켜짐' : o(d.cron)['enabled'] === false ? '스케줄러 꺼짐' : '조회되지 않음' }}</small></div>
       </section>
+      }
       <div class="oc-grid">
-        <section class="os-card"><div class="os-card-h">시스템</div>
-          <oc-props [value]="d.info" [fields]="[['hostname','호스트'],['osLabel','운영체제'],['arch','아키텍처'],['nodeVersion','Node.js'],['cpuCount','CPU 코어','num'],['memoryTotalBytes','메모리','bytes'],['memoryFreeBytes','여유 메모리','bytes'],['uptimeMs','프로세스 가동','dur']]" />
+        <section class="os-card"><div class="os-card-h">{{ gw.gateway() === 'system' ? '시스템 게이트웨이 실행 호스트' : '내 게이트웨이 실행 호스트' }}</div>
+          <oc-props [value]="d.info" [fields]="[['hostname','호스트'],['osLabel','운영체제'],['arch','아키텍처'],['nodeVersion','Node.js'],['cpuCount','호스트 프로세서 수','num'],['memoryTotalBytes','호스트 총 메모리','bytes'],['memoryFreeBytes','호스트 여유 메모리','bytes'],['uptimeMs','게이트웨이 가동 시간','dur']]" />
+          <p class="oc-note oc-host-note">실행 호스트 전체 자원입니다. 게이트웨이에 할당된 자원이나 현재 사용량이 아닙니다.</p>
         </section>
         <section class="os-card"><div class="os-card-h">세션 기본값</div>
           <oc-props [value]="gw.hello()?.snapshot?.sessionDefaults" [fields]="[['defaultAgentId','기본 에이전트'],['mainSessionKey','기본 세션','mono'],['scope','범위'],['ownership','소유 방식'],['modelConfigured','모델 구성됨','bool']]" />
@@ -36,18 +93,44 @@ const link = (id: string) => ocUrl(screenById(id)!);
           <oc-props [value]="d.status" [fields]="[['sqliteWal.state','SQLite WAL'],['sqliteWal.databaseBytes','DB 크기','bytes'],['hostDesktop.state','호스트 데스크톱'],['heartbeat.defaultAgentId','하트비트 에이전트'],['degradedPlugins','저하된 플러그인'],['queuedSystemEvents','대기 시스템 이벤트']]" />
         </section>
       </div>
-      <div class="manage-section-title"><h2>에이전트</h2><small><a [routerLink]="links.agents">에이전트 화면</a></small></div>
+      <div class="manage-section-title"><h2>{{ gw.gateway() === 'system' ? '공통 에이전트 구성' : '내 에이전트' }}</h2><small><a [routerLink]="links.agents" [queryParams]="{ gw: gw.gateway() }">에이전트 화면</a></small></div>
       <oc-table [rows]="arr(o(d.agents)['agents'])" [cols]="[{key:'id',label:'ID',kind:'mono'},{key:'name',label:'이름'},{key:'model.primary',label:'모델',kind:'mono'},{key:'thinkingDefault',label:'생각 수준'}]" />
-      <div class="manage-section-title"><h2>모델</h2><small>RCC 단일 제공자(rcc) · <a routerLink="/agent/llm">LLM · API 키</a></small></div>
+      <div class="manage-section-title"><h2>{{ gw.gateway() === 'system' ? '공통 모델 구성' : '내 환경의 모델' }}</h2><small>모델·기본값은 공통 정책을 사용합니다 · <a routerLink="/agent/llm">공통 모델 설정</a></small></div>
       <oc-table [rows]="arr(o(d.models)['models'])" [cols]="[{key:'id',label:'모델',kind:'mono'},{key:'provider',label:'제공자'},{key:'available',label:'사용 가능',kind:'bool'},{key:'reasoning',label:'추론',kind:'bool'}]" />
-      <div class="manage-section-title"><h2>최근 세션</h2><small>메타데이터만 · <a [routerLink]="links.sessions">세션 화면</a></small></div>
-      <oc-table [rows]="arr(o(h(d)['sessions'])['recent'])" [cols]="[{key:'key',label:'세션',kind:'mono'},{key:'updatedAt',label:'최근 활동',kind:'ago'},{key:'age',label:'경과',kind:'dur'}]" />
+      @if (gw.gateway() === 'system') {
+        <ng-container [ngTemplateOutlet]="recentSessions" [ngTemplateOutletContext]="{ $implicit: d }" />
+      }
     }
+    <ng-template #recentSessions let-d>
+      <div class="manage-section-title"><h2>{{ gw.gateway() === 'system' ? '시스템 환경의 최근 세션' : '내 최근 활동' }}</h2><small>선택한 환경의 메타데이터만 · <a [routerLink]="links.sessions" [queryParams]="{ gw: gw.gateway() }">{{ gw.gateway() === 'system' ? '시스템 세션 보기' : '내 세션 보기' }}</a></small></div>
+      <oc-table [rows]="arr(o(h(d)['sessions'])['recent'])" [cols]="[{key:'key',label:'세션',kind:'mono'},{key:'updatedAt',label:'최근 활동',kind:'ago'},{key:'age',label:'경과',kind:'dur'}]" />
+    </ng-template>
   `,
-  styles: [OC_STYLES],
+  styles: [OC_STYLES, `
+    .oc-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); }
+    .oc-host-note { padding: 0 .75rem; }
+    .oc-gateway-resources { margin-bottom: .75rem; }
+    .oc-resource-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+    .oc-resource-heading .btn { margin: 0; }
+    .oc-resource-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr)); }
+    .oc-resource-group { padding: .6rem .85rem; min-width: 0; }
+    .oc-resource-group h3 { margin: 0 0 .4rem; font-size: .85rem; font-weight: 500; }
+    .oc-resource-group dl { margin: 0; }
+    .oc-resource-group dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .5rem; padding: .3rem 0; border-bottom: 1px solid var(--os-hairline); }
+    .oc-resource-group dt { color: var(--os-ink-muted); }
+    .oc-resource-group dd { margin: 0; font-weight: 600; }
+    .oc-resource-group progress { display: block; width: 100%; height: .5rem; margin: .6rem 0 .2rem; }
+    .oc-resource-target { display: block; overflow-wrap: anywhere; }
+    .oc-dashboard-purpose { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; margin: 0 0 .75rem; padding: .65rem .85rem; background: var(--os-surface-1); border: 1px solid var(--os-hairline); }
+    .oc-dashboard-purpose h2 { margin: 0; font-size: 1rem; font-weight: 500; }
+    .oc-dashboard-purpose p { margin: .2rem 0 0; font-size: .75rem; color: var(--os-ink-muted); max-width: 45rem; }
+  `],
 })
 export class OcDashboardPage extends OcPage {
-  readonly links = { agents: link('agents-home'), sessions: link('sessions') };
+  readonly chat = inject(AgentChatStore);
+  private readonly agent = inject(AgentService);
+  readonly resources = this.load(() => this.agent.consoleResources(this.gw.gateway()));
+  readonly links = { agents: link('agents-home'), sessions: link('sessions'), settings: link('settings') };
   readonly data = this.load(async () => {
     const [health, status, info, models, cron, agents] = await Promise.all([
       this.soft<O>('health'), this.soft<O>('status'), this.soft<O>('system.info'), this.soft<O>('models.list'), this.soft<O>('cron.status'), this.soft<O>('agents.list'),
@@ -57,6 +140,13 @@ export class OcDashboardPage extends OcPage {
   h(d: { health: unknown }): O { return asObj(d.health); }
   st(d: { status: unknown }): O { return asObj(d.status); }
   si(d: { info: unknown }): O { return asObj(d.info); }
+  count(v: unknown): string { return Array.isArray(v) ? fmtNum(v.length) : '—'; }
+  usageState(state: AgentGatewayResources['usage']['state']): string {
+    return { fresh: '최신 측정', stale: '오래된 측정 · 사용량 보류', unavailable: '측정 불가', absent: '미생성', starting: '기동 중', stopped: '정지됨', transitioning: '실행 환경 전환 중' }[state];
+  }
+  cores(value: number | null, fallback: string): string { return value === null ? fallback : value > 0 && value < 0.000001 ? '<0.000001 코어' : value.toLocaleString('ko-KR', { maximumFractionDigits: 6 }) + ' 코어'; }
+  bytes(value: number | null, fallback: string): string { return value === null ? fallback : fmtBytes(value); }
+  ratio(value: number | null, limit: number | null): number | null { return value !== null && limit !== null && limit > 0 ? value / limit * 100 : null; }
   o = asObj; arr = asArr; str = str; fmtAgo = fmtAgo; fmtDuration = fmtDuration; fmtNum = fmtNum;
 }
 

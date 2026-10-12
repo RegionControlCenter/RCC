@@ -14,16 +14,26 @@ COPY opensphere-console-backend/recovery-owner.js ./recovery-owner.js
 COPY opensphere-console-backend/kubernetes-read-proxy.js ./kubernetes-read-proxy.js
 COPY opensphere-console-backend/agent-signature.js ./agent-signature.js
 COPY opensphere-console-backend/host-api.js ./host-api.js
+COPY opensphere-console-backend/prometheus-metrics.js ./prometheus-metrics.js
+COPY opensphere-console-backend/pod-metrics.js ./pod-metrics.js
 COPY opensphere-console-backend/beszel-metrics-api.js ./beszel-metrics-api.js
 COPY opensphere-console-backend/bbss-status.js ./bbss-status.js
 COPY opensphere-console-backend/admin-overview-status.js ./admin-overview-status.js
 COPY opensphere-console-backend/manual-api.js ./manual-api.js
+COPY opensphere-console-backend/domain-knowledge.js ./domain-knowledge.js
+COPY opensphere-console-backend/knowledge-embedding-client.js ./knowledge-embedding-client.js
+COPY manual-seeds/polyon-domain-knowledge.json /app/manual-seeds/polyon-domain-knowledge.json
 COPY opensphere-console-backend/operation-api.js ./operation-api.js
 COPY opensphere-console-backend/maintenance-coordinator.js ./maintenance-coordinator.js
 COPY opensphere-console-backend/maintenance-client.js ./maintenance-client.js
 # RCC AI agent: per-user OpenClaw runtime controller and /api/agent surface.
 COPY opensphere-console-backend/agent-session-rpc.js ./agent-session-rpc.js
+COPY opensphere-console-backend/agent-model-rpc.js ./agent-model-rpc.js
 COPY opensphere-console-backend/agent-api.js ./agent-api.js
+COPY opensphere-console-backend/agent-llm-profiles.js ./agent-llm-profiles.js
+COPY opensphere-console-backend/agent-llm-consumers.js ./agent-llm-consumers.js
+COPY --chown=1001:1001 os-shell /app/os-shell
+COPY rcc-ops-mcp/tools.js /app/rcc-ops-mcp/tools.js
 COPY opensphere-console-backend/agent-console.js ./agent-console.js
 COPY opensphere-console-backend/agent-console-ws.js ./agent-console-ws.js
 COPY opensphere-console-backend/agent-console-device.js ./agent-console-device.js
@@ -31,7 +41,11 @@ COPY opensphere-console-backend/agent-console-policy.js ./agent-console-policy.j
 COPY opensphere-console-backend/agent-console-methods.js ./agent-console-methods.js
 COPY opensphere-console-backend/agent-console-coverage.js ./agent-console-coverage.js
 COPY opensphere-console-backend/agent-openclaw.js ./agent-openclaw.js
+COPY opensphere-console-backend/openclaw-release.json ./openclaw-release.json
+COPY opensphere-console-backend/agent-release-state.js ./agent-release-state.js
+COPY opensphere-console-backend/r2d2-build.json ./r2d2-build.json
 COPY opensphere-console-backend/agent-runtime.js ./agent-runtime.js
+COPY opensphere-console-backend/gateway-resources.js ./gateway-resources.js
 COPY opensphere-console-backend/agent-internal-signature.js ./agent-internal-signature.js
 COPY opensphere-console-backend/agent-skills.js ./agent-skills.js
 # RCC ops skills pack (versioned in the repo, published read-only to gateways).

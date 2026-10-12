@@ -26,10 +26,17 @@ const {
   buildAdminOverview,
 } = require('./admin-overview-status');
 const { createManualApi, MANUAL_ROUTE_PREFIX } = require('./manual-api');
+const {createEmbeddingClient}=require('./knowledge-embedding-client');
+const {createProfileEmbeddingRouter}=require('./agent-llm-consumers');
+const {parseAllowedHosts}=require('./agent-openclaw');
 const { createOperationApi } = require('./operation-api');
 const { createMaintenanceServiceClient } = require('./maintenance-client');
 const { parseAgentKeyDocument, createAgentKeyResolver } = require('./agent-signature');
 const { createAgentApi } = require('./agent-api');
+const {createPrometheusClient}=require('./prometheus-metrics');
+const {createPodMetricsClient}=require('./pod-metrics');
+const {createEvidence}=require('../os-shell/evidence');
+const {createNodeControl}=require('../os-shell/node-control');
 const { createAgentRuntimeController } = require('./agent-runtime');
 const { normalizedEvent } = require('../notification-dispatcher/contract');
 
@@ -57,10 +64,12 @@ const GITEA_REPOSITORY = process.env.GITEA_REPOSITORY || 'platform-declarations'
 const GITEA_DEFAULT_BRANCH = process.env.GITEA_DEFAULT_BRANCH || 'main';
 const GITEA_WEBHOOK_SECRET = process.env.GITEA_WEBHOOK_SECRET || '';
 const GITEA_RECONCILER_NAME = process.env.GITEA_RECONCILER_NAME || 'opensphere-declaration-reconciler';
-const GITEA_RECONCILER_NAMES = new Set((process.env.GITEA_RECONCILER_NAMES || `${GITEA_RECONCILER_NAME},ceph-prerequisite-reconciler`)
+const GITEA_RECONCILER_NAMES = new Set((process.env.GITEA_RECONCILER_NAMES || `${GITEA_RECONCILER_NAME},ceph-prerequisite-reconciler,polyon-network-reconciler,polyon-workload-reconciler`)
   .split(',').map((value) => value.trim()).filter(Boolean));
 const GITEA_CHANGE_REQUIRE_AAL2 = String(process.env.GITEA_CHANGE_REQUIRE_AAL2 || 'true').toLowerCase() !== 'false';
 const GITEA_REQUIRE_VERIFIED_MERGE = String(process.env.GITEA_REQUIRE_VERIFIED_MERGE || 'true').toLowerCase() !== 'false';
+const WORKLOAD_RECONCILER_TOKEN=process.env.WORKLOAD_RECONCILER_TOKEN||'';
+const NETWORK_RECONCILER_TOKEN = process.env.NETWORK_RECONCILER_TOKEN || '';
 const RECONCILER_RECEIPT_TOKEN = process.env.RECONCILER_RECEIPT_TOKEN || '';
 const GITEA_TIMEOUT_MS = Number(process.env.GITEA_TIMEOUT_MS || 3000);
 const SUPABASE_BACKEND_ROLE = process.env.SUPABASE_BACKEND_ROLE || 'console-admins';
@@ -776,6 +785,7 @@ function loadBeszelMetricsSource() {
 
 const beszelMetricsSource = loadBeszelMetricsSource();
 
+const prometheusMetricsClient=process.env.RCC_PROMETHEUS_URL?createPrometheusClient({baseUrl:process.env.RCC_PROMETHEUS_URL,bindings:JSON.parse(process.env.RCC_PROMETHEUS_HOST_BINDINGS||'{}')}):null;
 const beszelMetricsApi = createBeszelMetricsApi({
   restRequest,
   verifyReader: verifyHostReader,
@@ -791,7 +801,7 @@ const beszelMetricsApi = createBeszelMetricsApi({
     },
   ),
   allowedControlCenters: CONTROL_CENTER_IDS,
-  client: beszelMetricsSource?.client || null,
+  client: prometheusMetricsClient || beszelMetricsSource?.client || null,
 });
 
 // Stage 2 governed typed host operations.
@@ -838,8 +848,17 @@ const operationApi = createOperationApi({
 // Manual reader for the RCC minimal deployment: the four read endpoints are
 // served from the release-generated seed (backend/manual-seeds) so /manual
 // works without a separate knowledge service.
+const agentRuntimeController = createAgentRuntimeController({ namespace: AGENT_NAMESPACE, k8sRequest, podMetrics: process.env.RCC_PROMETHEUS_URL ? createPodMetricsClient({ baseUrl: process.env.RCC_PROMETHEUS_URL }) : null });
 const manualApi = createManualApi({
   seedPath: RCC_MANUAL_SEED_FILE,
+  domainSeedPath: path.join(__dirname, "../manual-seeds/polyon-domain-knowledge.json"),
+  embedding: createProfileEmbeddingRouter({
+    loadPolicy: async () => (await restRequest('agent_policy', {query:'select=*&id=eq.1'}))[0] || {},
+    withCredential: agentRuntimeController.withLlmCredential,
+    allowedHosts: parseAllowedHosts(process.env.AGENT_LLM_ALLOWED_HOSTS),
+    customEndpoints: require('./agent-openclaw').parseCustomEndpoints(process.env.AGENT_LLM_CUSTOM_ENDPOINTS),
+    localClient: createEmbeddingClient({baseUrl:process.env.RCC_KNOWLEDGE_EMBEDDING_URL||""}),
+  }),
   verifyReader: verifyAuthed,
   audit: (actor, event) => logAudit(
     actor,
@@ -859,7 +878,11 @@ function readOptionalKeyFile(file) {
   if (!file) return '';
   try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; }
 }
+const agentPodMetrics = process.env.RCC_PROMETHEUS_URL ? createPodMetricsClient({ baseUrl: process.env.RCC_PROMETHEUS_URL }) : null;
 const agentApi = createAgentApi({
+ podMetrics:agentPodMetrics,
+ productEvidence:createEvidence({restRequest,metrics:beszelMetricsApi.handle,manual:manualApi.handle,operations:operationApi.handle}),
+ nodeControl:createNodeControl({verifyOperator:verifyControlCenterAssignment,requireAssurance:requireAal2,restRequest,requestOperation:operationApi.requestFromAgent}),
   verifyAuthed,
   actorHasPermission,
   restRequest,
@@ -868,7 +891,7 @@ const agentApi = createAgentApi({
   governedChange,
   approveGovernedChange,
   authErrorStatus,
-  runtime: createAgentRuntimeController({ namespace: AGENT_NAMESPACE, k8sRequest }),
+  runtime: agentRuntimeController,
   env: {
     ...process.env,
     AGENT_MCP_MASTER_KEY: readOptionalKeyFile(process.env.AGENT_MCP_MASTER_KEY_FILE),
@@ -1712,7 +1735,6 @@ async function approveGovernedChange(actor, requestIdValue, body = {}) {
   const change = Array.isArray(changes) ? changes[0] : null;
   const execution = Array.isArray(executions) ? executions[0] : null;
   if (!change || change.status !== 'authorized' || !execution?.pull_number) throw { code: 409, msg: 'change is not awaiting a Gitea pull-request approval' };
-  if (change.actor_id === actor.sub) throw { code: 403, msg: 'change creator cannot approve their own request' };
   await restRequest('rpc/begin_change_approval', { method: 'POST', body: { p_request_id: requestId, p_approver_id: actor.sub, p_reason: reason } });
   try {
     const review = await giteaRequest(`/api/v1/repos/${encodeURIComponent(GITEA_ORGANIZATION)}/${encodeURIComponent(GITEA_REPOSITORY)}/pulls/${execution.pull_number}/reviews`, {
@@ -1794,14 +1816,15 @@ async function processGiteaWebhook(req) {
   return { duplicate: false, accepted: true, requestId: execution.request_id, status: 'committed' };
 }
 
-function verifyReconcilerCredential(req) {
-  if (!RECONCILER_RECEIPT_TOKEN || !safeEqual(req.headers['x-opensphere-reconciler-token'], RECONCILER_RECEIPT_TOKEN)) throw { code: 401, msg: 'invalid reconciler credential' };
+function verifyReconcilerCredential(req, reconciler) {
+  const token = reconciler === 'polyon-workload-reconciler' ? WORKLOAD_RECONCILER_TOKEN : reconciler === 'polyon-network-reconciler' ? NETWORK_RECONCILER_TOKEN : RECONCILER_RECEIPT_TOKEN;
+  if (!token || !safeEqual(req.headers['x-opensphere-reconciler-token'], token)) throw { code: 401, msg: 'invalid reconciler credential' };
 }
 
 async function claimReconcileWork(req, body = {}) {
-  verifyReconcilerCredential(req);
   const limit = Math.max(1, Math.min(10, Number(body.limit || 1) || 1));
   const reconciler = String(body.reconciler || GITEA_RECONCILER_NAME).trim();
+  verifyReconcilerCredential(req, reconciler);
   if (!GITEA_RECONCILER_NAMES.has(reconciler)) throw { code: 403, msg: 'reconciler is outside the configured allowlist' };
   const rows = await restRequest('rpc/claim_change_reconcile', {
     method: 'POST',
@@ -1814,11 +1837,28 @@ async function claimReconcileWork(req, body = {}) {
   };
 }
 
+async function loadNetworkReconcileManifest(req, body, reconciler='polyon-network-reconciler') {
+  const consumer=reconciler==='polyon-workload-reconciler'?'rcc-agent-workload':'rcc-agent-network';
+  verifyReconcilerCredential(req, reconciler);
+  const requestId=uuid(body.requestId);
+  const [changes,executions,outbox]=await Promise.all([
+    restRequest('change_request',{query:`select=status,git_repo,git_commit_sha&request_id=eq.${requestId}`}),
+    restRequest('change_execution',{query:`select=reconciler&request_id=eq.${requestId}`}),
+    restRequest('change_outbox',{query:`select=status&request_id=eq.${requestId}`})
+  ]);
+  const change=changes?.[0];
+  if(change?.status!=='committed'||executions?.[0]?.reconciler!==reconciler||!outbox?.some(x=>x.status==='dispatching')||change.git_repo!==giteaRepoName()||!/^[0-9a-f]{40,64}$/i.test(change.git_commit_sha||''))throw {code:403,msg:'network change is not claimed and committed'};
+  const file=await giteaRequest(`/api/v1/repos/${giteaRepoName()}/contents/${consumer}/requests/${requestId}.json?ref=${change.git_commit_sha}`);
+  const raw=Buffer.from(String(file.body?.content||'').replace(/\s/g,''),'base64');
+  if(raw.length>65536)throw {code:413,msg:'approved network manifest too large'};
+  return JSON.parse(raw.toString('utf8'));
+}
+
 async function recordReconcileReceipt(req, body) {
-  verifyReconcilerCredential(req);
   const requestId = uuid(body.requestId);
   const operationId = String(body.operationId || '').trim();
   const reconciler = String(body.reconciler || GITEA_RECONCILER_NAME).trim();
+  verifyReconcilerCredential(req, reconciler);
   const result = String(body.result || '').trim();
   if (!operationId || operationId.length > 255 || !reconciler || reconciler.length > 255 || !result || result.length > 2000 || typeof body.succeeded !== 'boolean') throw { code: 400, msg: 'invalid reconcile receipt' };
   const evidence = body.evidence && typeof body.evidence === 'object' && !Array.isArray(body.evidence) ? validateDeclaration(body.evidence, 'evidence').value : {};
@@ -2591,7 +2631,7 @@ const server = http.createServer(async (req, res) => {
       if (await agentApi.handleInternal(req, res)) return undefined;
       return json(res, 404, { error: 'unknown internal route' });
     }
-    if (p === '/api/agent' || p.startsWith('/api/agent/')) {
+    if (p === '/api/agent' || p.startsWith('/api/agent/') || p.startsWith('/api/os-shell/')) {
       if (await agentApi.handle(req, res)) return undefined;
       return json(res, 404, { error: 'unknown agent route' });
     }
@@ -2720,6 +2760,11 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/platform/reconcile/next' && req.method === 'POST') {
       try { return json(res, 200, await claimReconcileWork(req, await readBody(req))); }
       catch (e) { return json(res, authErrorStatus(e), { error: e.msg || 'reconcile work claim rejected' }); }
+    }
+    if(p==='/api/platform/reconcile/workload-manifest'&&req.method==='POST'){try{return json(res,200,await loadNetworkReconcileManifest(req,await readBody(req),'polyon-workload-reconciler'));}catch(e){return json(res,authErrorStatus(e),{error:e.msg||'approved workload unavailable'});}}
+    if (p === '/api/platform/reconcile/network-manifest' && req.method === 'POST') {
+      try { return json(res,200,await loadNetworkReconcileManifest(req,await readBody(req))); }
+      catch(e){return json(res,authErrorStatus(e),{error:e.msg||'approved manifest unavailable'});}
     }
     if (p === '/api/platform/reconcile/receipt' && req.method === 'POST') {
       try { return json(res, 202, await recordReconcileReceipt(req, await readBody(req))); }

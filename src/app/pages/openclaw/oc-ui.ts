@@ -40,22 +40,32 @@ export class OcLoad<T> {
     if (auto) {
       effect(() => {
         const ready = this.gw.ready();
+        this.gw.gateway();
         this.gw.generation();
+        if (!ready) {
+          // Invalidate in-flight replies and hide the previous environment.
+          untracked(() => { this.seq++; this.data.set(null); this.error.set(''); this.loading.set(false); });
+        }
         if (ready) untracked(() => void this.reload());
       });
     }
   }
   async reload(): Promise<void> {
     const my = ++this.seq;
+    const gateway = this.gw.gateway();
+    const generation = this.gw.generation();
+    const current = () => my === this.seq && gateway === this.gw.gateway()
+      && generation === this.gw.generation() && this.gw.ready();
     this.loading.set(true);
+    this.data.set(null);
     this.error.set('');
     try {
       const v = await this.fn();
-      if (my === this.seq) this.data.set(v);
+      if (current()) this.data.set(v);
     } catch (e) {
-      if (my === this.seq) this.error.set(this.gw.explain(e));
+      if (current()) this.error.set(this.gw.explain(e));
     } finally {
-      if (my === this.seq) this.loading.set(false);
+      if (current()) this.loading.set(false);
     }
   }
 }

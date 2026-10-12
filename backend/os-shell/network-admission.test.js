@@ -1,0 +1,4 @@
+"use strict";
+const test=require('node:test'),assert=require('node:assert/strict'),{validateProposal}=require('../opensphere-console-backend/agent-api');
+const base={title:'certificate plan',reason:'review certificate request',operation:'apply',kind:'Certificate',namespace:'polyon-rcc',name:'site',manifest:{apiVersion:'cert-manager.io/v1',kind:'Certificate',metadata:{namespace:'polyon-rcc',name:'site'},spec:{secretName:'site-tls',dnsNames:['app.example.com'],issuerRef:{name:'acme',kind:'Issuer',group:'cert-manager.io'}}}};
+test('network proposals refuse unsupported authority and private key fields before persistence',()=>{assert.equal(validateProposal(base,[]).kind,'Certificate');for(const extra of [{operation:'delete'},{namespace:'other'},{manifest:{...base.manifest,apiVersion:'bad/v1'}},{manifest:{...base.manifest,spec:{...base.manifest.spec,privateKey:'x'}}}])assert.throws(()=>validateProposal({...base,...extra},[]));});

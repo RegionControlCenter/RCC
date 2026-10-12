@@ -15,10 +15,11 @@ tag="$(git -C "$repo" rev-parse --short=12 HEAD)-$(date -u +%Y%m%d%H%M%S)"
 web_image="docker.io/library/polyon-rcc-web:${tag}"
 backend_image="docker.io/library/polyon-rcc-backend:${tag}"
 mcp_image="docker.io/library/polyon-rcc-ops-mcp:${tag}"
+network_image="docker.io/library/polyon-network-reconciler:${tag}"
+knowledge_image="docker.io/library/polyon-knowledge-embedding:${tag}"
 agent_namespace="polyon-rcc-agent"
-# Pinned OpenClaw gateway (2026.9.8-slim, linux/arm64 platform manifest). The
-# backend renders per-user gateways with exactly this reference.
-openclaw_image="ghcr.io/openclaw/openclaw@sha256:d9af04f6ff74936e0dab1a780251f89a85ae70189529c8139eaf5e1c6be534fb"
+# Same approved release as the backend; discovery cannot change this pin.
+openclaw_image="$(node "$repo/scripts/openclaw-pin.mjs" --field image)"
 # Namespaces whose container logs the agent may tail (RoleBinding per namespace).
 agent_log_namespaces="${RCC_AGENT_LOG_NAMESPACES:-polyon-rcc polyon-rcc-change}"
 remote_archive="/tmp/polyon-rcc-images-${tag}.tar"
@@ -121,6 +122,9 @@ NODE
 }
 
 echo "[1/9] Build immutable local arm64 RCC images"
+# Stamp the actual source and this immutable deployment tag. Upstream metadata
+# is read live by the backend; never label the approved engine as "latest".
+node "$repo/scripts/gen-r2d2-build.mjs" --id "$tag"
 # The signing key was validated by preflight_signing_key() before any mutation.
 # The private key is passed as a BuildKit secret and never stored in the image;
 # the expected public-key fingerprint is a build arg, because it is public data
@@ -146,7 +150,10 @@ docker build \
   --tag "$mcp_image" \
   "$repo/backend"
 
-docker save "$web_image" "$backend_image" "$mcp_image" -o "$tmp/images.tar"
+docker build --platform linux/arm64 --file "$repo/backend/network-reconciler/Dockerfile" --tag "$network_image" "$repo"
+
+docker build --platform linux/arm64 --tag "$knowledge_image" "$repo/backend/rcc-knowledge-embedding"
+docker save "$web_image" "$backend_image" "$mcp_image" "$network_image" "$knowledge_image" -o "$tmp/images.tar"
 scp -q "$tmp/images.tar" "$target_host:$remote_archive"
 ssh -o BatchMode=yes "$target_host" "sudo k3s ctr images import '$remote_archive' >/dev/null && rm -f '$remote_archive'"
 # Pre-pull the digest-pinned gateway so the first user's runtime starts fast.
@@ -498,6 +505,16 @@ k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
 k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
   'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1' \
   <"$repo/backend/supabase/migrations/0039_rcc_agent_continuity.sql"
+# PolyON OS Shell durable mutation receipts (no extra agent engine).
+k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
+  'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1' \
+  <"$repo/backend/supabase/migrations/0040_polyon_os_shell.sql"
+# Bounded network tools, opt-in k3s operation type and merged network queue.
+for migration in 0041_polyon_network_shell.sql 0042_polyon_k3s_operation.sql 0043_polyon_network_reconciler.sql 0044_polyon_tool_identifiers.sql 0045_polyon_work_evidence.sql 0046_polyon_pod_metrics.sql 0047_polyon_single_operator_approval.sql 0048_polyon_agent_key_profiles.sql 0049_polyon_custom_model_connections.sql 0050_polyon_direct_model_registration.sql; do
+  k -n "$data_namespace" exec -i "$postgres_pod" -- sh -ec \
+    'PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1' \
+    <"$repo/backend/supabase/migrations/$migration"
+done
 k -n "$agent_namespace" rollout status deployment/rcc-ops-mcp --timeout=5m
 
 echo "[6/9] Apply RCC web, backend, RBAC and HTTPS ingress"
@@ -510,6 +527,15 @@ if ! k -n "$app_namespace" get secret polyon-rcc-maintenance-key >/dev/null 2>&1
     type:"Opaque",stringData:{"internal-key":$key}
   }' | k apply -f -
 fi
+# Dedicated ASCII credential for network-only claims; never reuse Gitea write credentials.
+if ! k -n "$app_namespace" get secret polyon-network-reconciler >/dev/null 2>&1; then
+  random_hex 96 >"$tmp/network-reconciler-token"
+  k -n "$app_namespace" create secret generic polyon-network-reconciler --from-file=token="$tmp/network-reconciler-token"
+fi
+if ! k -n "$app_namespace" get secret polyon-workload-reconciler >/dev/null 2>&1; then
+  random_hex 96 >"$tmp/workload-reconciler-token"
+  k -n "$app_namespace" create secret generic polyon-workload-reconciler --from-file=token="$tmp/workload-reconciler-token"
+fi
 sed \
   -e "s#__POLYON_RCC_WEB_IMAGE__#${web_image}#g" \
   -e "s#__POLYON_RCC_BACKEND_IMAGE__#${backend_image}#g" \
@@ -517,6 +543,12 @@ sed \
 k apply -f - <"$tmp/rcc.yaml"
 k -n "$app_namespace" rollout status deployment/polyon-rcc-backend --timeout=10m
 k -n "$app_namespace" rollout status deployment/polyon-rcc-web --timeout=10m
+sed -e "s#__POLYON_KNOWLEDGE_EMBEDDING_IMAGE__#${knowledge_image}#g" "$repo/deploy/agent/knowledge-embedding.json" | k apply -f -
+k -n "$app_namespace" rollout status deployment/polyon-knowledge-embedding --timeout=5m
+sed -e "s#__POLYON_NETWORK_RECONCILER_IMAGE__#${network_image}#g" "$repo/deploy/agent/network-reconciler.json" | k apply -f -
+k -n "$app_namespace" rollout status deployment/polyon-network-reconciler --timeout=5m
+sed -e "s#__POLYON_WORKLOAD_RECONCILER_IMAGE__#${network_image}#g" "$repo/deploy/agent/workload-reconciler.json" | k apply -f -
+k -n "$app_namespace" rollout status deployment/polyon-workload-reconciler --timeout=5m
 python3 "$here/register-cc1-okta.py" "$repo/okta.env"
 
 echo "[7/9] Verify internal HTTP and authority readiness"

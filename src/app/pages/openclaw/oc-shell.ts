@@ -21,7 +21,7 @@ import { OcClassBadge } from './oc-ui';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="os-page oc-shell">
-      <os-page-header [title]="screen()?.label || 'OpenClaw'" tag="AI 에이전트 · OpenClaw">
+      <os-page-header [title]="pageTitle()" tag="AI 에이전트 · OpenClaw">
         <p>{{ lead() }}</p>
       </os-page-header>
 
@@ -54,7 +54,7 @@ import { OcClassBadge } from './oc-ui';
             @for (g of gateways(); track g.id) {
               <button type="button" class="btn btn-sm" role="radio" [attr.aria-checked]="gw.gateway() === g.id"
                 [class.btn-primary]="gw.gateway() === g.id" [class.btn-outline]="gw.gateway() !== g.id"
-                [disabled]="busy()" (click)="select(g.id)">{{ g.label }}</button>
+                [disabled]="busy()" (click)="select(g.id)">{{ g.id === 'system' ? 'RCC 시스템 에이전트 · 공통 운영' : '내 게이트웨이 · 개인 작업' }}</button>
             }
           </div>
           <span class="manage-toolbar-copy">
@@ -74,6 +74,21 @@ import { OcClassBadge } from './oc-ui';
           <a class="btn btn-sm btn-link" [routerLink]="screensUrl">전체 화면 목록</a>
         </div>
       </div>
+
+      <section class="oc-environment" [class.oc-environment-personal]="gw.gateway() === 'me'" aria-label="선택한 실행 환경">
+        <div class="oc-environment-heading">
+          <span class="label" [class.label-info]="gw.gateway() === 'system'" [class.label-success]="gw.gateway() === 'me'">{{ gw.gateway() === 'system' ? '공통 환경' : '개인 환경' }}</span>
+          <strong>{{ gw.gateway() === 'system' ? 'RCC 시스템 에이전트' : '내 게이트웨이' }}</strong>
+        </div>
+        <p>{{ gw.gateway() === 'system' ? 'RCC 공통 에이전트 설정과 정기 점검을 관리합니다. 점검 에이전트는 조회 전용이며 변경 제안을 만들지 않습니다.' : '로그인한 사용자의 대화와 운영 작업을 수행하는 전용 환경입니다. 공통 설정의 기본값을 상속하지만 대화와 작업 상태는 사용자별로 분리됩니다.' }}</p>
+        <dl class="oc-environment-facts">
+          <div><dt>소유 범위</dt><dd>{{ gw.gateway() === 'system' ? 'PolyON RCC 공통' : (auth.email() || auth.user() || '로그인 사용자') }}</dd></div>
+          <div><dt>사용 목적</dt><dd>{{ gw.gateway() === 'system' ? '공통 설정 · 시스템 점검' : '개인 대화 · 운영 업무' }}</dd></div>
+          <div><dt>설정 권한</dt><dd>{{ gw.gateway() === 'system' ? '허용된 공통 설정 편집 · RCC 정책 적용' : '조회 · 대화 가능 / 공통 설정 편집 불가' }}</dd></div>
+          <div><dt>현재 데이터</dt><dd>{{ gw.gateway() === 'system' ? '시스템 게이트웨이만 표시' : '내 게이트웨이만 표시' }}</dd></div>
+        </dl>
+        <small>두 환경은 실행 환경·작업 공간·세션이 분리됩니다. 기본 모델이나 실행 호스트 정보가 같아도 같은 게이트웨이는 아닙니다. 아래 상태는 선택한 게이트웨이의 상태이며 클러스터 전체 상태가 아닙니다.</small>
+      </section>
 
       @if (gw.state() === 'ready' || gw.state() === 'closed') {
         @if (gw.state() === 'closed') {
@@ -95,6 +110,15 @@ import { OcClassBadge } from './oc-ui';
   styles: [`
     :host { display: block; }
     .oc-shell-toolbar { flex-wrap: wrap; }
+    .oc-environment { margin: 0 0 1rem; padding: .75rem 1rem; border: 1px solid var(--os-hairline); border-left: 4px solid var(--clr-color-action-600, #0072a3); background: var(--os-surface, #fff); }
+    .oc-environment-personal { border-left-color: var(--clr-color-success-700, #318700); }
+    .oc-environment-heading { display: flex; align-items: center; gap: .4rem; }
+    .oc-environment p { margin: .3rem 0 .6rem; font-size: .75rem; }
+    .oc-environment-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; margin: 0 0 .5rem; }
+    .oc-environment-facts dt, .oc-environment small { font-size: .68rem; color: var(--os-ink-muted); }
+    .oc-environment-facts dd { margin: .15rem 0 0; font-size: .75rem; overflow-wrap: anywhere; }
+    @media (max-width: 1000px) { .oc-environment-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 550px) { .oc-environment-facts { grid-template-columns: 1fr; } }
     .oc-gw-switch { margin: 0 0.75rem 0 0; }
     .oc-gw-switch .btn { margin: 0; }
     .oc-view-label { font-size: 0.7rem; color: var(--os-ink-muted); }
@@ -110,11 +134,14 @@ import { OcClassBadge } from './oc-ui';
 })
 export class OcShell {
   readonly gw = inject(OcGatewayService);
-  private readonly auth = inject(AuthService);
+  readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
   readonly screen = signal<OcScreen | null>(null);
+  readonly pageTitle = computed(() => this.screen()?.id === 'dashboard'
+    ? (this.gw.gateway() === 'system' ? '시스템 운영 대시보드' : '내 작업 대시보드')
+    : this.screen()?.label || 'OpenClaw');
   readonly settingsScreens = OC_SCREENS.filter((s) => s.group === 'settings' || s.id === 'settings');
   readonly screensUrl = ocUrl(screenById('screens')!);
   readonly mfaCode = signal('');

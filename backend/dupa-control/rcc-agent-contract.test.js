@@ -177,7 +177,7 @@ test('backend wiring: agent API mounted, keys from mounted secret, nginx streams
 test('the agent never writes Kubernetes outside its runtime namespace; proposals go through governed change', () => {
   const api = read('backend/opensphere-console-backend/agent-api.js');
   assert.doesNotMatch(api, /k8sRequest\(/, 'agent API has no direct Kubernetes client');
-  assert.match(api, /consumerId: 'rcc-agent-k8s'/);
+  assert.match(api, /consumerId: proposal\.preconditions \? 'rcc-agent-workload' : \['Ingress','Certificate'\]\.includes\(proposal\.kind\) \? 'rcc-agent-network' : 'rcc-agent-k8s'/);
   const mcp = read('backend/rcc-ops-mcp/server.js') + read('backend/rcc-ops-mcp/tools.js');
   assert.doesNotMatch(mcp, /method: '(POST|PUT|PATCH|DELETE)',\s*headers: \{ authorization: `Bearer \$\{token\}`/);
   assert.doesNotMatch(mcp, /node-agent|nodeAgent/);
@@ -325,12 +325,7 @@ test('CC1 LLM allowlist covers every provider preset the console offers', () => 
   }
 });
 
-test('LLM tab saves provider/model before the key and explains failures in Korean', () => {
-  const page = read('src/app/pages/admin-agent.ts');
-  assert.match(page, /\[disabled\]="!savedLlm\(\)"/, 'key input disabled until provider/model persisted');
-  assert.match(page, /busy\(\) \|\| !savedLlm\(\) \|\| apiKey/, 'key save button gated on saved provider/model');
-  assert.match(page, /baseUrlProblem\(\)/, 'allowlist problem shown before saving');
-  assert.match(page, /먼저 1단계에서 공급자와 모델을 저장하십시오/);
+test('legacy single-key API still requires provider/model before accepting a key', () => {
   const api = read('backend/opensphere-console-backend/agent-api.js');
   assert.match(api, /if \(!policy\.llm_provider \|\| !policy\.llm_model\) throw httpError\(409/);
 });
@@ -364,20 +359,20 @@ test('chat UX: header AI 에이전트 button toggles the right panel (only entry
   assert.ok(!exists('src/app/pages/agent-chat-page.ts'), 'no full-page chat');
   const routes = read('src/app/app.routes.ts');
   assert.doesNotMatch(routes, /agent-chat-page|AgentChatPage/);
-  assert.match(routes, /path: 'agent',\s*canActivate: \[authenticatedGuard, agentAdminGuard\]/, '/agent is the OpenClaw management area');
+  assert.match(routes, /path: 'agent',[\s\S]*?loadComponent:[\s\S]*?AgentLayout[\s\S]*?canActivate: \[authenticatedGuard, agentAdminGuard\]/, '/agent is the OpenClaw management area');
   const store = read('src/app/core/agent-chat.store.ts');
   assert.match(store, /providedIn: 'root'/, 'one shared conversation state');
   assert.doesNotMatch(store, /onAgentPage/, 'no page mode: the panel is the only conversation window');
   assert.match(store, /togglePanel\(\): void \{\s*if \(this\.panelOpen\(\)\) \{ this\.panelOpen\.set\(false\); return; \}\s*this\.openPanel\(\);/);
   const chat = read('src/app/os/os-agent-chat.ts');
   assert.match(chat, /inject\(AgentChatStore\)/);
-  assert.match(chat, /os-agent-trigger-label">AI 에이전트</, 'header icon carries a text label');
+  assert.match(chat, /os-agent-trigger-label">R2D2\(22\)</, 'header icon carries a text label');
   assert.match(chat, /\(click\)="toggle\(\)"[^>]*\[attr\.aria-expanded\]="store\.panelOpen\(\)"/);
   const dock = read('src/app/os/os-agent-dock.ts');
   assert.doesNotMatch(dock, /routerLink="\/agent"/, 'panel no longer links to a full page');
   assert.match(dock, /\(click\)="store\.toggleWide\(\)"/, 'in-panel wide toggle replaces the full-page expand');
   const shell = read('src/app/os/os-shell.ts');
-  assert.doesNotMatch(shell, /<a clrVerticalNavLink routerLink="\/agent"/, 'no sidebar chat entry');
+  assert.match(shell, /<a clrVerticalNavLink routerLink="\/agent"[\s\S]*?openclaw-product-logo[\s\S]*?OpenClaw/, 'sidebar product entry is OpenClaw management, not chat');
   assert.match(shell, /@if \(agent\.health\(\) && agentChat\.panelOpen\(\)\) \{\s*<os-agent-dock \/>/, 'panel state lives in the shared store');
   const search = read('src/app/core/search.service.ts');
   assert.match(search, /export const AGENT_PANEL_PATH = 'rcc:agent-panel'/);
@@ -450,7 +445,7 @@ test('PHASE 1 system agent: fixed name, read-only, schedule in Supabase, migrati
   const oc = require('../opensphere-console-backend/agent-openclaw');
   assert.equal(oc.runtimeName(oc.SYSTEM_HASH), 'rcc-system-agent');
   const api = read('backend/opensphere-console-backend/agent-api.js');
-  assert.match(api, /SYSTEM_TOOL_IDS = Object\.freeze\(AGENT_TOOL_IDS\.filter\(\(id\) => id !== 'propose_change'\)\)/);
+  assert.match(api, /SYSTEM_TOOL_IDS = Object\.freeze\(AGENT_TOOL_IDS\.filter\(\(id\) => !\[[^\]]*'deployment_restart_request'\]\.includes\(id\)\)\)/);
   assert.match(api, /if \(actor === SYSTEM_ACTOR\) throw httpError\(403, 'the RCC system agent cannot propose changes'\)/);
   assert.match(api, /if \(item\.hash === SYSTEM_HASH\) continue;/, 'idle reaper leaves the always-on system agent alone');
   assert.match(api, /setInterval\(guard\('system agent tick', systemTick\)/);
@@ -482,7 +477,7 @@ test('CC1 does not point the backend at a Beszel hub it does not run', () => {
 test('AI 에이전트(OpenClaw 관리): top-level menu, eight real-data sections, version endpoint without secrets', () => {
   const admin = read('src/app/pages/admin-layout.ts');
   assert.doesNotMatch(admin, /id: 'openclaw'|label: 'OpenClaw 관리'/, 'moved out of 콘솔 관리');
-  assert.match(read('src/app/os/os-shell.ts'), /<clr-vertical-nav-group class="os-agent-nav"/, 'top-level sidebar group');
+  assert.match(read('src/app/os/os-shell.ts'), /<a clrVerticalNavLink routerLink="\/agent"[\s\S]*?openclaw-product-logo/, 'top-level product entry');
   assert.doesNotMatch(admin, /label: 'AI 에이전트', route: '\/manage\/agent'/, 'old single entry under 플랫폼 제어 is gone');
   const page = read('src/app/pages/admin-agent.ts');
   for (const id of ['overview', 'llm', 'gateways', 'system', 'skills', 'activity', 'retention', 'version']) {
@@ -580,7 +575,8 @@ test('OpenClaw 콘솔 편집: frame policy on the admin WebSocket, PVC home merg
 test('OpenClaw 설정 커버리지: 모든 스키마 키·설정 화면이 A/B/C로 분류되고 문서·정책·병합이 같은 규칙을 쓴다', () => {
   const cov = require('../opensphere-console-backend/agent-console-coverage');
   const pol = require('../opensphere-console-backend/agent-console-policy');
-  const keys = JSON.parse(read('docs/design/openclaw-2026.9.8-config-keys.json'));
+  const pin = JSON.parse(read('backend/opensphere-console-backend/openclaw-release.json'));
+  const keys = JSON.parse(read(pin.approved.schemaFixture));
   assert.ok(keys.topLevel.length >= 40);
   for (const k of keys.topLevel) assert.ok(cov.ruleFor(k), `top-level ${k} has a rule`);
   assert.equal(cov.pageSummary().length, 31);
@@ -708,7 +704,9 @@ test('OpenClaw admin pages adapt to the content width (right dock panel open), n
 test('agent answers default to Korean (AGENTS.md first rule + per-turn instructions)', () => {
   const oc = require('../opensphere-console-backend/agent-openclaw');
   const md = oc.buildAgentsMd([]);
-  assert.match(md, /^# PolyON RCC 운영 에이전트\n\n[^\n]+\n\n## 응답 언어 \(최우선 규칙\)/);
+  assert.match(md, /^# PolyON RCC 운영 에이전트/);
+  assert.match(md, /## 응답 언어 \(최우선 규칙\)/);
+  assert.match(md, /R2D2\(22\)/);
   assert.match(oc.RESPONSE_LANGUAGE_INSTRUCTIONS, /기본값과 판단이 어려운 경우는 한국어/);
   assert.match(read('backend/opensphere-console-backend/agent-api.js'), /instructions: RESPONSE_LANGUAGE_INSTRUCTIONS, input/);
   assert.match(md, /"I'll check…", "Let me…" 같은 영어 문장으로 시작하지 않습니다/);

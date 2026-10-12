@@ -1,4 +1,6 @@
 'use strict';
+const llmProfiles = require('./agent-llm-profiles');
+const { evaluateDecision, boundedJson } = require('./agent-llm-consumers');
 
 // /api/agent/* — the RCC AI agent surface of the Console Backend.
 //
@@ -11,10 +13,13 @@
 //   * the LLM API key is accepted on PUT /api/agent/keys and written straight
 //     to a Kubernetes Secret; no response ever carries it (fingerprint only)
 //   * the agent's only write path is propose_change -> governedChange(): a
-//     Gitea PR in the existing two-person change-control flow
+//     Gitea PR in the existing explicit approval change-control flow
 const { randomUUID, createHash } = require('node:crypto');
 const { Readable } = require('node:stream');
 const agentOpenClaw = require('./agent-openclaw');
+const {createCommandControl,IDS}=require('../os-shell/commands');
+const {createTools}=require('../rcc-ops-mcp/tools');
+const {createK8sGet}=require('../os-shell/k8s-reader');
 const { loadSkillPack } = require('./agent-skills');
 const {
   AGENT_TOOL_CATALOG,
@@ -37,6 +42,11 @@ const {
 const { createVerifier } = require('./agent-internal-signature');
 const { createConsoleProxy, parseConsolePath } = require('./agent-console');
 const { deleteNativeSession } = require('./agent-session-rpc');
+const { runNativeCodingTask } = require('./agent-model-rpc');
+const releasePin = require('./openclaw-release.json');
+const { runtimeRelease, releaseForImage, createUpstreamVersionReader } = require('./agent-release-state');
+let r2d2Build = null;
+try { r2d2Build = require('./r2d2-build.json'); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
 const consoleCoverage = require('./agent-console-coverage');
 const consolePolicy = require('./agent-console-policy');
 
@@ -49,7 +59,7 @@ const MAX_MESSAGE_CHARS = 8000;
 const LEGACY_HISTORY_MESSAGES = 500;
 const STATE_LLM_KEY_MISSING = 'llm-key-missing';
 const LLM_KEY_MISSING_LABEL = 'LLM 키 미설정';
-const SYSTEM_TOOL_IDS = Object.freeze(AGENT_TOOL_IDS.filter((id) => id !== 'propose_change'));
+const SYSTEM_TOOL_IDS = Object.freeze(AGENT_TOOL_IDS.filter((id) => !['propose_change','node_config_request','node_config_status','host_journal_request','request_status','host_metrics','manual_search','manual_read','deployment_restart_request'].includes(id)));
 const SYSTEM_REPORT_STATUSES = Object.freeze(['ok', 'warn', 'critical', 'failed']);
 const SYSTEM_CHECK_PROMPT = [
   '[RCC 시스템 점검] 예약된 읽기 전용 헬스체크입니다.',
@@ -90,6 +100,7 @@ function parseSystemReport(text) {
 const PROPOSAL_KINDS = Object.freeze({
   Deployment: 'apps/v1', StatefulSet: 'apps/v1', DaemonSet: 'apps/v1',
   Service: 'v1', ConfigMap: 'v1', PersistentVolumeClaim: 'v1',
+  Certificate:'cert-manager.io/v1',
   Ingress: 'networking.k8s.io/v1', HorizontalPodAutoscaler: 'autoscaling/v2',
   PodDisruptionBudget: 'policy/v1', CronJob: 'batch/v1', Job: 'batch/v1',
 });
@@ -116,7 +127,9 @@ function sha256(value) {
 
 /** Strip everything that could carry secret material out of a policy row. */
 function publicPolicy(row) {
-  const p = row || {};
+  let p = row || {};
+  const primary = llmProfiles.resolveRole(p, 'primary');
+  if (primary && primary.id !== 'legacy') p = { ...p, llm_provider: primary.provider, llm_api: primary.api, llm_base_url: primary.baseUrl, llm_model: primary.model, llm_key_fingerprint: primary.fingerprint, llm_fallbacks: primary.fallbacks, llm_catalog: primary.catalog || [], llm_allowed_models: primary.allowedModels || null };
   return {
     enabled: p.enabled !== false,
     defaultRetentionDays: p.default_retention_days ?? 30,
@@ -131,7 +144,8 @@ function publicPolicy(row) {
       reportRetentionDays: p.system_report_retention_days ?? 90,
     },
     llm: {
-      configured: Boolean(p.llm_provider && p.llm_model && p.llm_key_fingerprint),
+      configured: Boolean(primary),
+      authMode: primary?.authMode || 'api-key',
       provider: p.llm_provider || null,
       api: p.llm_api || null,
       baseUrl: p.llm_base_url || null,
@@ -144,6 +158,8 @@ function publicPolicy(row) {
       revision: p.llm_revision ?? 0,
       updatedAt: p.llm_updated_at || null,
       updatedBy: p.llm_updated_by || null,
+      profiles: llmProfiles.profiles(row || {}),
+      routes: llmProfiles.routes(row || {}),
     },
     updatedAt: p.updated_at || null,
   };
@@ -164,13 +180,19 @@ function validateProposal(body, deniedNamespaces) {
   if (deniedNamespaces.includes(namespace)) throw httpError(403, `namespace ${namespace} is protected from agent proposals`);
   const name = String(b.name || '').trim();
   if (!DNS_SUBDOMAIN.test(name)) throw httpError(400, 'name is invalid');
+  if(['Ingress','Certificate'].includes(kind)){
+    if(operation!=='apply')throw httpError(400,'network proposals support typed create/update only');
+    if(!['polyon-rcc','polyon-rcc-change'].includes(namespace))throw httpError(403,'namespace is outside the installed network execution authority');
+  }
   const out = { title, reason, operation, kind, namespace, name, apiVersion: PROPOSAL_KINDS[kind] };
+ if(b.expectedUid!==undefined||b.expectedGeneration!==undefined){if(operation!=='restart'||kind!=='Deployment'||namespace!=='polyon-rcc-change'||!UUID.test(b.expectedUid||'')||!Number.isSafeInteger(b.expectedGeneration)||b.expectedGeneration<1)throw httpError(400,'invalid bounded restart preconditions');out.preconditions={uid:b.expectedUid,generation:b.expectedGeneration};}
   if (operation === 'apply') {
     const manifest = b.manifest;
     if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw httpError(400, 'apply requires a manifest object');
     if (manifest.kind !== kind || manifest.metadata?.name !== name || (manifest.metadata?.namespace && manifest.metadata.namespace !== namespace)) {
       throw httpError(400, 'manifest kind/name/namespace must match the proposal target');
     }
+    if(kind==='Certificate'){const spec=manifest.spec;const allowed=['secretName','dnsNames','issuerRef'];if(manifest.apiVersion!=='cert-manager.io/v1'||!spec||Object.keys(spec).some(k=>!allowed.includes(k))||!DNS_LABEL.test(spec.secretName||'')||!Array.isArray(spec.dnsNames)||spec.dnsNames.length!==1||!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(spec.dnsNames[0]||'')||spec.issuerRef?.kind!=='Issuer'||spec.issuerRef?.group!=='cert-manager.io'||!DNS_LABEL.test(spec.issuerRef?.name||''))throw httpError(400,'Certificate must use a namespaced Issuer and one DNS name; custom key material is not allowed');}
     const encoded = JSON.stringify(manifest);
     if (Buffer.byteLength(encoded) > 48 * 1024) throw httpError(413, 'manifest exceeds 48 KiB');
     if (/"kind"\s*:\s*"(Secret|Role|ClusterRole|RoleBinding|ClusterRoleBinding|ServiceAccount|Namespace)"/.test(encoded)) {
@@ -234,10 +256,14 @@ function createAgentApi({
   authErrorStatus = (e) => (Number.isInteger(e?.code) ? e.code : 500),
   fetchImpl = fetch,
   deleteNativeSessionImpl = deleteNativeSession,
+  runNativeCodingTaskImpl = runNativeCodingTask,
+  upstreamVersionReader = null,
+  shellReadImpl,nodeControl,productEvidence,podMetrics,
   env = process.env,
   now = () => Date.now(),
   log = (line) => console.log(JSON.stringify(line)),
 }) {
+  const upstreamVersions = upstreamVersionReader || createUpstreamVersionReader({ fetchImpl, now, initial: r2d2Build?.upstream });
   const settings = {
     namespace: runtime?.namespace || env.AGENT_NAMESPACE || 'polyon-rcc-agent',
     image: env.AGENT_OPENCLAW_IMAGE || undefined,
@@ -253,6 +279,7 @@ function createAgentApi({
     mcpMasterKey: env.AGENT_MCP_MASTER_KEY || '',
     internalKey: env.AGENT_INTERNAL_KEY || '',
     allowedHosts: parseAllowedHosts(env.AGENT_LLM_ALLOWED_HOSTS),
+    customEndpoints: agentOpenClaw.parseCustomEndpoints(env.AGENT_LLM_CUSTOM_ENDPOINTS),
     deniedNamespaces: String(env.AGENT_PROPOSAL_DENIED_NAMESPACES || DEFAULT_DENIED_NAMESPACES.join(','))
       .split(',').map((s) => s.trim()).filter(Boolean),
     turnTimeoutMs: Number(env.AGENT_TURN_TIMEOUT_MS || 300000),
@@ -292,7 +319,8 @@ function createAgentApi({
   // B-policy context for the system console frame policy (refreshed by every loadPolicy()).
   let consolePolicyContext = { allowedModels: null, egressProviders: settings.consoleEgressProviders, mcpTargets: settings.consoleMcpTargets };
   function refreshConsoleContext(row) {
-    const allowed = Array.isArray(row?.llm_allowed_models) && row.llm_allowed_models.length ? [...row.llm_allowed_models] : null;
+    const modelPolicy = publicPolicy(row || {}).llm;
+    const allowed = modelPolicy.allowedModels;
     consolePolicyContext = { allowedModels: allowed, egressProviders: settings.consoleEgressProviders, mcpTargets: settings.consoleMcpTargets };
   }
 
@@ -312,11 +340,20 @@ function createAgentApi({
       const fallbacks = typeof m === 'object' && m && Array.isArray(m.fallbacks) ? m.fallbacks : [];
       const id = typeof primary === 'string' && primary.startsWith('rcc/') ? primary.slice(4) : null;
       // The system agent may carry its own model override (시스템 에이전트 page); mirror into the effective column.
-      if (id && id !== (policy.system_model || policy.llm_model)) patch[policy.system_model ? 'system_model' : 'llm_model'] = id;
-      patch.llm_fallbacks = agentOpenClaw.uniqueModelIds(fallbacks);
+      const selected = llmProfiles.resolveRole(policy, 'primary');
+      if (selected && selected.id !== 'legacy') {
+        patch.llm_profiles = (policy.llm_profiles || []).map(p => p.id === selected.id ? { ...p, ...(id && !policy.system_model ? { model: id } : {}), fallbacks: agentOpenClaw.uniqueModelIds(fallbacks) } : p);
+        if (id && policy.system_model) patch.system_model = id;
+      } else {
+        if (id && id !== (policy.system_model || policy.llm_model)) patch[policy.system_model ? 'system_model' : 'llm_model'] = id;
+        patch.llm_fallbacks = agentOpenClaw.uniqueModelIds(fallbacks);
+      }
     }
     if (mirror.includes('catalog')) {
-      patch.llm_catalog = agentOpenClaw.meaningfulCatalog(cfg.models?.providers?.rcc?.models);
+      const selected = llmProfiles.resolveRole(policy, 'primary');
+      const catalog = agentOpenClaw.meaningfulCatalog(cfg.models?.providers?.rcc?.models);
+      if (selected && selected.id !== 'legacy') patch.llm_profiles = (patch.llm_profiles || policy.llm_profiles || []).map(p => p.id === selected.id ? { ...p, catalog } : p);
+      else patch.llm_catalog = catalog;
     }
     if (!Object.keys(patch).length) return;
     const actor = ev.ticket?.sub && UUID.test(ev.ticket.sub) ? { sub: ev.ticket.sub } : { sub: null };
@@ -416,7 +453,7 @@ function createAgentApi({
     if (!can(actor, perm)) throw httpError(403, `requires ${perm}`);
   }
   function requireStepUp(actor) {
-    if (settings.requireAal2 && actor.assurance !== 'aal2') throw httpError(403, 'this agent administration action requires MFA assurance aal2');
+    if (settings.requireAal2 && actor.assurance !== 'aal2') throw httpError(403, 'this agent administration action requires MFA assurance aal2', { reason: 'mfa-required' });
   }
 
   async function audit(actor, action, target, result, detail = {}, actorKind = 'human') {
@@ -446,17 +483,16 @@ function createAgentApi({
   }
 
   function llmFromPolicy(policy) {
-    if (!policy.llm_provider || !policy.llm_model || !policy.llm_base_url || !policy.llm_api) return null;
-    return {
-      provider: policy.llm_provider, api: policy.llm_api, baseUrl: policy.llm_base_url, model: policy.llm_model,
-      fallbacks: Array.isArray(policy.llm_fallbacks) ? policy.llm_fallbacks : [],
-      catalog: Array.isArray(policy.llm_catalog) ? policy.llm_catalog : [],
-    };
+    const model = llmProfiles.resolveRole(policy, 'primary');
+    if (model) {
+      try { llmProfiles.validateProfile(model, settings.allowedHosts, llmProfiles.approvedCustomEndpoints(policy, settings.customEndpoints)); } catch { return null; }
+    }
+    return model;
   }
 
   function llmState(policy) {
     if (policy.enabled === false) return 'disabled';
-    if (!llmFromPolicy(policy) || !policy.llm_key_fingerprint) return STATE_LLM_KEY_MISSING;
+    if (!llmFromPolicy(policy)) return STATE_LLM_KEY_MISSING;
     return 'ready';
   }
 
@@ -488,9 +524,11 @@ function createAgentApi({
       subject: actor.sub,
       trustedProxyCidrs: settings.trustedProxyCidrs,
       llm,
+      codingLlm: llmProfiles.resolveRole(policy, 'coding'),
+      utilityLlm: llmProfiles.resolveRole(policy, 'utility'),
       mcpUrl: settings.mcpUrl,
       // The system agent never proposes changes.
-      enabledTools: isSystem ? pub.enabledTools.filter((id) => SYSTEM_TOOL_IDS.includes(id)) : pub.enabledTools,
+      enabledTools: (isSystem ? pub.enabledTools.filter((id) => SYSTEM_TOOL_IDS.includes(id)) : pub.enabledTools).filter(id => !['coding_task', 'decision_evaluate'].includes(id) || Boolean(llmProfiles.resolveRole(policy, id === 'coding_task' ? 'coding' : 'judgment'))),
       skills,
       controlUi: controlUiFor(isSystem),
       sessionPruneAfter: `${retentionDays}d`,
@@ -558,7 +596,7 @@ function createAgentApi({
     const hash = userHash(actor.sub);
     if (turns.has(hash)) throw httpError(409, 'another agent turn is already in progress for this user');
 
-    const turn = { hash, actor, sessionId: null, messageId: null, res: null, evidence: 0, proposals: 0 };
+    const turn = { hash, actor, authReq: req, modelPolicy: policy, modelCalls: 0, sessionId: null, messageId: null, res: null, evidence: 0, proposals: 0 };
     turns.set(hash, turn);
     const started = now();
     const requestId = req.headers['x-os-idempotency-key'] || randomUUID();
@@ -576,7 +614,7 @@ function createAgentApi({
       const claimed = await restRequest('rpc/agent_claim_turn', { method: 'POST', body: {
         p_user: actor.sub, p_session: body.sessionId || null, p_request: requestId,
         p_digest: sha256(JSON.stringify([body.sessionId || null, message])), p_owner: ownerId,
-        p_message: message, p_model: policy.llm_model,
+        p_message: message, p_model: llmFromPolicy(policy).model,
       } });
       const claim = Array.isArray(claimed) ? claimed[0] : claimed;
       if (claim?.missing) throw httpError(404, 'session not found');
@@ -639,6 +677,7 @@ function createAgentApi({
           accept: 'text/event-stream',
           // Trusted-proxy identity: the gateway accepts only this one subject.
           [USER_HEADER]: actor.sub,
+          'x-openclaw-agent-id': 'default',
           [PROXY_MARKER_HEADER]: '1',
           'x-forwarded-proto': 'https',
           'x-forwarded-for': settings.forwardedFor,
@@ -680,7 +719,7 @@ function createAgentApi({
       } });
       if (finished !== true) throw httpError(409, 'agent execution lease lost; results require verification');
       const usageRow = {
-        user_id: actor.sub, session_id: session.id, model: policy.llm_model,
+        user_id: actor.sub, session_id: session.id, model: llmFromPolicy(policy).model,
         input_tokens: Number(usage?.input_tokens || 0), output_tokens: Number(usage?.output_tokens || 0),
         total_tokens: Number(usage?.total_tokens || 0), duration_ms: now() - started,
       };
@@ -709,7 +748,89 @@ function createAgentApi({
     return undefined;
   }
 
+  // OS Shell is part of this backend: no extra runtime, agent engine or service.
+  const shellTools=createTools({podMetrics,k8sGet:createK8sGet({fetchImpl}),
+    readNamespaces:String(env.RCC_SHELL_READ_NAMESPACES||'polyon-rcc,polyon-rcc-data,polyon-rcc-change').split(','),
+    logNamespaces:String(env.RCC_SHELL_LOG_NAMESPACES||'polyon-rcc,polyon-rcc-change').split(','),
+    deniedNamespaces:settings.deniedNamespaces});
+  async function restartBody(args){
+ if(args.namespace!=='polyon-rcc-change')throw httpError(403,'restart execution scope is polyon-rcc-change');
+ const p=await (shellReadImpl?shellReadImpl('deployment_restart_plan',{namespace:args.namespace,name:args.name}):shellTools.run('deployment_restart_plan',{namespace:args.namespace,name:args.name}));const live=JSON.parse(p.text);
+ if(live.expectedUid!==args.expectedUid||live.expectedGeneration!==args.expectedGeneration)throw httpError(409,'deployment changed; review a fresh plan');
+ return {title:'Restart '+args.name,reason:args.reason,operation:'restart',kind:'Deployment',namespace:args.namespace,name:args.name,expectedUid:args.expectedUid,expectedGeneration:args.expectedGeneration};
+ }
+ const shell=createCommandControl({
+    now,
+    authorize:async context=>{
+      if(context.turn?.controller?.signal.aborted)throw httpError(409,'agent turn is stopped');
+      if(context.system){if(context.actor!==SYSTEM_ACTOR)throw httpError(403,'invalid system authority');return;}
+      const fresh=await verifyAuthed(context.req);
+      if(fresh.sub!==context.actor.sub)throw httpError(403,'command user changed');
+      need(fresh,PERM_USE);context.actor=fresh;
+      if(context.turn)context.turn.actor=fresh;
+    },
+    read:(tool,args,context)=>{if(['request_status','host_metrics','manual_search','manual_read'].includes(tool)){if(!productEvidence)throw httpError(503,'product evidence unavailable');return productEvidence.run(tool,args,context);}if(tool==='node_config_status'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');return nodeControl.status(context,args);}return shellReadImpl?shellReadImpl(tool,args):shellTools.run(tool,args);},
+    validateProposal:async(args,def,context)=>{if(def.tool==='deployment_restart_request')return restartBody(args);if(def.tool==='host_journal_request'){if(!nodeControl)throw httpError(503,'node control unavailable');return nodeControl.admitJournal(context,args);}if(def.tool==='node_config_request'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');return nodeControl.admit(context,args);}return validateProposal(args,settings.deniedNamespaces);},
+    propose:async(context,args,requestId,def)=>{if(def.tool==='deployment_restart_request'){const body=await restartBody(args);return submitProposal(context.turn||{actor:context.actor,sessionId:null,messageId:null,proposals:0},body,requestId);}
+ if(def.tool==='host_journal_request')return nodeControl.requestJournal(context,args);
+ if(def.tool==='node_config_request')return nodeControl.request(context,args,requestId);
+      const turn=context.turn||{actor:context.actor,sessionId:null,messageId:null,proposals:0};
+      return submitProposal(turn,args,requestId);
+    },
+    record:async(context,{def,args,ok,result})=>{
+      if(context.turn)return recordEvidence(context.turn,{tool:def.tool,arguments:args,ok,resultDigest:result?.digest,summary:result?.summary});
+      await restRequest('agent_audit_event',{method:'POST',body:[{actor_id:context.actor.sub,actor_kind:'human',action:'shell.command.observe',target:def.id,result:ok?'ok':'failed',detail:{resultDigest:result?.digest||null}}],prefer:'return=minimal'});
+    },
+    ledger:{
+      claim:(c,id,command,digest)=>restRequest('rpc/os_shell_claim',{method:'POST',body:{p_user:c.actor.sub,p_request:id,p_command:command,p_digest:digest}}),
+      finish:async(c,id,digest,result)=>{const ok=await restRequest('rpc/os_shell_finish',{method:'POST',body:{p_user:c.actor.sub,p_request:id,p_digest:digest,p_result:result}});if(ok!==true)throw httpError(503,'command receipt was not persisted');},
+      unknown:(c,id)=>restRequest('rpc/os_shell_unknown',{method:'POST',body:{p_user:c.actor.sub,p_request:id}}),
+      inspect:async(c,id)=>{const rows=await restRequest('os_shell_request',{query:`user_id=eq.${c.actor.sub}&request_id=eq.${id}&select=request_id,command,state,updated_at,result`});return rows[0]||{state:'not-found',note:'Not found does not prove no effect'};},
+    },
+  });
+  function shellContext(actor,req,turn){return {actor,req:turn?.authReq||req,turn,system:actor===SYSTEM_ACTOR};}
+
   // ── internal endpoints (rcc-ops-mcp -> backend, HMAC signed) ───────────────
+  async function runModelTask(turn, body) {
+    if (!['coding_task', 'decision_evaluate'].includes(body.tool)) throw httpError(400, 'unknown model task');
+    if (turn.controller?.signal.aborted) throw httpError(409, 'agent turn is stopped');
+    if (turn.actor !== SYSTEM_ACTOR) {
+      const fresh = await verifyAuthed(turn.authReq);
+      if (fresh.sub !== turn.actor.sub) throw httpError(403, 'model task user changed');
+      need(fresh, PERM_USE);
+    }
+    const policy = turn.modelPolicy || await loadPolicy();
+    if (!publicPolicy(policy).enabledTools.includes(body.tool)) throw httpError(403, 'model task is disabled');
+    const purpose = body.tool === 'coding_task' ? 'coding' : 'judgment';
+    const profile = llmProfiles.resolveRole(policy, purpose);
+    if (!profile) throw httpError(409, `${purpose} key is not configured`);
+    llmProfiles.validateProfile(profile, settings.allowedHosts, llmProfiles.approvedCustomEndpoints(policy, settings.customEndpoints));
+    if (turn.modelTaskBusy || (turn.modelCalls || 0) >= 4) throw httpError(429, 'model task limit reached for this turn');
+    turn.modelTaskBusy = true; turn.modelCalls = (turn.modelCalls || 0) + 1;
+    try {
+      let answer;
+      if (purpose === 'judgment') answer = await evaluateDecision({ profile, input: body.arguments, withCredential: runtime.withLlmCredential, fetchImpl, signal: turn.controller?.signal });
+      else {
+        const args = body.arguments || {};
+        if (Object.keys(args).some(k => k !== 'prompt') || typeof args.prompt !== 'string' || !args.prompt.trim() || args.prompt.length > 16000) throw httpError(400, 'coding task requires a 1-16000 character prompt');
+        answer = await runNativeCodingTaskImpl({ url: runtime.serviceUrl(turn.hash), subject: turn.actor.sub, key: settings.internalKey, origin: settings.consoleOrigin, forwardedFor: settings.forwardedFor, gatewayKind: turn.actor === SYSTEM_ACTOR ? 'system' : 'me', prompt: args.prompt, instructions: `${RESPONSE_LANGUAGE_INSTRUCTIONS} 코드 작성·검토 결과만 반환하십시오. 도구를 실행하거나 변경이 적용되었다고 주장하지 마십시오.`, signal: turn.controller.signal });
+      }
+      if (turn.controller?.signal.aborted) throw httpError(409, 'agent turn is stopped');
+      if (turn.actor !== SYSTEM_ACTOR) {
+        const fresh = await verifyAuthed(turn.authReq);
+        if (fresh.sub !== turn.actor.sub) throw httpError(403, 'model task user changed');
+        need(fresh, PERM_USE);
+      }
+      const result = { schema: 'polyon.agent.model-task/v1', purpose, profileId: profile.id, provider: profile.provider, model: profile.model, ...answer, applied: false, approved: false };
+      await recordEvidence(turn, { tool: body.tool, arguments: { purpose, profileId: profile.id }, ok: true, resultDigest: `sha256:${sha256(JSON.stringify(result))}`, summary: `${purpose}: ${profile.provider}/${profile.model}; model output only, no changes or approvals` });
+      await audit(turn.actor === SYSTEM_ACTOR ? null : turn.actor, 'agent.model_task', profile.id, 'ok', { purpose, provider: profile.provider, model: profile.model, usage: answer.usage || null }, 'agent');
+      return result;
+    } catch (error) {
+      await audit(turn.actor === SYSTEM_ACTOR ? null : turn.actor, 'agent.model_task', profile.id, 'failed', { purpose, provider: profile.provider, model: profile.model }, 'agent').catch(() => undefined);
+      if (error?.code) throw error;
+      throw httpError(503, 'selected model task is unavailable; no fallback or action was performed');
+    } finally { turn.modelTaskBusy = false; }
+  }
   async function handleInternal(req, res) {
     const url = new URL(req.url, 'http://backend.local');
     if (!url.pathname.startsWith(`${INTERNAL_PREFIX}/`)) return false;
@@ -731,17 +852,22 @@ function createAgentApi({
       return send(res, 409, { error: 'no active user turn for this agent runtime' }), true;
     }
     try {
+      if (url.pathname === `${INTERNAL_PREFIX}/model-task`) return send(res, 200, await runModelTask(turn, body)), true;
+      if (url.pathname === `${INTERNAL_PREFIX}/commands`) {
+        const result=await shell.execute(shellContext(turn.actor,null,turn),body);
+        return send(res,200,result),true;
+      }
       if (url.pathname === `${INTERNAL_PREFIX}/evidence`) return send(res, 201, await recordEvidence(turn, body)), true;
-      if (url.pathname === `${INTERNAL_PREFIX}/proposals`) return send(res, 201, await submitProposal(turn, body)), true;
+      if (url.pathname === `${INTERNAL_PREFIX}/proposals`) throw httpError(403,'legacy proposal route disabled; use OS Shell commands');
       return send(res, 404, { error: 'unknown internal route' }), true;
     } catch (error) {
-      return send(res, authErrorStatus(error), { error: error?.msg || 'internal agent request failed' }), true;
+      return send(res, authErrorStatus(error), { error: error?.msg || 'internal agent request failed',...(error?.requestId?{requestId:error.requestId}:{}),...(error?.sideEffect?{sideEffect:error.sideEffect}:{}) }), true;
     }
   }
 
   async function recordEvidence(turn, body) {
     const tool = String(body.tool || '');
-    if (!AGENT_TOOL_IDS.includes(tool) || tool === 'propose_change') throw httpError(400, 'unknown evidence tool');
+    if (!AGENT_TOOL_IDS.includes(tool) || ['propose_change','node_config_request','host_journal_request','deployment_restart_request'].includes(tool)) throw httpError(400, 'unknown evidence tool');
     const args = body.arguments && typeof body.arguments === 'object' && !Array.isArray(body.arguments) ? body.arguments : {};
     const row = {
       session_id: turn.sessionId, message_id: turn.messageId, user_id: turn.actor.sub, tool,
@@ -756,11 +882,11 @@ function createAgentApi({
     return { recorded: true, id: saved.id || null };
   }
 
-  async function submitProposal(turn, body) {
+  async function submitProposal(turn, body, stableProposalId = null) {
     const actor = turn.actor;
     if (actor === SYSTEM_ACTOR) throw httpError(403, 'the RCC system agent cannot propose changes');
     const proposal = validateProposal(body, settings.deniedNamespaces);
-    const proposalId = randomUUID();
+    const proposalId = stableProposalId || randomUUID();
     await restRequest('agent_proposal', {
       method: 'POST', prefer: 'return=minimal',
       body: [{
@@ -773,6 +899,7 @@ function createAgentApi({
       contract: 'polyon.rcc.agent-proposal/v1',
       operation: proposal.operation,
       resource: { apiVersion: proposal.apiVersion, kind: proposal.kind, namespace: proposal.namespace, name: proposal.name },
+      ...(proposal.preconditions?{preconditions:proposal.preconditions}:{}),
       ...(proposal.manifest ? { manifest: proposal.manifest } : {}),
       ...(proposal.replicas !== undefined ? { replicas: proposal.replicas } : {}),
       ...(proposal.image ? { container: proposal.container, image: proposal.image } : {}),
@@ -780,7 +907,7 @@ function createAgentApi({
     };
     try {
       const result = await governedChange(actor, {
-        consumerId: 'rcc-agent-k8s',
+        consumerId: proposal.preconditions ? 'rcc-agent-workload' : ['Ingress','Certificate'].includes(proposal.kind) ? 'rcc-agent-network' : 'rcc-agent-k8s',
         action: proposal.operation === 'delete' ? 'delete' : 'apply',
         target: `${proposal.kind}/${proposal.namespace}/${proposal.name}`,
         reason: `[RCC AI 에이전트 제안] ${proposal.title} - ${proposal.reason}`.slice(0, 1000),
@@ -797,7 +924,7 @@ function createAgentApi({
       turn.proposals += 1;
       const event = { id: proposalId, title: proposal.title, operation: proposal.operation, target: `${proposal.kind}/${proposal.namespace}/${proposal.name}`, status: 'proposed', requestId: patch.change_request_id, pullRequest: { number: patch.pull_number, url: patch.pull_url } };
       turn.send?.('proposal', event);
-      return { ...event, note: 'Proposal only. Two people must approve the pull request before the reconciler applies it.' };
+      return { ...event, note: 'Proposal only. Explicit approval by an authorised operator is required before the reconciler applies it. The requester may approve their own proposal.' };
     } catch (error) {
       // PostgREST answers 404 when begin_change / consumer_contract are absent
       // (e.g. a CC1 baseline without the governed change tables).
@@ -838,7 +965,7 @@ function createAgentApi({
     return {
       status: state === 'ready' ? 'ok' : state,
       label: state === STATE_LLM_KEY_MISSING ? LLM_KEY_MISSING_LABEL : null,
-      llm: { configured: state === 'ready', provider: policy.llm_provider || null, model: policy.llm_model || null },
+      llm: { configured: state === 'ready', provider: llmFromPolicy(policy)?.provider || null, model: llmFromPolicy(policy)?.model || null },
       runtime: { state: runtimeState, busy: turns.has(hash) },
       tools: publicPolicy(policy).enabledTools,
       permissions: { use: true, admin: can(actor, PERM_ADMIN), approve: can(actor, PERM_APPROVE) },
@@ -927,19 +1054,102 @@ function createAgentApi({
     return saved.llm;
   }
 
+  let keyWriteTail = Promise.resolve();
+  function keyWrite(work) {
+    const next = keyWriteTail.then(work);
+    keyWriteTail = next.catch(() => undefined);
+    return next;
+  }
+  function checkKeyRevision(policy, body) {
+    if (body.expectedRevision !== undefined && body.expectedRevision !== Number(policy.llm_revision || 0)) throw httpError(409, 'key settings changed; reload before saving');
+  }
+  async function patchKeyPolicy(actor, policy, patch) {
+    const rows = await restRequest('agent_policy', { method: 'PATCH', query: `id=eq.1&llm_revision=eq.${Number(policy.llm_revision || 0)}`, body: { ...patch, llm_revision: Number(policy.llm_revision || 0) + 1, llm_updated_at: new Date(now()).toISOString(), llm_updated_by: actor.sub, updated_at: new Date(now()).toISOString(), updated_by: actor.sub } });
+    if (!rows?.length) throw httpError(409, 'key settings changed; reload before saving');
+  }
+  async function putProfile(actor, id, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    if (Object.keys(body).some(k => !['label', 'kind', 'provider', 'api', 'baseUrl', 'model', 'fallbacks', 'allowedModels', 'authMode', 'apiKey', 'expectedRevision'].includes(k))) throw httpError(400, 'unknown key profile field');
+    const policy = await loadPolicy(); checkKeyRevision(policy, body);
+    if (id) llmProfiles.assertProfileId(id);
+    const previous = id ? llmProfiles.profiles(policy).find(p => p.id === id) : null;
+    if (id && !previous) throw httpError(404, 'key profile not found');
+    if (!id && llmProfiles.profiles(policy).length >= 17) throw httpError(400, 'at most 16 additional key profiles');
+    // Admin + AAL2 saving this connection is approval of its exact destination.
+    // Do not accept a client-supplied approval, or infer a destination from a key.
+    const roots = llmProfiles.approvedCustomEndpoints(policy, settings.customEndpoints);
+    if (id !== 'legacy' && body.provider === 'openai-compatible') roots.push(...agentOpenClaw.parseCustomEndpoints([body.baseUrl]));
+    const meta = llmProfiles.validateProfile(body, settings.allowedHosts, roots);
+    const allowedModels = body.allowedModels === undefined ? previous?.allowedModels : meta.allowedModels;
+    if (allowedModels?.length && [meta.model, ...meta.fallbacks].some(m => !allowedModels.includes(m))) throw httpError(400, 'model must be in this key model allowlist');
+    if (id === 'legacy' && meta.kind !== 'language') throw httpError(400, 'the legacy key must remain a language key');
+    if (id === 'legacy' && meta.authMode === 'none') throw httpError(400, 'register a separate custom model for no-auth; the legacy key is preserved');
+    if (previous && Object.values(llmProfiles.routes(policy)).includes(id) && previous.kind !== meta.kind) throw httpError(409, 'unassign this key before changing its kind');
+    if (previous && Object.values(llmProfiles.routes(policy)).includes(id) && previous.authMode !== meta.authMode) throw httpError(409, 'unassign this model before changing authentication');
+    if (meta.authMode === 'none' && body.apiKey) throw httpError(400, 'no-auth model must not contain a key');
+    const key = body.apiKey ? validateApiKey(body.apiKey) : null;
+    if (meta.authMode !== 'none' && previous?.fingerprint && (previous.provider !== meta.provider || previous.baseUrl !== meta.baseUrl || previous.kind !== meta.kind) && !key) throw httpError(409, 'enter a new key when changing the credential destination');
+    if (meta.authMode !== 'none' && !key && !previous?.fingerprint) throw httpError(400, 'enter a key or select no-auth for the approved custom model');
+    const profile = { ...meta, ...(meta.kind === 'language' ? { allowedModels: allowedModels || null, catalog: previous?.catalog || [] } : {}), ...(id !== 'legacy' && meta.provider === 'openai-compatible' ? { endpointApproval: { baseUrl: meta.baseUrl, approvedBy: actor.sub, approvedAt: new Date(now()).toISOString() } } : {}), id: id || randomUUID(), fingerprint: meta.authMode === 'none' ? null : key ? keyFingerprint(key) : previous?.fingerprint || null, updatedAt: new Date(now()).toISOString(), updatedBy: actor.sub };
+    if (key) await runtime.writeLlmSecret(key, { id: profile.id, fingerprint: profile.fingerprint, provider: profile.provider });
+    const patch = profile.id === 'legacy' ? { llm_provider: profile.provider, llm_api: profile.api, llm_base_url: profile.baseUrl, llm_model: profile.model, llm_fallbacks: profile.fallbacks, llm_allowed_models: profile.allowedModels, llm_key_fingerprint: profile.fingerprint } : { llm_profiles: [...(policy.llm_profiles || []).filter(p => p.id !== profile.id), profile] };
+    await patchKeyPolicy(actor, policy, patch);
+    if (meta.authMode === 'none' && previous?.fingerprint) await runtime.deleteLlmSecret(profile.id);
+    await audit(actor, 'agent.key_profile.save', profile.id, 'ok', { ...meta, fingerprint: profile.fingerprint });
+    return keysView();
+  }
+  async function removeProfile(actor, id, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor); llmProfiles.assertProfileId(id);
+    const policy = await loadPolicy(); checkKeyRevision(policy, body);
+    if (!llmProfiles.profiles(policy).some(p => p.id === id)) throw httpError(404, 'key profile not found');
+    if (Object.values(llmProfiles.routes(policy)).includes(id)) throw httpError(409, 'unassign this key before deleting it');
+    await runtime.deleteLlmSecret(id);
+    await patchKeyPolicy(actor, policy, id === 'legacy' ? { llm_key_fingerprint: null } : { llm_profiles: (policy.llm_profiles || []).filter(p => p.id !== id) });
+    await audit(actor, 'agent.key_profile.delete', id, 'ok', {});
+    return keysView();
+  }
+  async function putRoutes(actor, body) {
+    need(actor, PERM_ADMIN); requireStepUp(actor);
+    const policy = await loadPolicy(); checkKeyRevision(policy, body);
+    const routes = llmProfiles.validateRoutes(body.routes, policy);
+    for (const id of new Set(Object.values(routes).filter(Boolean))) {
+      const meta = llmProfiles.profiles(policy).find(p => p.id === id);
+      llmProfiles.validateProfile(meta, settings.allowedHosts, llmProfiles.approvedCustomEndpoints(policy, settings.customEndpoints));
+      if (meta.authMode === 'none') continue;
+      const secret = await runtime.llmSecretPresent(id);
+      if (!secret.present || secret.fingerprint !== meta.fingerprint) throw httpError(409, 'selected key credential is missing or changed');
+    }
+    await patchKeyPolicy(actor, policy, { llm_routes: routes });
+    await audit(actor, 'agent.model_routes.update', 'agent_policy', 'ok', { routes });
+    return keysView();
+  }
   async function keysView() {
-    const policy = publicPolicy(await loadPolicy());
-    let secret = { present: false };
-    try { secret = await runtime.llmSecretPresent(); } catch { secret = { present: false, error: 'unreachable' }; }
+    const raw = await loadPolicy();
+    const policy = publicPolicy(raw);
+    const profiles = await Promise.all(llmProfiles.profiles(raw).map(async p => {
+      if (p.authMode === 'none') {
+        let configured = true;
+        try { llmProfiles.validateProfile(p, settings.allowedHosts, llmProfiles.approvedCustomEndpoints(raw, settings.customEndpoints)); } catch { configured = false; }
+        return { ...p, secretPresent: false, configured, state: configured ? 'no-auth' : 'endpoint-not-approved', roles: Object.entries(llmProfiles.routes(raw)).filter(([, id]) => id === p.id).map(([role]) => role) };
+      }
+      let s;
+      try { s = await runtime.llmSecretPresent(p.id); } catch { s = { present: false, error: 'unreachable' }; }
+      let approved = true;
+      try { llmProfiles.validateProfile(p, settings.allowedHosts, llmProfiles.approvedCustomEndpoints(raw, settings.customEndpoints)); } catch { approved = false; }
+      const configured = Boolean(approved && p.fingerprint && s.present && s.fingerprint === p.fingerprint);
+      return { ...p, secretPresent: Boolean(s.present), configured, state: s.error ? 'unavailable' : configured ? 'configured' : !approved && p.model ? 'endpoint-not-approved' : p.fingerprint ? 'credential-mismatch' : 'key-missing', roles: Object.entries(llmProfiles.routes(raw)).filter(([, id]) => id === p.id).map(([role]) => role) };
+    }));
+    const primary = profiles.find(p => p.id === llmProfiles.routes(raw).primary);
     return {
-      configured: Boolean(policy.llm.keyFingerprint && secret.present),
-      state: policy.llm.keyFingerprint && secret.present ? 'configured' : STATE_LLM_KEY_MISSING,
-      label: policy.llm.keyFingerprint && secret.present ? null : LLM_KEY_MISSING_LABEL,
+      configured: primary?.configured || false,
+      state: primary?.configured ? 'configured' : STATE_LLM_KEY_MISSING,
+      label: primary?.configured ? null : LLM_KEY_MISSING_LABEL,
       fingerprint: policy.llm.keyFingerprint,
-      secretPresent: Boolean(secret.present),
+      secretPresent: primary?.secretPresent || false,
       provider: policy.llm.provider,
       updatedAt: policy.llm.updatedAt,
       updatedBy: policy.llm.updatedBy,
+      profiles, routes: llmProfiles.routes(raw), revision: Number(raw.llm_revision || 0),
     };
   }
 
@@ -1029,8 +1239,7 @@ function createAgentApi({
     const rows = await restRequest('agent_proposal', { query: `select=id,user_id,change_request_id,status&id=eq.${id}` });
     const proposal = Array.isArray(rows) ? rows[0] : null;
     if (!proposal?.change_request_id) throw httpError(409, 'proposal has no change request to approve');
-    // The existing change-control approval enforces the two-person rule
-    // (creator != approver), console.git.change and AAL2.
+    // Explicit approval retains console.git.change and AAL2; the requester may approve.
     const result = await approveGovernedChange(actor, proposal.change_request_id, body);
     await restRequest('agent_proposal', { method: 'PATCH', query: `id=eq.${id}`, body: { status: result.merged ? 'merged' : proposal.status, updated_at: new Date(now()).toISOString() }, prefer: 'return=minimal' });
     await audit(actor, 'agent.proposal.approve', proposal.change_request_id, 'ok', { proposalId: id, merged: Boolean(result.merged) });
@@ -1107,12 +1316,16 @@ function createAgentApi({
     const policy = await loadPolicy();
     const pub = publicPolicy(policy);
     const settle = (promise, fallback) => promise.catch((error) => ({ ...fallback, error: error?.msg || 'unreachable' }));
-    const [mcp, system, list] = await Promise.all([
+    const [mcp, system, list, upstream] = await Promise.all([
       settle(runtime.mcpStatus(), { state: 'unknown' }),
       settle(runtime.detail(SYSTEM_HASH), { state: 'unknown' }),
       runtime.list().catch(() => null),
+      upstreamVersions.read(),
     ]);
     const users = Array.isArray(list) ? list.filter((r) => r.hash !== SYSTEM_HASH) : [];
+    const userDetails = await Promise.all(users.map((r) => settle(runtime.detail(r.hash), { name: r.name, state: 'unknown', image: r.image || null })));
+    const releases = [system, ...userDetails].map((r) => runtimeRelease(r, releasePin));
+    const currentVersions = [...new Set(releases.filter((r) => r.evidence === 'ready-pod-image-digest').map((r) => r.version))];
     const gatewayImage = settings.image || agentOpenClaw.OPENCLAW_IMAGE_DEFAULT;
     return {
       checkedAt: new Date(now()).toISOString(),
@@ -1120,7 +1333,15 @@ function createAgentApi({
       namespace: settings.namespace,
       state: llmState(policy),
       backend: { version: env.APP_VERSION || null, image: env.RCC_BACKEND_IMAGE || null },
-      openclaw: { image: gatewayImage, digest: (/@(sha256:[0-9a-f]{64})$/.exec(gatewayImage) || [])[1] || null, controlUi: false, terminal: false, plugins: false },
+      r2d2: { name: 'R2D2(22)', packageVersion: r2d2Build?.packageVersion || null, build: r2d2Build?.id || null,
+        builtAt: r2d2Build?.builtAt || null, sourceCommit: r2d2Build?.sourceCommit || null,
+        sourceDigest: r2d2Build?.sourceDigest || null, modified: r2d2Build?.modified ?? null },
+      upstream,
+      openclaw: { image: releasePin.approved.image, digest: (/@(sha256:[0-9a-f]{64})$/.exec(releasePin.approved.image) || [])[1] || null,
+        configuredImage: gatewayImage, configuredVersion: releaseForImage(gatewayImage, releasePin)?.version || null, configuredMatchesApproved: gatewayImage === releasePin.approved.image,
+        approvedVersion: releasePin.approved.version, sourceCommit: releasePin.approved.sourceCommit,
+        currentVersions, runtimes: releases, controlUi: typeof system.config?.gateway?.controlUi?.enabled === 'boolean' ? system.config.gateway.controlUi.enabled : null,
+        terminal: false, plugins: true },
       mcp: { name: mcp.name || 'rcc-ops-mcp', state: mcp.state, ready: mcp.ready ?? null, replicas: mcp.replicas ?? null, image: mcp.image || null, error: mcp.error || null },
       system: { name: runtimeName(SYSTEM_HASH), enabled: pub.system.enabled, state: system.state, ready: system.ready ?? null, image: system.image || null, error: system.error || null },
       gateways: users.length === 0 && !list ? null : { total: users.length, running: users.filter((r) => r.replicas > 0 && r.ready > 0).length, stopped: users.filter((r) => r.replicas === 0).length },
@@ -1396,6 +1617,16 @@ function createAgentApi({
     res.end(JSON.stringify({ gateway, path: ticket.path, expiresAt: ticket.expiresAt, runtime: runtimeName(rt.hash), scopes: CONSOLE_SCOPES[gateway], version: agentOpenClaw.OPENCLAW_VERSION }));
   }
 
+  async function consoleResources(actor, url) {
+    need(actor, PERM_ADMIN); // same read permission as the native console
+    const gateway = url.searchParams.get('gateway');
+    if (!['system', 'me'].includes(gateway)) throw httpError(400, 'gateway must be system or me');
+    if (gateway === 'me') need(actor, PERM_USE);
+    const hash = gateway === 'system' ? SYSTEM_HASH : userHash(actor.sub);
+    // Never accept a user/hash/namespace/Pod selector from the browser.
+    return { ...(await runtime.resources(hash)), gateway };
+  }
+
   /** WebSocket upgrades from server.on('upgrade'). false = not an agent console path. */
   function handleUpgrade(req, socket, head) {
     if (!parseConsolePath(req.url)) return false;
@@ -1406,13 +1637,20 @@ function createAgentApi({
   async function handle(req, res) {
     const url = new URL(req.url, 'http://backend.local');
     const p = url.pathname;
-    if (p !== ROUTE_PREFIX && !p.startsWith(`${ROUTE_PREFIX}/`)) return false;
+    if (p !== '/api/os-shell/commands' && p !== '/api/os-shell/requests' && p !== ROUTE_PREFIX && !p.startsWith(`${ROUTE_PREFIX}/`)) return false;
     const m = req.method;
     // Proxied Control UI requests authenticate with the console cookie ticket
     // (the iframe cannot send the RCC Bearer token).
     if (parseConsolePath(req.url)) return consoleProxy.handleHttp(req, res);
     try {
       const actor = await verifyAuthed(req);
+      if(p==='/api/os-shell/commands'||p==='/api/os-shell/requests'){
+        const context=shellContext(actor,req,null);
+        if(p==='/api/os-shell/requests'&&m==='GET')return send(res,200,await shell.inspect(context,url.searchParams.get('requestId'))),true;
+        if(p==='/api/os-shell/commands'&&m==='GET')return send(res,200,await shell.catalog(context)),true;
+        if(p==='/api/os-shell/commands'&&m==='POST')return send(res,200,await shell.execute(context,await readJson(req))),true;
+        return send(res,405,{error:'method not allowed'}),true;
+      }
       if (p === `${ROUTE_PREFIX}/health` && m === 'GET') {
         const result = await health(actor);
         return send(res, result.status === 'unavailable' ? 503 : 200, result), true;
@@ -1422,6 +1660,7 @@ function createAgentApi({
       // 301 for the bare /console URL (to an http://…:8080 origin), so it must not be reused.
       if ((p === `${ROUTE_PREFIX}/console` || p === `${ROUTE_PREFIX}/console/info`) && m === 'GET') return send(res, 200, await consoleInfo(actor)), true;
       if (p === `${ROUTE_PREFIX}/console/session` && m === 'POST') return (await consoleSession(req, res, actor)), true;
+      if (p === `${ROUTE_PREFIX}/console/resources` && m === 'GET') return send(res, 200, await consoleResources(actor, url)), true;
       if (p === `${ROUTE_PREFIX}/console/coverage` && m === 'GET') {
         need(actor, PERM_ADMIN);
         // rules/sensitiveKey/methodReasons: the native RCC OpenClaw pages classify every config key
@@ -1463,12 +1702,18 @@ function createAgentApi({
       if (p === `${ROUTE_PREFIX}/config` && m === 'PUT') return send(res, 200, await putConfig(actor, await readJson(req))), true;
       if (p === `${ROUTE_PREFIX}/models` && m === 'GET') {
         need(actor, PERM_ADMIN);
-        return send(res, 200, { presets: LLM_PROVIDER_PRESETS, current: publicPolicy(await loadPolicy()).llm, allowedHosts: settings.allowedHosts }), true;
+        const policy = await loadPolicy();
+        return send(res, 200, { presets: LLM_PROVIDER_PRESETS, profilePresets: { ...Object.fromEntries(Object.entries(LLM_PROVIDER_PRESETS).map(([id, v]) => [id, { ...v, provider: id, kind: 'language', model: '' }])), ...llmProfiles.EXTRA_PRESETS }, current: publicPolicy(policy).llm, allowedHosts: settings.allowedHosts, customEndpoints: llmProfiles.approvedCustomEndpoints(policy, settings.customEndpoints), customRegistration: 'admin-direct' }), true;
       }
-      if (p === `${ROUTE_PREFIX}/models` && m === 'PUT') return send(res, 200, await putModels(actor, await readJson(req))), true;
+      if (p === `${ROUTE_PREFIX}/models` && m === 'PUT') { const body = await readJson(req); return send(res, 200, await keyWrite(() => putModels(actor, body))), true; }
+      if (p === `${ROUTE_PREFIX}/keys/profiles` && m === 'POST') { const body = await readJson(req); return send(res, 201, await keyWrite(() => putProfile(actor, null, body))), true; }
+      const keyProfilePath = p.match(/^\/api\/agent\/keys\/profiles\/(legacy|[0-9a-f-]{36})$/);
+      if (keyProfilePath && m === 'PUT') { const body = await readJson(req); return send(res, 200, await keyWrite(() => putProfile(actor, keyProfilePath[1], body))), true; }
+      if (keyProfilePath && m === 'DELETE') { const body = await readJson(req); return send(res, 200, await keyWrite(() => removeProfile(actor, keyProfilePath[1], body))), true; }
+      if (p === `${ROUTE_PREFIX}/keys/routes` && m === 'PUT') { const body = await readJson(req); return send(res, 200, await keyWrite(() => putRoutes(actor, body))), true; }
       if (p === `${ROUTE_PREFIX}/keys` && m === 'GET') { need(actor, PERM_ADMIN); return send(res, 200, await keysView()), true; }
-      if (p === `${ROUTE_PREFIX}/keys` && m === 'PUT') return send(res, 200, await putKey(actor, await readJson(req))), true;
-      if (p === `${ROUTE_PREFIX}/keys` && m === 'DELETE') return send(res, 200, await deleteKey(actor)), true;
+      if (p === `${ROUTE_PREFIX}/keys` && m === 'PUT') { const body = await readJson(req); return send(res, 200, await keyWrite(() => putKey(actor, body))), true; }
+      if (p === `${ROUTE_PREFIX}/keys` && m === 'DELETE') return send(res, 200, await keyWrite(() => deleteKey(actor))), true;
       if (p === `${ROUTE_PREFIX}/tools` && m === 'GET') { need(actor, PERM_USE); return send(res, 200, toolsView(publicPolicy(await loadPolicy()))), true; }
       if (p === `${ROUTE_PREFIX}/tools` && m === 'PUT') return send(res, 200, await putTools(actor, await readJson(req))), true;
       if (p === `${ROUTE_PREFIX}/sessions` && m === 'GET') return send(res, 200, await listSessions(actor, url)), true;
@@ -1512,7 +1757,10 @@ function createAgentApi({
     } catch (error) {
       if (res.headersSent) { res.end(); return true; }
       const body = { error: error?.msg || 'agent request failed' };
+      if (error?.reason === 'mfa-required') body.reason = 'mfa-required';
       if (error?.state) body.state = error.state;
+      if(error?.requestId)body.requestId=error.requestId;
+      if(error?.sideEffect)body.sideEffect=error.sideEffect;
       return send(res, authErrorStatus(error), body), true;
     }
   }
@@ -1528,7 +1776,9 @@ function createAgentApi({
       if (!item.hash || item.replicas === 0 || turns.has(item.hash)) continue;
       if (item.hash === SYSTEM_HASH) continue; // always-on system agent: controlled by the scheduler
       const row = byHash.get(item.hash);
-      const last = Date.parse(row?.last_active_at || row?.last_started_at || item.createdAt || 0) || 0;
+      // A new start must not be reaped based on an older last_active_at while
+      // its offline native configuration / gateway boot is still in progress.
+      const last = Math.max(...[row?.last_active_at, row?.last_started_at, item.createdAt].map((at) => Date.parse(at || '') || 0));
       if (last > cutoff) continue;
       await runtime.scale(item.hash, 0);
       if (row) await upsertRuntimeRow(row.user_id, item.hash, { state: 'stopped', last_stopped_at: new Date(now()).toISOString() });

@@ -23,6 +23,7 @@ type FSUsage struct {
 // Collector reads a bounded host snapshot. All external dependencies are
 // injectable so the whole collection path is unit-testable off-Linux.
 type Collector struct {
+	K3sEnabled      bool
 	ProcRoot        string
 	EtcRoot         string
 	ControlCenterID string
@@ -154,6 +155,8 @@ func (c *Collector) Collect(ctx context.Context) snapshot.Snapshot {
 	sort.Strings(keys)
 	snap.Operations = snapshot.Operations{
 		Enabled:               c.OperationsEnabled,
+		K3sEnabled:            c.OperationsEnabled && c.K3sEnabled,
+		K3sConfigDigest:       k3sDigest(c.EtcRoot),
 		RestartAllowlist:      c.RestartAllowlist,
 		PackagesEnabled:       c.PackagesEnabled,
 		PackageAllowlist:      c.PackageAllowlist,

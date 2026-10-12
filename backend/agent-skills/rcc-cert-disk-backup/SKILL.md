@@ -1,7 +1,7 @@
 ---
 name: rcc-cert-disk-backup
-description: 인증서(TLS)·디스크(PVC)·백업/복구 증거 점검. 만료, 용량, 백업 공백 질문에 사용한다.
-version: "1.0.0"
+description: Ingress·도메인·HTTPS 인증서 계획 및 검증, 디스크·백업 증거 점검. 라우팅 설정, 인증서 만료, 용량 질문에 사용한다.
+version: "1.1.0"
 ---
 
 # 인증서 · 디스크 · 백업 점검
@@ -9,7 +9,18 @@ version: "1.0.0"
 ## 인증서
 - RCC Ingress `polyon-rcc/polyon-rcc`는 traefik `certresolver: letsencrypt`로 TLS를 받는다(cert-manager Certificate 리소스 없음).
 - `describe_resource`(Ingress)로 TLS 설정을 확인하고, traefik 관련 Warning 이벤트(ACME 실패)를 `list_events`로 본다.
-- 만료일 자체는 도구로 직접 읽을 수 없다. 확인하지 못했다고 밝히고, 브라우저/`openssl s_client` 확인을 운영자에게 안내한다.
+- `domain_status`로 A/AAAA/CNAME을 관찰한다. 이 도구는 DNS 레코드를 변경하지 않는다.
+- `ingress_verify`에 namespace/name을 주면 기존 Ingress의 공개 IPv4 HTTPS 루트와 신뢰 인증서·만료일을 확인한다. 사설 주소·리다이렉트는 따라가지 않는다. 업무 기능의 정상 동작까지 확인한 것으로 과장하지 않는다.
+- 새 라우팅은 `ingress_plan`으로 기존 service/port/class를 검증한다. CC1 인증서는 `tlsResolver: letsencrypt`를 우선 사용한다. 이 옵션은 기존 Traefik resolver 설정을 확인하며 새 인증서 발급 시스템을 설치하지 않는다.
+- 계획의 manifest만 `propose_change`에 전달한다. 생성자는 자신의 변경을 승인할 수 없다. 병합 후 polyon-network-reconciler가 승인된 Ingress/Certificate만 적용하고 실제 spec을 재조회한다. 적용 상태, DNS 라우팅, 인증서 발급, HTTPS 검증은 각각 구분한다.
+- DNS 쓰기 도구는 아직 없다. 관리 서버·영역·권한이 확정되지 않으면 자동 연결을 약속하지 않는다.
+- `certificate_plan`은 cert-manager API와 Ready namespaced Issuer가 있을 때만 사용한다. CC1에 현재 없는 것을 설치됐다고 가정하지 않는다.
+
+## k3s 설정
+- `node_config_status`로 controlCenterId/hostId의 등록·최신 snapshot·k3sEnabled·설정 digest를 확인한다. 파일 내용·키를 읽지 않는다.
+- `k3s_config_plan`은 tlsSans, maxPods, podPidsLimit만 받는다. 설정 경로나 임의 플래그·명령은 받지 않는다.
+- `node_config_request`는 최신 digest와 계획 content를 고정한 유지보수 요청이다. 실행이 아니다. 호스트 실행 권한, 추가 인증, 정책·유지보수 창·별도 승인자가 필요하다. 비활성이면 이를 그대로 보고한다.
+- 실제 실행은 관리 drop-in만 백업·적용하고 k3s 재기동 뒤 service active/Node Ready를 확인한다. 실패 시 복구하며, 중간의 사람 편집은 덮어쓰지 않는다. Node Ready만으로 모든 업무 서비스 정상 판정을 내리지 않는다.
 
 ## 디스크(PVC)
 - 주요 PVC: `polyon-rcc-data/polyon-supabase-postgres-data`(20Gi), `polyon-supabase-storage-data`(50Gi), `polyon-rcc-change/polyon-gitea-data`(10Gi), `polyon-gitea-postgres-data`(8Gi).

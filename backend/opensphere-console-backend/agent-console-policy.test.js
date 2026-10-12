@@ -17,6 +17,17 @@ const BASE = () => buildOpenClawConfig({
 });
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
+test('engine migration records are read-only to users and preserved by startup merge', () => {
+  assert.equal(policy.isEditablePath('meta.migrations.webhookListeners'), false);
+  assert.equal(policy.isEditablePath('meta.lastTouchedVersion'), false);
+  assert.equal(policy.isEditablePath('storage.locations.custom.provider'), false);
+  const base = BASE();
+  const previous = { ...clone(base), meta: { lastTouchedVersion: '2026.9.8', migrations: { webhookListeners: { completed: true } } } };
+  const merged = policy.enforceConfig(previous, base, policy.CONFIG_RULES);
+  assert.deepEqual(merged.meta.migrations, previous.meta.migrations);
+  assert.equal(merged.meta.lastTouchedVersion, previous.meta.lastTouchedVersion);
+});
+
 test('method policy: settings reads/writes and plugin/skill lifecycle pass; plugin credentials, update, channels, exec approvals, terminal, secrets, pairing, unknown are rejected', () => {
   for (const m of ['connect', 'config.get', 'config.schema', 'agents.list', 'agents.files.get', 'skills.status', 'models.list', 'chat.send', 'config.set', 'config.patch', 'agents.update', 'update.status',
     'exec.approval.list', 'plugin.approval.list', 'openclaw.approval.list', 'approval.history',
@@ -101,7 +112,7 @@ test('class B: models on the RCC provider + allowlist (mirrored), MCP approved i
   assert.deepEqual(okModel.mirror, ['llm']);
   assert.match(v({ agents: { defaults: { model: { primary: 'openai/gpt-5' } } } }).message, /정책 검사\(B\).*rcc\//);
   assert.match(v({ agents: { defaults: { model: { primary: 'rcc/other' } } } }, { ...context, allowedModels: ['grok'] }).message, /허용 목록/);
-  assert.equal(v({ agents: { defaults: { utilityModel: 'rcc/grok-mini' } } }).ok, true);
+  assert.equal(v({ agents: { defaults: { utilityModel: 'rcc/grok-mini' } } }).ok, false, 'utility key selection is owned by the purpose routing page');
   assert.equal(v({ agents: { defaults: { utilityModel: 'anthropic/claude' } } }).ok, false);
   assert.deepEqual(v({ models: { providers: { rcc: { models: [{ id: 'grok' }, { id: 'grok-2', name: 'Grok 2' }] } } } }).mirror, ['catalog']);
   assert.equal(v({ models: { providers: { rcc: { baseUrl: 'https://evil' } } } }).ok, false);

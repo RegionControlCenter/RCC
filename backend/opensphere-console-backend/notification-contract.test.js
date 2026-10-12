@@ -56,7 +56,7 @@ test('external channel changes offer in-session MFA step-up instead of weakening
   assert.match(page, /내 정보 → 보안/);
   assert.match(auth, /async stepUpWithTotp\(code: string\)/);
   assert.match(auth, /item\.factor_type === 'totp' && item\.status === 'verified'/);
-  assert.match(auth, /this\.challengeAndVerify\(factor\.id, code, this\.accessToken\)/);
+  assert.match(auth, /this\.challengeAndVerify\(factor\.id, code, token\)/);
 });
 
 test('profile distinguishes a registered TOTP factor from current session assurance', () => {

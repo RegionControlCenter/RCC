@@ -61,13 +61,16 @@ const PAGES = Object.freeze([
 // RCC console (editable | locked | broken), for the coverage table.
 const R = (path, cls, page, why, extra = {}) => Object.freeze({ path, cls, page, why, ...extra });
 const FS = '파일시스템 경로·작업 공간은 RCC가 관리(PVC)';
-const TOOLS = '도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·2인 승인)';
+const TOOLS = '도구 표면은 RCC 허용 목록 + 거부 목록이 단일 소유(직접 클러스터 쓰기·exec 차단, 변경은 propose_change PR·권한 있는 사용자 승인)';
 const MODEL = 'RCC 제공자(rcc/*) 모델만, 허용 목록 검사';
 const EGRESS = '외부 제공자 = egress: AGENT_CONSOLE_EGRESS_PROVIDERS 허용 목록만, 키는 SecretRef';
 
 const RULES = Object.freeze([
+  R('$schema', 'C', 'advanced', '설정 스키마 참조는 엔진 메타데이터: 사용자 편집 금지', { engineOwned: true }),
+  R('storage', 'C', 'advanced', '저장소·암호화·외부 공급자 연결은 RCC가 관리: 업스트림 추가로 자동 개방하지 않음'),
   // ── 고급(advanced) / top level ─────────────────────────────────────────
-  R('meta', 'A', 'advanced', '게이트웨이가 저장할 때 자동 기록하는 버전 메타데이터', { prev: 'editable' }),
+  R('meta', 'C', 'advanced', '게이트웨이가 자동 기록하는 버전·이행 메타데이터: 사용자 편집 금지, 엔진 기록 보존', { prev: 'editable', engineOwned: true }),
+  R('meta.migrations', 'C', 'advanced', '엔진 소유 상태 이행 기록: 사용자 편집 금지, 엔진이 기록한 값은 재시작 시 보존', { engineOwned: true }),
   R('env', 'C', 'advanced', '환경 변수·셸 env = 비밀값 주입·명령 실행 경로', { prev: 'locked' }),
   R('wizard', 'C', 'advanced', '설정 마법사 상태는 RCC 프로비저닝이 소유', { prev: 'locked' }),
   R('diagnostics', 'A', 'advanced', '진단 플래그·캐시 추적(게이트웨이 내부)', { prev: 'locked' }),
@@ -107,7 +110,8 @@ const RULES = Object.freeze([
   R('agents.ownership', 'C', 'agents', '에이전트 소유권 = 사용자 접근 제어(RCC RBAC)', { prev: 'editable' }),
   R('agents.defaults', 'A', 'ai-agents', '전체 에이전트 기본 동작(생각 수준·타임아웃·압축·컨텍스트·스트리밍 등)', { prev: 'editable' }),
   R('agents.defaults.model', 'B', 'ai-agents', `기본/대체 모델 → agent_policy(LLM 페이지)와 동기화, ${MODEL}`, { prev: 'locked', check: 'models', mirror: 'llm' }),
-  ...['utilityModel', 'decisionModel', 'imageModel', 'mediaModels', 'voiceModel', 'pdfModel', 'models', 'modelPolicy'].map((k) => R(`agents.defaults.${k}`, 'B', 'ai-agents', `보조 모델: ${MODEL}`, { prev: 'locked', check: 'models' })),
+  R('agents.defaults.utilityModel', 'C', 'ai-agents', '보조 모델은 RCC LLM · API 키의 용도별 연결에서 관리', { prev: 'locked' }),
+  ...['decisionModel', 'imageModel', 'mediaModels', 'voiceModel', 'pdfModel', 'models', 'modelPolicy'].map((k) => R(`agents.defaults.${k}`, 'B', 'ai-agents', `보조 모델: ${MODEL}`, { prev: 'locked', check: 'models' })),
   R('agents.defaults.params', 'A', 'ai-agents', '모델 파라미터(temperature 등)', { prev: 'editable' }),
   R('agents.defaults.workspace', 'C', 'ai-agents', FS, { prev: 'locked' }),
   R('agents.defaults.cwd', 'C', 'ai-agents', FS, { prev: 'editable' }),
@@ -125,6 +129,7 @@ const RULES = Object.freeze([
   R('agents.defaults.cliBackends', 'C', 'ai-agents', 'CLI 백엔드 = 외부 프로세스 실행', { prev: 'locked' }),
   R('agents.defaults.tools', 'C', 'ai-agents', TOOLS, { prev: 'locked' }),
   R('agents.defaults.experimental', 'A', 'labs', '실험 기능(결정 도우미 등)', { prev: 'editable' }),
+  R('agents.entries.rcc-coding.model', 'C', 'agents', '코딩 모델은 RCC LLM · API 키의 코딩 용도로 연결', { prev: 'locked' }),
   ...['entries.*', 'list.*'].flatMap((e) => [
     R(`agents.${e}.id`, 'C', 'agents', '에이전트 ID·추가/삭제는 RCC가 관리', { prev: 'locked' }),
     R(`agents.${e}.default`, 'C', 'agents', '기본 에이전트 지정은 RCC가 관리', { prev: 'editable' }),
@@ -142,7 +147,7 @@ const RULES = Object.freeze([
   ]),
 
   // ── 모델 ─────────────────────────────────────────────────────────────────
-  R('models', 'C', 'model-providers', 'RCC 단일 제공자(rcc): 제공자·Base URL·키는 RCC LLM · API 키 페이지(허용 호스트 + K8s Secret)', { prev: 'locked' }),
+  R('models', 'C', 'model-providers', 'RCC 용도별 제공자: 제공자·Base URL·여러 키는 RCC LLM · API 키 페이지(허용 호스트 + K8s Secret)', { prev: 'locked' }),
   R('models.providers.rcc.models', 'B', 'model-providers', `RCC 제공자 모델 목록(id·name) → agent_policy.llm_catalog 동기화, ${MODEL}`, { prev: 'locked', check: 'models', mirror: 'catalog' }),
 
   // ── 검색 / 미디어 / 링크 (tools.*) ───────────────────────────────────────
@@ -157,7 +162,7 @@ const RULES = Object.freeze([
   R('tools.codeMode', 'C', 'labs', '코드 실행 런타임(Node/QuickJS)', { prev: 'locked' }),
   R('tools.exec', 'C', 'ai-agents', '셸 실행(exec) — 영구 차단', { prev: 'locked' }),
   R('tools.elevated', 'C', 'ai-agents', '권한 상승 실행 — 영구 차단', { prev: 'locked' }),
-  R('tools.github', 'C', 'ai-agents', 'GitHub 직접 쓰기 = PR·2인 승인 우회', { prev: 'locked' }),
+  R('tools.github', 'C', 'ai-agents', 'GitHub 직접 쓰기 = PR·권한 있는 사용자 승인 우회', { prev: 'locked' }),
   R('tools.message', 'C', 'ai-agents', '외부 메시지 전송', { prev: 'locked' }),
 
   // ── 보안 / 승인 ─────────────────────────────────────────────────────────
@@ -297,7 +302,7 @@ function classify(p) {
 /** Serializable rules for the start-up merge: [pattern, persisted?]. Mirrored B keys are regenerated from agent_policy. */
 function mergeRules() {
   return {
-    rules: RULES.map((r) => [r.path, r.cls !== 'C' && !r.mirror]),
+    rules: RULES.map((r) => [r.path, r.engineOwned === true || (r.cls !== 'C' && !r.mirror)]),
     sensitiveKey: SENSITIVE_KEY,
   };
 }

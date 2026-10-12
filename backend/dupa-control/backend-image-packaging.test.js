@@ -59,7 +59,7 @@ const required = localRequireGraph(entrypoint);
 const copied = copiedPaths();
 
 test('every module the backend requires at runtime is copied into the image', () => {
-  const missing = required.filter((rel) => !copied.has(rel));
+  const missing = required.filter((rel) => ![...copied].some(source=>source===rel||(fs.statSync(path.join(backendRoot,source)).isDirectory()&&rel.startsWith(source.replace(/\/$/,'')+'/'))));
   assert.deepEqual(
     missing,
     [],

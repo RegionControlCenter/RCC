@@ -6,6 +6,7 @@
 /tmp
 /out-tsc
 /bazel-out
+/.artifacts
 
 # subShell signing key material must never be committed
 *.p256.pem

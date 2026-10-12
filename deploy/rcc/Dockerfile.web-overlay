@@ -1,3 +1,5 @@
-ARG BASE_IMAGE=docker.io/library/polyon-rcc-web:cc1-global-logout-20261004
+# Preserve the deployed runtime and signed CLI assets; replace only compiled UI.
+ARG BASE_IMAGE=polyon-rcc-web:80a2001-continuity-20261009
 FROM ${BASE_IMAGE}
-COPY --chown=101:101 dist/opensphere-console/browser/ /usr/share/nginx/html/
+COPY --chown=nginx:nginx dist/opensphere-console/browser/ /usr/share/nginx/html/
+RUN chmod -R a+rX /usr/share/nginx/html

@@ -37,7 +37,7 @@ const ADMIN_AAL1 = { ...ADMIN, assurance: 'aal1' };
 
 /** Tiny in-memory PostgREST: eq filters, select projection, upsert. */
 function fakeRest() {
-  const tables = { agent_policy: [{ id: 1, enabled: true, default_retention_days: 30, max_retention_days: 90, idle_minutes: 30 }] };
+  const tables = { agent_policy: [{ id: 1, enabled: true, default_retention_days: 30, max_retention_days: 90, idle_minutes: 30, llm_revision: 0 }] };
   const calls = [];
   const parse = (query = '') => {
     const params = new URLSearchParams(query);
@@ -53,6 +53,13 @@ function fakeRest() {
   const match = (row, filters) => filters.every(([k, v, not]) => not ? String(row[k]) !== v : String(row[k]) === v);
   async function restRequest(table, { method = 'GET', query = '', body } = {}) {
     calls.push({ table, method, query, body });
+    if(table==='rpc/os_shell_claim'){
+      const rows=tables.os_shell_request||=([]);const r=rows.find(x=>x.user_id===body.p_user&&x.request_id===body.p_request);
+      if(r)return r.digest!==body.p_digest?{state:'conflict'}:r.state==='recorded'?{state:'recorded',result:r.result}:{state:'unknown'};
+      rows.push({user_id:body.p_user,request_id:body.p_request,digest:body.p_digest,command:body.p_command,state:'running'});return {state:'claimed'};
+    }
+    if(table==='rpc/os_shell_finish'){const r=tables.os_shell_request.find(x=>x.user_id===body.p_user&&x.request_id===body.p_request);if(!r||r.digest!==body.p_digest||r.state!=='running')return false;r.state='recorded';r.result=body.p_result;return true;}
+    if(table==='rpc/os_shell_unknown'){const r=tables.os_shell_request.find(x=>x.user_id===body.p_user&&x.request_id===body.p_request);if(r)r.state='unknown';return null;}
     if (table === 'rpc/agent_finish_turn') {
       const t=tables.agent_turn?.find(t=>t.id===body.p_request&&t.user_id===body.p_user&&t.owner_id===body.p_owner&&t.status==='running');
       if(!t)return false;
@@ -128,9 +135,10 @@ function fakeRuntime() {
     async scale(hash, replicas) { state.scaled.push([hash, replicas]); return { hash, replicas }; },
     async remove(hash) { return { removed: hash }; },
     async list() { return []; },
-    async writeLlmSecret(key) { state.secret = key; },
-    async deleteLlmSecret() { state.secret = null; },
-    async llmSecretPresent() { return { present: Boolean(state.secret) }; },
+    async writeLlmSecret(key, meta = {}) { state.credentials ||= {}; state.credentials[meta.id || 'legacy'] = { key, ...meta }; if (!meta.id || meta.id === 'legacy') state.secret = key; },
+    async deleteLlmSecret(id = 'legacy') { if (state.credentials) delete state.credentials[id]; if (id === 'legacy') state.secret = null; },
+    async llmSecretPresent(id = 'legacy') { const c = state.credentials?.[id]; return { present: Boolean(c?.key), fingerprint: c?.fingerprint }; },
+    async withLlmCredential(profile, consume) { if(profile.authMode==='none')return consume(null);const c = state.credentials?.[profile.id]; if (!c || c.fingerprint !== profile.fingerprint) throw {code:503,msg:'credential unavailable'}; return consume(c.key); },
     serviceUrl(hash) { return `http://oc-${hash}.polyon-rcc-agent.svc.cluster.local:18789`; },
   };
 }
@@ -140,10 +148,11 @@ function sseBody(events) {
   return Readable.from([Buffer.from(text)]);
 }
 
-function setup({ sharedRest, gatewayEvents, onGateway, governed, logAudit, env: extraEnv = {} } = {}) {
+function setup({ sharedRest, gatewayEvents, onGateway, onCoding, governed, logAudit, shellReadImpl, now, env: extraEnv = {} } = {}) {
   const rest = sharedRest || fakeRest();
   const runtime = fakeRuntime();
   const gatewayCalls = [];
+  const codingCalls = [];
   const api = createAgentApi({
     verifyAuthed: async (req) => {
       const actor = req.actor;
@@ -159,12 +168,15 @@ function setup({ sharedRest, gatewayEvents, onGateway, governed, logAudit, env: 
       return Buffer.concat(chunks);
     },
     runtime,
+    ...(now ? { now } : {}),
+    ...(shellReadImpl?{shellReadImpl}:{}),
     deleteNativeSessionImpl: async () => ({ deleted: true }),
+    runNativeCodingTaskImpl: async details => { codingCalls.push(details); return onCoding ? onCoding(details) : { output: 'const reviewed = true;', usage: { input_tokens: 2, output_tokens: 3 } }; },
     governedChange: governed || (async () => ({ requestId: randomUUID(), pullRequest: { number: 12, url: 'https://gitea.example/polyon/cc1-config/pulls/12' } })),
     approveGovernedChange: async () => ({ merged: false }),
     fetchImpl: async (url, init) => {
       gatewayCalls.push({ url, init });
-      if (onGateway) await onGateway(url, init);
+      if (onGateway) { const custom = await onGateway(url, init); if (custom) return custom; }
       return { ok: true, status: 200, body: sseBody(gatewayEvents || [
         { type: 'response.output_text.delta', delta: '안녕하세요' },
         { type: 'response.completed', response: { usage: { input_tokens: 5, output_tokens: 3, total_tokens: 8 } } },
@@ -179,8 +191,31 @@ function setup({ sharedRest, gatewayEvents, onGateway, governed, logAudit, env: 
     },
     log: () => {},
   });
-  return { api, rest, runtime, gatewayCalls };
+  return { api, rest, runtime, gatewayCalls, codingCalls };
 }
+
+test('idle reaper preserves a newly started gateway despite old activity', async () => {
+  const at = Date.parse('2026-10-12T07:00:00Z');
+  const { api, rest, runtime } = setup({ now: () => at });
+  const hash = userHash(ALICE.sub);
+  rest.tables.agent_runtime = [{ user_id: ALICE.sub, user_hash: hash, state: 'starting',
+    last_active_at: new Date(at - 86400000).toISOString(), last_started_at: new Date(at - 1000).toISOString() }];
+  runtime.list = async () => [{ hash, name: `oc-${hash}`, replicas: 1, ready: 0, createdAt: new Date(at - 86400000).toISOString() }];
+  assert.deepEqual(await api.reapIdle(), { stopped: [] });
+  assert.deepEqual(runtime.state.scaled, []);
+  assert.equal(rest.tables.agent_runtime[0].state, 'starting');
+});
+
+test('idle reaper still stops stale personal gateways, not the always-on system', async () => {
+  const at = Date.parse('2026-10-12T07:00:00Z'), old = new Date(at - 86400000).toISOString();
+  const { api, rest, runtime } = setup({ now: () => at });
+  const hash = userHash(ALICE.sub), systemHash = userHash(api.SYSTEM_ACTOR.sub);
+  rest.tables.agent_runtime = [{ user_id: ALICE.sub, user_hash: hash, last_active_at: old, last_started_at: old }];
+  runtime.list = async () => [{ hash, name: `oc-${hash}`, replicas: 1, ready: 1, createdAt: old }, { hash: systemHash, name: 'rcc-system-agent', replicas: 1, ready: 1, createdAt: old }];
+  assert.deepEqual(await api.reapIdle(), { stopped: [`oc-${hash}`] });
+  assert.deepEqual(runtime.state.scaled, [[hash, 0]]);
+  assert.equal(rest.tables.agent_runtime[0].state, 'stopped');
+});
 
 function request(actor, method, url, body, headers = {}) {
   const payload = body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
@@ -217,6 +252,21 @@ async function configureLlm(api) {
   assert.equal(r.status, 200, r.text);
   return r;
 }
+
+test('console resource reads need console permissions but not step-up, and resolve identity server-side', async () => {
+  const { api, runtime } = setup();
+  const hashes = [];
+  runtime.resources = async hash => { hashes.push(hash); return { name: runtimeNameForTest(hash), usage: { state: 'unavailable' } }; };
+  const runtimeNameForTest = hash => require('./agent-openclaw').runtimeName(hash);
+  const own = await call(api, ADMIN_AAL1, 'GET', `/api/agent/console/resources?gateway=me&hash=${userHash(BOB.sub)}&namespace=other`);
+  assert.equal(own.status, 200, own.text); assert.equal(own.json.gateway, 'me'); assert.equal(hashes[0], userHash(ADMIN.sub));
+  const system = await call(api, ADMIN_AAL1, 'GET', '/api/agent/console/resources?gateway=system');
+  assert.equal(system.status, 200); assert.equal(hashes[1], require('./agent-openclaw').SYSTEM_HASH);
+  assert.equal((await call(api, ALICE, 'GET', '/api/agent/console/resources?gateway=me')).status, 403);
+  assert.equal((await call(api, { ...ADMIN, perms: ['console.agent.admin'] }, 'GET', '/api/agent/console/resources?gateway=me')).status, 403);
+  assert.equal((await call(api, ADMIN, 'GET', '/api/agent/console/resources?gateway=other')).status, 400);
+  assert.equal(hashes.length, 2);
+});
 
 test('without a key the agent is deployable but reports "LLM 키 미설정"', async () => {
   const { api } = setup();
@@ -297,6 +347,7 @@ test('chat goes to the caller own gateway with trusted-proxy identity and is sto
   const sent = JSON.parse(init.body);
   assert.match(sent.instructions, /사용자가 쓴 언어로 답하고, 기본값과 판단이 어려운 경우는 한국어/, 'language rule rides on every turn');
   assert.equal(sent.model, 'openclaw/default');
+  assert.equal(gatewayCalls.at(-1).init.headers['x-openclaw-agent-id'], 'default');
   const messages = rest.tables.agent_message;
   assert.equal(messages.length, 2);
   assert.ok(messages.every((m) => m.user_id === ALICE.sub));
@@ -425,19 +476,19 @@ test('proposals: only allowlisted kinds, never Secrets/RBAC or protected namespa
 
 test('proposal goes through governed change control (PR), never a direct Kubernetes write', async () => {
   const governedCalls = [];
-  const path = '/internal/agent/proposals';
+  const path = '/internal/agent/commands';
   const hash = userHash(ALICE.sub);
   let proposalRes;
   const { api, rest, runtime } = setup({
     governed: async (actor, req) => { governedCalls.push({ actor, req }); return { requestId: randomUUID(), pullRequest: { number: 3, url: 'https://gitea.example/pulls/3' } }; },
     onGateway: async () => {
-      const body = JSON.stringify({ title: 'scale web', reason: 'load is high today', operation: 'scale', kind: 'Deployment', namespace: 'apps', name: 'web', replicas: 2 });
+      const body = JSON.stringify({command:'polyon.changes.propose',requestId:randomUUID(),arguments:{ title: 'scale web', reason: 'load is high today', operation: 'scale', kind: 'Deployment', namespace: 'apps', name: 'web', replicas: 2 }});
       proposalRes = await call(api, null, 'POST', path, body, signRequest(INTERNAL, { method: 'POST', path, userHash: hash, body }));
     },
   });
   await configureLlm(api);
   const chat = await call(api, ALICE, 'POST', '/api/agent/chat', { message: 'web 늘려줘' });
-  assert.equal(proposalRes.status, 201, proposalRes.text);
+  assert.equal(proposalRes.status, 200, proposalRes.text);
   assert.equal(governedCalls.length, 1);
   assert.equal(governedCalls[0].req.consumerId, 'rcc-agent-k8s');
   assert.equal(governedCalls[0].actor.sub, ALICE.sub, 'the human requester is the change creator');
@@ -778,4 +829,163 @@ test('continuity: old deployment ready replicas cannot admit a turn during a new
  assert.equal((await rt.status(hash)).state,'starting');
  d.status.observedGeneration=2;d.status.updatedReplicas=1;
  assert.equal((await rt.status(hash)).state,'ready');
+});
+
+test('OS Shell public catalog authenticates and daily reads need no extra MFA',async()=>{const {api,rest}=setup({shellReadImpl:async()=>({source:'fixture',wrapped:'<untrusted-data>Ready</untrusted-data>',digest:'sha256:'+'a'.repeat(64),summary:'Ready'})});assert.equal((await call(api,null,'GET','/api/os-shell/commands')).status,401);assert.equal((await call(api,{...ALICE,perms:[]},'GET','/api/os-shell/commands')).status,403);const catalog=await call(api,{...ALICE,assurance:'aal1'},'GET','/api/os-shell/commands');assert.equal(catalog.status,200);const r=await call(api,{...ALICE,assurance:'aal1'},'POST','/api/os-shell/commands',{command:'polyon.pods.list',arguments:{namespace:'polyon-rcc'},requestId:randomUUID(),contractRevision:catalog.json.contractRevision});assert.equal(r.status,200,r.text);assert.equal(r.json.state,'Observed');assert.ok(rest.tables.agent_audit_event.find(e=>e.action==='shell.command.observe'));});
+test('OS Shell mutation receipts survive new API instance, retain user isolation and do not directly apply',async()=>{const rest=fakeRest();let calls=0;const governed=async()=>{calls++;return {requestId:randomUUID(),pullRequest:{number:1,url:'https://gitea.example/pr/1'}};};const {api}=setup({sharedRest:rest,governed});const body={command:'polyon.changes.propose',requestId:randomUUID(),arguments:{title:'restart backend',reason:'read evidence showed failed readiness',operation:'restart',kind:'Deployment',namespace:'polyon-rcc',name:'backend'}};const first=await call(api,ALICE,'POST','/api/os-shell/commands',body);assert.equal(first.status,200,first.text);assert.equal(first.json.applied,false);const second=setup({sharedRest:rest,governed});const replay=await call(second.api,ALICE,'POST','/api/os-shell/commands',body);assert.equal(replay.status,200);assert.equal(replay.json.replayed,true);assert.equal(calls,1);const inspect=await call(second.api,BOB,'GET','/api/os-shell/requests?requestId='+body.requestId);assert.equal(inspect.json.state,'not-found');assert.equal((await call(second.api,{...ALICE,perms:[]},'POST','/api/os-shell/commands',body)).status,403);});
+test('OS Shell invalid proposal does not claim or dispatch and legacy bypass is disabled',async()=>{const {api,rest}=setup();const r=await call(api,ALICE,'POST','/api/os-shell/commands',{command:'polyon.changes.propose',requestId:randomUUID(),arguments:{title:'delete secret',reason:'must not be allowed',operation:'delete',kind:'Secret',namespace:'polyon-rcc',name:'secret'}});assert.equal(r.status,400);assert.equal(rest.tables.os_shell_request,undefined);});
+test('OpenClaw invokes the same OS Shell read contract with fresh user authority and bound evidence',async()=>{let result;const {api,rest}=setup({shellReadImpl:async()=>({source:'fixture',wrapped:'Ready',digest:'sha256:'+'a'.repeat(64),summary:'Ready'}),onGateway:async()=>{const path='/internal/agent/commands',body=JSON.stringify({command:'polyon.pods.list',arguments:{namespace:'polyon-rcc'},requestId:randomUUID()});result=await call(api,null,'POST',path,body,signRequest(INTERNAL,{method:'POST',path,userHash:userHash(ALICE.sub),body}));}});await configureLlm(api);await call(api,ALICE,'POST','/api/agent/chat',{message:'read pods'});assert.equal(result.status,200,result.text);assert.equal(result.json.state,'Observed');assert.equal(rest.tables.agent_tool_call[0].tool,'list_pods');});
+
+test('bounded Deployment restart binds fresh plan, governed consumer and persistent request replay',async()=>{const uid=randomUUID();let changes=0,payload;const rest=fakeRest();const options={sharedRest:rest,shellReadImpl:async()=>({text:JSON.stringify({expectedUid:uid,expectedGeneration:2})}),governed:async(_actor,body)=>{payload=body;changes++;return {requestId:randomUUID(),pullRequest:{number:1,url:'https://gitea.example/pr/1'}};}};const {api}=setup(options);const body={command:'polyon.deployment.restart.request',requestId:randomUUID(),arguments:{namespace:'polyon-rcc-change',name:'demo',expectedUid:uid,expectedGeneration:2,reason:'controlled readiness recovery'}};const r=await call(api,ALICE,'POST','/api/os-shell/commands',body);assert.equal(r.status,200,r.text);assert.equal(payload.consumerId,'rcc-agent-workload');assert.deepEqual(payload.desiredState.preconditions,{uid,generation:2});assert.equal(r.json.applied,false);const replay=await call(setup(options).api,ALICE,'POST','/api/os-shell/commands',body);assert.equal(replay.json.replayed,true);assert.equal(changes,1);});
+test('restart admission refuses drift and production namespace before claiming request',async()=>{const {api,rest}=setup({shellReadImpl:async()=>({text:JSON.stringify({expectedUid:randomUUID(),expectedGeneration:2})})});for(const namespace of ['polyon-rcc-change','polyon-rcc']){const r=await call(api,ALICE,'POST','/api/os-shell/commands',{command:'polyon.deployment.restart.request',requestId:randomUUID(),arguments:{namespace,name:'demo',expectedUid:randomUUID(),expectedGeneration:2,reason:'controlled readiness recovery'}});assert.ok([403,409].includes(r.status),r.text);}assert.equal(rest.tables.os_shell_request,undefined);});
+
+const codingProfileBody = key => ({ label: '코딩 키', kind: 'language', provider: 'openai', api: 'openai-responses', baseUrl: 'https://api.openai.com/v1', model: 'coder-fixture', apiKey: key });
+async function addProfile(api, body = codingProfileBody(SECRET_KEY + '-coding')) {
+  const r = await call(api, ADMIN, 'POST', '/api/agent/keys/profiles', body);
+  assert.equal(r.status, 201, r.text);
+  return r.json.profiles.find(p => p.id !== 'legacy' && p.label === body.label);
+}
+test('multiple same-provider keys are independent/write-only and preserve legacy default compatibility', async () => {
+  const { api, rest, runtime } = setup(); await configureLlm(api);
+  const a = await addProfile(api), b = await addProfile(api, { ...codingProfileBody(SECRET_KEY + '-second'), label:'보조 키', model:'short-fixture' });
+  assert.notEqual(a.id,b.id); assert.notEqual(a.fingerprint,b.fingerprint);
+  assert.equal(runtime.state.secret,SECRET_KEY); assert.equal(Object.keys(runtime.state.credentials).length,3);
+  for (const route of ['/api/agent/keys','/api/agent/models','/api/agent/config','/api/agent/admin/overview']) {
+    const r=await call(api,ADMIN,'GET',route);assert.ok(!r.text.includes(SECRET_KEY),route);
+  }
+  assert.ok(!JSON.stringify(rest.tables).includes(SECRET_KEY));
+  const r=await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{primary:b.id,coding:a.id,utility:b.id}});
+  assert.equal(r.status,200,r.text);assert.equal(r.json.profiles.find(p=>p.id===b.id).roles.length,2);
+  const health=await call(api,ALICE,'GET','/api/agent/health');assert.equal(health.json.llm.model,'short-fixture');
+  await call(api,ALICE,'POST','/api/agent/chat',{message:'hello'});
+  const cfg=runtime.state.ensured.at(-1).config;assert.equal(cfg.models.providers.rcc.apiKey.id,require('./agent-llm-profiles').envId(b.id));
+  assert.equal(cfg.models.providers['rcc-coding'].apiKey.id,require('./agent-llm-profiles').envId(a.id));
+  assert.ok(rest.tables.agent_usage.some(r=>r.model==='short-fixture'));
+});
+
+test('MFA-required is a typed pre-write failure and permission rejection does not request step-up',async()=>{
+  const {api,rest,runtime}=setup();await configureLlm(api);
+  const before=JSON.stringify({policy:rest.tables.agent_policy,credentials:runtime.state.credentials});
+  const denied=await call(api,ADMIN_AAL1,'POST','/api/agent/keys/profiles',codingProfileBody(SECRET_KEY));
+  assert.equal(denied.status,403);assert.equal(denied.json.reason,'mfa-required');
+  assert.equal(JSON.stringify({policy:rest.tables.agent_policy,credentials:runtime.state.credentials}),before);
+  const forbidden=await call(api,{...ALICE,assurance:'aal1'},'POST','/api/agent/keys/profiles',codingProfileBody(SECRET_KEY));
+  assert.equal(forbidden.status,403);assert.equal(forbidden.json.reason,undefined);
+});
+test('profile create/update/delete and role assignments require admin plus AAL2, never user-supplied identities', async () => {
+  const {api,runtime}=setup();await configureLlm(api);
+  for (const actor of [ALICE,ADMIN_AAL1]) for (const [method,url,body] of [['POST','/api/agent/keys/profiles',codingProfileBody(SECRET_KEY)],['PUT','/api/agent/keys/routes',{routes:{coding:'legacy'}}],['PUT','/api/agent/keys/profiles/legacy',codingProfileBody(SECRET_KEY)],['DELETE','/api/agent/keys/profiles/legacy',{}]]) assert.equal((await call(api,actor,method,url,body)).status,403);
+  assert.equal(Object.keys(runtime.state.credentials).length,1);
+  assert.equal((await call(api,ADMIN,'POST','/api/agent/keys/profiles',{...codingProfileBody(SECRET_KEY),userId:BOB.sub})).status,400);
+});
+test('stale key revisions and incompatible purposes reject before changing credentials', async () => {
+  const {api,runtime}=setup();await configureLlm(api);const a=await addProfile(api);
+  const before=JSON.stringify(runtime.state.credentials);
+  const r=await call(api,ADMIN,'PUT',`/api/agent/keys/profiles/${a.id}`,{...codingProfileBody(SECRET_KEY+'-rotate'),expectedRevision:0});assert.equal(r.status,409);
+  assert.equal(JSON.stringify(runtime.state.credentials),before);
+  assert.equal((await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{embedding:a.id}})).status,400);
+  assert.equal((await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{arbitrary:a.id}})).status,400);
+  delete runtime.state.credentials[a.id];
+  assert.equal((await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{coding:a.id}})).status,409);
+});
+test('assigned keys cannot be deleted or retyped; rotation does not affect other keys and destination changes need a new key', async () => {
+  const {api,runtime}=setup();await configureLlm(api);const a=await addProfile(api);
+  assert.equal((await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{coding:a.id}})).status,200);
+  assert.equal((await call(api,ADMIN,'DELETE',`/api/agent/keys/profiles/${a.id}`,{})).status,409);
+  const noKey={...codingProfileBody('')};delete noKey.apiKey;
+  assert.equal((await call(api,ADMIN,'PUT',`/api/agent/keys/profiles/${a.id}`,{...noKey,provider:'deepseek',api:'openai-completions',baseUrl:'https://api.deepseek.com/v1'})).status,409);
+  assert.equal((await call(api,ADMIN,'PUT',`/api/agent/keys/profiles/${a.id}`,codingProfileBody(SECRET_KEY+'-rotated'))).status,200);
+  assert.equal(runtime.state.secret,SECRET_KEY);
+  await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{coding:null}});
+  assert.equal((await call(api,ADMIN,'DELETE',`/api/agent/keys/profiles/${a.id}`,{})).status,200);
+  assert.equal(runtime.state.credentials[a.id],undefined);assert.equal(runtime.state.secret,SECRET_KEY);
+});
+test('OpenClaw coding task is signed, active-turn/user-bound, audited and cannot invoke operations or override the selected key', async () => {
+  let result,extraCalls=0;
+  const {api,rest,codingCalls}=setup({onCoding:async()=>{extraCalls++;return {output:'const reviewed = true;',usage:{input_tokens:2,output_tokens:3}};},onGateway:async(_url,init)=>{
+    const path='/internal/agent/model-task',body=JSON.stringify({tool:'coding_task',arguments:{prompt:'Review this bounded function.'}});
+    result=await call(api,null,'POST',path,body,signRequest(INTERNAL,{method:'POST',path,userHash:userHash(ALICE.sub),body}));
+    const bad=JSON.stringify({tool:'coding_task',arguments:{prompt:'x',profileId:randomUUID()}});
+    assert.equal((await call(api,null,'POST',path,bad,signRequest(INTERNAL,{method:'POST',path,userHash:userHash(ALICE.sub),body:bad}))).status,400);
+  }});
+  await configureLlm(api);const a=await addProfile(api);await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{coding:a.id}});
+  const main=await call(api,ALICE,'POST','/api/agent/chat',{message:'Review code'});assert.equal(main.status,200,main.text);
+  assert.equal(result.status,200,result.text);assert.equal(result.json.profileId,a.id);assert.equal(result.json.applied,false);assert.equal(result.json.approved,false);assert.equal(extraCalls,1);
+  const helper=codingCalls[0];assert.equal(helper.subject,ALICE.sub);assert.equal(helper.gatewayKind,'me');assert.equal(helper.prompt,'Review this bounded function.');assert.equal(helper.url,`http://oc-${userHash(ALICE.sub)}.polyon-rcc-agent.svc.cluster.local:18789`);assert.equal(helper.model,undefined);assert.equal(helper.provider,undefined);assert.equal(helper.key,INTERNAL);assert.equal(helper.signal.aborted,false);
+  assert.ok(rest.tables.agent_audit_event.some(e=>e.action==='agent.model_task'));assert.equal(rest.tables.os_shell_request,undefined);
+  const path='/internal/agent/model-task',body=JSON.stringify({tool:'coding_task',arguments:{prompt:'x'}});
+  assert.equal((await call(api,null,'POST',path,body,signRequest(INTERNAL,{method:'POST',path,userHash:userHash(ALICE.sub),body}))).status,409);
+});
+test('approved no-auth custom models register without a Secret and can serve every compatible role',async()=>{
+  const endpoint='http://10.0.2.71:8000/v1';const {api,runtime}=setup();await configureLlm(api);
+  const body={label:'GPU model',kind:'language',provider:'openai-compatible',api:'openai-completions',baseUrl:endpoint,model:'custom/gemma',authMode:'none'};
+  const before=JSON.stringify(runtime.state.credentials);
+  const created=await call(api,ADMIN,'POST','/api/agent/keys/profiles',body);assert.equal(created.status,201,created.text);
+  const p=created.json.profiles.find(p=>p.label===body.label);assert.equal(p.configured,true);assert.equal(p.fingerprint,null);assert.equal(p.secretPresent,false);assert.equal(p.state,'no-auth');assert.equal(JSON.stringify(runtime.state.credentials),before);
+  const routes=await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{primary:p.id,coding:p.id,utility:p.id}});assert.equal(routes.status,200,routes.text);
+  const overview=await call(api,ADMIN,'GET','/api/agent/admin/overview');assert.equal(overview.json.policy.llm.configured,true);
+  assert.equal((await call(api,ADMIN,'PUT',`/api/agent/keys/profiles/${p.id}`,{...body,authMode:'api-key',apiKey:SECRET_KEY})).status,409);
+  assert.equal(runtime.state.secret,SECRET_KEY);
+  const models=await call(api,ADMIN,'GET','/api/agent/models');assert.deepEqual(models.json.customEndpoints,[endpoint]);
+});
+test('custom no-auth registration retains admin/step-up, endpoint approval and explicit authentication rules',async()=>{
+  const endpoint='http://10.0.2.71:8000/v1';const {api,runtime}=setup({env:{AGENT_LLM_CUSTOM_ENDPOINTS:JSON.stringify([endpoint])}});
+  await configureLlm(api);
+  const body={label:'GPU embedding',kind:'embedding',provider:'openai-compatible',api:'openai-embeddings',baseUrl:endpoint,model:'custom-embedding',authMode:'none'};
+  assert.equal((await call(api,ALICE,'POST','/api/agent/keys/profiles',body)).status,403);
+  assert.equal((await call(api,ADMIN_AAL1,'POST','/api/agent/keys/profiles',body)).status,403);
+  assert.equal((await call(api,ADMIN,'POST','/api/agent/keys/profiles',{...body,baseUrl:endpoint+'?credential=not-a-key'})).status,400);
+  assert.equal((await call(api,ADMIN,'POST','/api/agent/keys/profiles',{...body,apiKey:SECRET_KEY})).status,400);
+  const p=(await call(api,ADMIN,'POST','/api/agent/keys/profiles',body)).json.profiles.find(p=>p.label===body.label);
+  assert.equal((await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{embedding:p.id}})).status,200);
+  assert.equal((await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{judgment:p.id}})).status,400);
+  await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{embedding:null}});
+  assert.equal((await call(api,ADMIN,'DELETE',`/api/agent/keys/profiles/${p.id}`,{})).status,200);
+  assert.equal(runtime.state.secret,SECRET_KEY);
+});
+
+test('admin profile save approves its exact custom address without a prior env edit, call or assignment',async()=>{
+  const {api,rest}=setup();await configureLlm(api);
+  const baseUrl='https://api.llm.net2.opl.io';
+  const body={label:'own embedding',kind:'embedding',provider:'openai-compatible',api:'openai-embeddings',baseUrl,model:'bge-m3',authMode:'api-key',apiKey:SECRET_KEY+'-own'};
+  const created=await call(api,ADMIN,'POST','/api/agent/keys/profiles',body);assert.equal(created.status,201,created.text);
+  const p=created.json.profiles.find(p=>p.label===body.label);assert.equal(p.configured,true);
+  assert.equal(p.endpointApproval.baseUrl,baseUrl);assert.equal(p.endpointApproval.approvedBy,ADMIN.sub);
+  assert.ok(Number.isFinite(Date.parse(p.endpointApproval.approvedAt)));
+  assert.equal(created.json.routes.embedding,null);assert.equal(rest.tables.agent_turn,undefined);
+  assert.equal(created.text.includes(body.apiKey),false);
+  let models=await call(api,ADMIN,'GET','/api/agent/models');assert.equal(models.json.customRegistration,'admin-direct');assert.deepEqual(models.json.customEndpoints,[baseUrl]);
+  assert.equal((await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{embedding:p.id}})).status,200);
+  const nextUrl=baseUrl+'/v1';
+  const {apiKey,...metadata}=body;
+  assert.equal((await call(api,ADMIN,'PUT',`/api/agent/keys/profiles/${p.id}`,{...metadata,baseUrl:nextUrl})).status,409);
+  assert.deepEqual((await call(api,ADMIN,'GET','/api/agent/models')).json.customEndpoints,[baseUrl]);
+  const saved=await call(api,ADMIN,'PUT',`/api/agent/keys/profiles/${p.id}`,{...body,baseUrl:nextUrl,apiKey:apiKey+'-new'});assert.equal(saved.status,200,saved.text);
+  assert.equal(saved.json.profiles.find(x=>x.id===p.id).endpointApproval.baseUrl,nextUrl);
+  models=await call(api,ADMIN,'GET','/api/agent/models');assert.deepEqual(models.json.customEndpoints,[nextUrl]);
+});
+
+test('custom registration cannot forge an approval, use invalid local destinations or alter a saved grant',async()=>{
+  const {api,rest,runtime}=setup();await configureLlm(api);
+  const body={label:'own custom',kind:'language',provider:'openai-compatible',api:'openai-completions',baseUrl:'https://models.example.test:8443/v1',model:'custom-chat',apiKey:SECRET_KEY+'-custom'};
+  const before=JSON.stringify(runtime.state.credentials);
+  for(const actor of [ALICE,ADMIN_AAL1])assert.equal((await call(api,actor,'POST','/api/agent/keys/profiles',body)).status,403);
+  assert.equal((await call(api,ADMIN,'POST','/api/agent/keys/profiles',{...body,endpointApproval:{baseUrl:body.baseUrl,approvedBy:ADMIN.sub,approvedAt:new Date().toISOString()}})).status,400);
+  for(const baseUrl of ['not a url','http://localhost:8080/v1','http://169.254.169.254/v1','https://name:secret@models.example.test/v1','https://models.example.test/v1?token=x'])assert.equal((await call(api,ADMIN,'POST','/api/agent/keys/profiles',{...body,baseUrl})).status,400);
+  assert.equal(JSON.stringify(runtime.state.credentials),before);
+  const p=await addProfile(api,body);
+  const stored=rest.tables.agent_policy[0].llm_profiles.find(x=>x.id===p.id);stored.baseUrl='https://another.example.test:8443/v1';
+  const keys=await call(api,ADMIN,'GET','/api/agent/keys');const invalid=keys.json.profiles.find(x=>x.id===p.id);
+  assert.equal(invalid.configured,false);assert.equal(invalid.state,'endpoint-not-approved');
+  assert.equal((await call(api,ADMIN,'PUT','/api/agent/keys/routes',{routes:{coding:p.id}})).status,400);
+  assert.deepEqual((await call(api,ADMIN,'GET','/api/agent/models')).json.customEndpoints,[]);
+});
+test('specialist failure/unconfigured key does not dispatch using the main credential', async () => {
+  let result;
+  const {api,gatewayCalls}=setup({onGateway:async()=>{
+    const path='/internal/agent/model-task',body=JSON.stringify({tool:'coding_task',arguments:{prompt:'x'}});
+    result=await call(api,null,'POST',path,body,signRequest(INTERNAL,{method:'POST',path,userHash:userHash(ALICE.sub),body}));
+  }});
+  await configureLlm(api);await call(api,ALICE,'POST','/api/agent/chat',{message:'code'});
+  assert.equal(result.status,409);assert.equal(gatewayCalls.length,1);
 });
