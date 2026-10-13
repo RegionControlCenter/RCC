@@ -27,10 +27,12 @@ def observation_baseline():
                 'assets': ROOT / 'evidence/public-web-before.json', 'authorization': '47581'}
     value = json.loads(descriptor.read_text())
     authority = value.get('authorization', {}).get('sourceMessage')
-    if authority not in ['47598', '47612']:
+    if authority not in ['47598', '47612', '47623']:
         raise RuntimeError('Unrecognized observation baseline authority')
     if authority == '47612' and value.get('authorization', {}).get('scope') != 'RCC authenticated native Argo CD console access':
         raise RuntimeError('Observation checkpoint exceeds native-console authority')
+    if authority == '47623' and value.get('authorization', {}).get('scope') != 'OpenClaw 2026.10.2 update via Argo CD':
+        raise RuntimeError('Observation checkpoint exceeds OpenClaw update authority')
     result = {'authorization': authority}
     for name in ['workloads', 'assets']:
         candidate = (ROOT / value[name]['path']).resolve()
@@ -65,10 +67,13 @@ def observe():
     baseline_paths = observation_baseline()
     failures = []
     applications = kube('-n', 'argocd', 'get', 'applications', '-o', 'json')['items']
+    expected_apps = ['rcc-cc1-pilot', 'rcc-cc1-web']
+    if baseline_paths['authorization'] == '47623':
+        expected_apps += ['rcc-cc1-openclaw-system', 'rcc-cc1-openclaw-personal']
     app_states = []
     for app in applications:
         name = app['metadata']['name']
-        if name not in ['rcc-cc1-pilot', 'rcc-cc1-web']:
+        if name not in expected_apps:
             continue
         status = app.get('status', {})
         state = {'name': name, 'sync': status.get('sync', {}).get('status'),
@@ -82,8 +87,8 @@ def observe():
         if app['metadata'].get('finalizers'):
             failures.append('Unexpected Application deletion finalizer: ' + name)
         app_states.append(state)
-    if len(app_states) != 2:
-        failures.append('Expected two manually managed Applications')
+    if len(app_states) != len(expected_apps):
+        failures.append('Expected ' + str(len(expected_apps)) + ' manually managed Applications')
 
     targets = prometheus('/api/v1/targets')['data']['activeTargets']
     metrics = [{'service': target['labels'].get('service'), 'health': target['health'],

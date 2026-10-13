@@ -6,8 +6,10 @@ Initial authorization: Telegram 47623, OpenClaw 2026.10.1 → 2026.10.2.
 - RCC keeps configuration, Secrets, Services, PVCs, scaling and runtime lifecycle. No new personal gateway is started by this update.
 - RCC reads the live engine images before configuration reconciliation and uses UID/resourceVersion guards. A concurrent image update conflicts rather than restoring the old approved image.
 - Argo ignores non-image fields with `RespectIgnoreDifferences=true`; each reviewed delivery additionally validates the complete frozen baseline, allowing only verified image changes.
+- Keep container/init-container `name` merge keys in the comparison. Ignoring them causes Argo's strategic three-way merge to fail before sync; frozen baseline validation already prevents identity changes.
 - The new controller Role permits update/patch only on the two named existing Deployments, plus read/watch of runtime descendants. No create/delete, Secret/PVC/RBAC or scale-subresource write is granted.
 - Native-view access is extended only to Application/project metadata. No native gateway log permission or deployment mutation permission is granted to browser viewers.
+- Repository credentials are project-scoped. Run `python3 deploy/argocd/configure-openclaw-updates.py 47623` before comparison/sync: it adds a separate repository Secret for `rcc-openclaw-updates` using the existing restricted `rcc-argocd-read` token. The original `rcc-platform` credential is neither widened nor rotated. The helper refuses mismatched existing credentials; no token is committed to Git or printed.
 
 For each release: discover exact stable metadata/digest → full change/scope review → contract tests → verified native backup/off-node copies → isolated backup-copy probe → content-bound signed/reviewed Gitea change → exact-revision system sync → native version/config/protocol/state checks → stopped-personal image sync → final preservation/observation evidence.
 
