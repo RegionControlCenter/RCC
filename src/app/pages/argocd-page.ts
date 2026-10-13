@@ -1,5 +1,6 @@
 import { Component, computed, effect, inject, OnDestroy, OnInit, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { ClarityModule } from '@clr/angular';
 import { HttpService } from '../core/http.service';
 import { AuthService } from '../core/auth.service';
@@ -31,8 +32,26 @@ interface ArgoStatus {
   template: `
     <div class="os-page argo-page">
       <os-page-header title="Argo CD 관리" tag="CC1">
-        <p>Argo CD (Continuous Delivery)의 배포 상태를 확인합니다. 동기화 결과와 서비스 건강 상태를 구분해서 표시합니다.</p>
+        <p>Argo CD (Continuous Delivery)의 원본 관리 화면과 배포 상태 요약을 제공합니다.</p>
       </os-page-header>
+      <div class="argo-mode" role="group" aria-label="관리 화면 선택">
+        <button type="button" [class]="mode() === 'console' ? 'btn btn-primary' : 'btn btn-outline'" [attr.aria-pressed]="mode() === 'console'" (click)="selectMode('console')">원본 관리 화면</button>
+        <button type="button" [class]="mode() === 'overview' ? 'btn btn-primary' : 'btn btn-outline'" [attr.aria-pressed]="mode() === 'overview'" (click)="selectMode('overview')">상태 요약</button>
+      </div>
+      @if (mode() === 'console') {
+        <section class="argo-native" aria-label="Argo CD 원본 관리 화면">
+          <div class="argo-native-toolbar">
+            <span>원본 관리 화면 · 상세 조회 권한</span>
+            <button class="btn btn-sm btn-outline" type="button" (click)="connectConsole()" [disabled]="consoleBusy()">{{ consoleBusy() ? '연결 중…' : '다시 연결' }}</button>
+            @if (consoleUrl()) { <a class="btn btn-sm btn-primary" [href]="nativePath" target="_blank" rel="noopener noreferrer">새 창에서 열기</a> }
+          </div>
+          @if (consoleError()) { <clr-alert clrAlertType="danger" [clrAlertClosable]="false"><clr-alert-item>{{ consoleError() }}</clr-alert-item></clr-alert> }
+          @if (consoleUrl(); as url) {
+            <iframe class="argo-native-frame" [src]="url" title="Argo CD 원본 애플리케이션 관리 화면" referrerpolicy="no-referrer"></iframe>
+          } @else if (consoleBusy()) { <p aria-live="polite">기존 RCC 로그인으로 원본 관리 화면에 연결하고 있습니다.</p> }
+          <p class="argo-note">애플리케이션·자원 관계·설정 차이·로그·배포 이력을 원본 화면에서 확인할 수 있습니다. 배포 변경은 기존 Git 승인 절차를 사용합니다.</p>
+        </section>
+      } @else {
       <div class="argo-toolbar">
         <span class="label label-info">조회 전용</span>
         @if (view(); as status) { <span [class]="badge(error() ? 'Unavailable' : status.state)">배포 관리 상태 · {{ label(error() ? 'Unavailable' : status.state) }}</span> }
@@ -101,10 +120,17 @@ interface ArgoStatus {
         <p class="argo-note">동기화 성공은 Git 선언의 적용 결과이며, 로그인·대화 등 실제 업무의 정상 동작을 보증하지 않습니다. 이 화면은 조회만 제공하며 배포·복구·삭제 설정을 변경하지 않습니다.</p>
         <div class="argo-links"><a routerLink="/cc/kubernetes">Kubernetes 자원 보기</a><a routerLink="/manage/observability">관측 화면</a><a routerLink="/manual" [queryParams]="{ doc: 'help-center/rcc-argocd' }">Argo CD 운영 안내</a></div>
       } @else if (!error()) { <p aria-live="polite">현재 배포 상태를 조회하고 있습니다.</p> }
+      }
     </div>
   `,
   styles: [`
     .argo-page { max-width: 1500px; margin: 0 auto; }
+    .argo-mode { display:flex; gap:.65rem; flex-wrap:wrap; margin-bottom:.75rem; }
+    .argo-mode button { margin:0; }
+    .argo-native-toolbar { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; margin-bottom:.6rem; }
+    .argo-native-toolbar span { margin-right:auto; color:var(--os-text-muted,#637080); font-size:.75rem; }
+    .argo-native-toolbar button,.argo-native-toolbar a { margin:0; }
+    .argo-native-frame { width:100%; height:calc(100vh - 250px); min-height:650px; border:1px solid var(--os-border,#d5dce4); border-radius:6px; background:#fff; }
     .argo-toolbar { display:flex; gap:.65rem; align-items:center; flex-wrap:wrap; margin:1rem 0; color:var(--os-text-muted,#637080); }
     .argo-toolbar button { margin-left:auto; }
     .argo-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem; margin:1rem 0; }
@@ -138,6 +164,14 @@ export class ArgoCdPage implements OnInit, OnDestroy {
   private readonly http = inject(HttpService);
   private readonly auth = inject(AuthService);
   private readonly perspective = inject(PerspectiveService);
+  private readonly sanitizer = inject(DomSanitizer);
+  readonly nativePath = '/api/platform/argocd/console/applications';
+  readonly mode = signal<'console' | 'overview'>('console');
+  readonly consoleUrl = signal<SafeResourceUrl | null>(null);
+  readonly consoleBusy = signal(false);
+  readonly consoleError = signal('');
+  private consoleController: AbortController | null = null;
+  private consoleExpiresAt = 0;
   readonly view = signal<ArgoStatus | null>(null);
   readonly busy = signal(false);
   readonly error = signal('');
@@ -153,12 +187,47 @@ export class ArgoCdPage implements OnInit, OnDestroy {
       const subject = this.auth.subject(), admin = this.perspective.isAdmin();
       untracked(() => {
         this.epoch++; this.controller?.abort(); this.view.set(null); this.busy.set(false); this.error.set('');
-        if (subject && admin) void this.refresh();
+        this.consoleController?.abort(); this.consoleUrl.set(null); this.consoleBusy.set(false); this.consoleError.set(''); this.consoleExpiresAt = 0;
+        if (subject && admin) { void this.refresh(); if (this.mode() === 'console') void this.connectConsole(); }
       });
     });
   }
-  ngOnInit(): void { this.interval = setInterval(() => { if (document.visibilityState === 'visible') void this.refresh(); }, 30000); }
-  ngOnDestroy(): void { this.disposed = true; this.epoch++; this.controller?.abort(); if (this.interval) clearInterval(this.interval); }
+  ngOnInit(): void { this.interval = setInterval(() => {
+    if (document.visibilityState !== 'visible') return;
+    if (this.mode() === 'overview') void this.refresh();
+    else if (this.consoleUrl() && this.consoleExpiresAt - Date.now() < 60000) void this.connectConsole(false);
+  }, 30000); }
+  ngOnDestroy(): void { this.disposed = true; this.epoch++; this.controller?.abort(); this.consoleController?.abort(); if (this.interval) clearInterval(this.interval); }
+
+  selectMode(mode: 'console' | 'overview'): void {
+    this.mode.set(mode);
+    if (mode === 'console' && !this.consoleUrl()) void this.connectConsole();
+    else if (mode === 'overview') void this.refresh();
+  }
+  async connectConsole(reload = true): Promise<void> {
+    if (this.disposed || this.consoleBusy() || !this.auth.subject() || !this.perspective.isAdmin()) return;
+    const epoch = this.epoch, subject = this.auth.subject();
+    const current = () => !this.disposed && epoch === this.epoch && subject === this.auth.subject() && this.perspective.isAdmin();
+    const controller = new AbortController(); this.consoleController = controller; this.consoleBusy.set(true); this.consoleError.set('');
+    if (reload) this.consoleUrl.set(null);
+    try {
+      await this.auth.waitForArgoConsoleReset();
+      if (!current()) return;
+      const response = await this.http.request('/api/platform/argocd/console-session', { method: 'POST', signal: controller.signal, cache: 'no-store' });
+      if (!current()) return;
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403) this.consoleUrl.set(null);
+        throw new Error(response.status === 401 ? 'RCC 로그인 상태를 확인한 뒤 다시 연결하십시오.' : response.status === 403 ? '콘솔 관리자 권한이 필요합니다.' : '원본 관리 화면에 연결하지 못했습니다. 다시 연결하십시오.');
+      }
+      const value = await response.json() as { path?: string; expiresAt?: string; mode?: string };
+      if (!current()) return;
+      if (value.path !== this.nativePath || value.mode !== 'read' || !Number.isFinite(Date.parse(value.expiresAt || ''))) throw new Error('지원하지 않는 관리 화면 연결 응답입니다.');
+      this.consoleExpiresAt = Date.parse(value.expiresAt!);
+      // Only the compile-time same-origin native route may enter the iframe.
+      if (reload || !this.consoleUrl()) this.consoleUrl.set(this.sanitizer.bypassSecurityTrustResourceUrl(this.nativePath));
+    } catch (error) { if (current()) this.consoleError.set(error instanceof Error ? error.message : '원본 화면에 연결하지 못했습니다.'); }
+    finally { if (current()) this.consoleBusy.set(false); }
+  }
 
   async refresh(): Promise<void> {
     if (this.disposed || this.busy() || !this.auth.subject() || !this.perspective.isAdmin()) return;

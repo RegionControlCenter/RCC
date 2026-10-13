@@ -14,10 +14,12 @@ directory = Path(__file__).resolve().parent
 kube = str(directory.parent / 'rcc/kubectl-cc1')
 payload = json.loads(Path(sys.argv[1]).read_text())
 authorization = payload.get('authorization', {})
-if authorization.get('sourceMessage') not in ['47581', '47598']:
+if authorization.get('sourceMessage') not in ['47581', '47598', '47612']:
     raise SystemExit('Explicit bootstrap or read-only RCC status UI authorization is required')
 if authorization.get('sourceMessage') == '47598' and authorization.get('scope') != 'RCC Argo CD read-only management menu and status':
     raise SystemExit('Read-only status UI authorization does not permit another delivery scope')
+if authorization.get('sourceMessage') == '47612' and authorization.get('scope') != 'RCC authenticated native Argo CD console access':
+    raise SystemExit('Native console authorization does not permit another delivery scope')
 if not payload.get('conformance', {}).get('payloadDigest'):
     raise SystemExit('Content-bound conformance evidence is required')
 if not payload.get('policy'):

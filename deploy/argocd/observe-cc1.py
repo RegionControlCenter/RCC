@@ -26,9 +26,12 @@ def observation_baseline():
         return {'workloads': ROOT / 'evidence/workloads-before.json',
                 'assets': ROOT / 'evidence/public-web-before.json', 'authorization': '47581'}
     value = json.loads(descriptor.read_text())
-    if value.get('authorization', {}).get('sourceMessage') != '47598':
+    authority = value.get('authorization', {}).get('sourceMessage')
+    if authority not in ['47598', '47612']:
         raise RuntimeError('Unrecognized observation baseline authority')
-    result = {'authorization': '47598'}
+    if authority == '47612' and value.get('authorization', {}).get('scope') != 'RCC authenticated native Argo CD console access':
+        raise RuntimeError('Observation checkpoint exceeds native-console authority')
+    result = {'authorization': authority}
     for name in ['workloads', 'assets']:
         candidate = (ROOT / value[name]['path']).resolve()
         if not candidate.is_relative_to((ROOT / 'evidence').resolve()):

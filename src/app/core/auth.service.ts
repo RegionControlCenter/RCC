@@ -83,6 +83,17 @@ export class AuthService {
   private pendingMfaFactorId = '';
   private refreshTimer: number | null = null;
   private refreshInFlight: Promise<void> | null = null;
+  private argoConsoleReset: Promise<void> = Promise.resolve();
+
+  // Native console tickets are HttpOnly. Clear them on logout/account switch,
+  // and let a new connection await that clear to avoid a late cookie race.
+  private resetArgoConsole(): void {
+    this.argoConsoleReset = this.argoConsoleReset.catch(() => undefined).then(async () => {
+      try { await fetch('/api/platform/argocd/console-session', { method: 'DELETE', credentials: 'same-origin', signal: AbortSignal.timeout(5000) }); }
+      catch { /* live role and short ticket expiry remain server-enforced */ }
+    });
+  }
+  waitForArgoConsoleReset(): Promise<void> { return this.argoConsoleReset; }
 
   private readonly sessionChannel = typeof BroadcastChannel === 'undefined'
     ? null : new BroadcastChannel('polyon.auth.session.v1');
@@ -351,6 +362,8 @@ export class AuthService {
     const exp = Number(session.expires_at || this.jwtExp(session.access_token) || 0);
     if (!session.access_token || exp <= Math.floor(Date.now() / 1000) + 5) return false;
     const metadata = session.user?.user_metadata ?? {};
+    const incomingSubject = String(session.user?.id || this.jwtSubject(session.access_token) || '');
+    if (this.subject() && this.subject() !== incomingSubject) this.resetArgoConsole();
     this.sessionEpoch++;
     this.accessToken = session.access_token;
     this.subject.set(String(session.user?.id || this.jwtSubject(session.access_token) || ''));
@@ -376,6 +389,7 @@ export class AuthService {
   }
 
   private clearSession(broadcast = true): void {
+    this.resetArgoConsole();
     if (broadcast && this.subject()) this.sessionChannel?.postMessage({ type: 'logout', subject: this.subject() });
     this.sessionEpoch++;
     if (this.refreshTimer !== null) {

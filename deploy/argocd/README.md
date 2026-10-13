@@ -208,3 +208,62 @@ This follow-up updates the existing backend and the Argo-owned web release, but
 does **not** transfer backend ownership or enable auto-sync, prune or self-heal.
 The native page distinguishes sync, health, latest operation, last successful
 deployment history, stale compare evidence and unobserved business verification.
+
+## Native Argo CD frontend (Telegram 47612)
+
+The same `/argocd` menu now defaults to the **original Argo CD frontend** in an
+RCC-authenticated frame; **상태 요약** retains the independent summary. **새 창에서
+열기** opens the original frontend on the same authenticated route. This is not
+a duplicate implementation of Argo's resource tree, diff, logs or history UI.
+
+`POST /api/platform/argocd/console-session` verifies a real RCC browser login and
+the current Console administrator role. A 15-minute, token-expiry-bounded AES-GCM
+ticket is HttpOnly/Secure/SameSite=Strict and scoped only to
+`/api/platform/argocd/console`. Every native request revalidates the original RCC
+bearer and live operator roles. Logout/account switch clears the ticket; stream
+leases are bounded by its expiry. CLI/PAT tokens cannot establish this browser
+handoff. Opening a read session does not weaken MFA for operational mutations.
+
+The backend injects an API-key-only Argo service account `rcc-console`. The key
+has get permission only for `rcc-cc1-web`, `rcc-cc1-pilot`, their logs and the
+`rcc-platform` project, with no sync/create/delete/exec/account-administration
+permission. Native mutations are also refused at the RCC proxy. The Argo UI can
+show supported management actions, but this account cannot bypass the existing
+reviewed Git/manual-deployment contract. The private bootstrap `admin` is not
+forwarded. Argo sees the delegated service identity; RCC records the real human
+subject in the handoff audit and request logs.
+
+Apply only `cc1/native-access.yaml` after its server-side dry run, then run:
+
+```sh
+python3 deploy/argocd/configure-native-console.py 47612
+```
+
+This merges only the new account/RBAC entries using resource-version guards and
+creates `polyon-rcc/rcc-argocd-console` without printing its values. Mount its
+`session-key`, `argo-token`, `ca.crt` read-only at `/var/run/rcc-argocd-console` in
+the existing RCC backend and set `RCC_ARGO_CONSOLE_CREDENTIAL_DIR` to that path.
+No new Secret-read API permission is granted to the backend. The NetworkPolicy
+admits only the RCC backend to the native Argo server. Pod-log reads are granted
+only to the Argo server in the two approved application namespaces.
+
+The reverse proxy validates Argo's existing public certificate against its
+exact service DNS name, strips browser identity/cookies/authorization, and
+rewrites only the original HTML base href. The verified native JS/CSS remain
+unaltered. No public Argo Ingress/DNS, shared admin credential, new Okta client,
+disabled Argo auth, or upstream root-path change is introduced; private operator
+access and existing observation jobs continue to work.
+
+The native reader token expires after 90 days. Its exact expiry is reported as
+non-secret setup evidence. Rotate it before expiry using a new uniquely named
+token for the same restricted account; verify the same visibility/can-i checks,
+then CAS-update only `argo-token` in the projected Secret over Kubernetes stdin
+and revoke the previous token after verification. Keep `session-key` unchanged
+during reader-token rotation; rotate it with a backend restart when invalidating
+all tickets. If Argo's certificate changes, replace only the public `ca.crt`
+after verifying the new certificate. Never disable TLS verification.
+
+Rollback removes the frame entry using a reviewed prior web image and restores
+the prior backend image/spec. Remove only this account binding/new native Role
+bindings/NetworkPolicy after checking no active reader depends on them. Never
+restore complete old Secret/ConfigMap objects over unrelated changes.

@@ -1,0 +1,70 @@
+# Phase 2, explicitly authorized by Telegram 47612. No public Argo Ingress.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rcc-argocd-native-backend
+  namespace: argocd
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-server
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: polyon-rcc
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: polyon-rcc-backend
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rcc-argocd-native-logs
+  namespace: polyon-rcc
+rules:
+  - apiGroups: ['']
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rcc-argocd-native-logs
+  namespace: polyon-rcc
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: rcc-argocd-native-logs
+subjects:
+  - kind: ServiceAccount
+    name: argocd-server
+    namespace: argocd
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rcc-argocd-native-logs
+  namespace: rcc-gitops-pilot
+rules:
+  - apiGroups: ['']
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rcc-argocd-native-logs
+  namespace: rcc-gitops-pilot
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: rcc-argocd-native-logs
+subjects:
+  - kind: ServiceAccount
+    name: argocd-server
+    namespace: argocd

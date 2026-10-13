@@ -10,6 +10,7 @@ const { createExternalChannelApi } = require('./external-channel-api');
 const { normalizedRecoveryEvidence } = require('./recovery-owner');
 const { createKubernetesReadProxy } = require('./kubernetes-read-proxy');
 const { createArgoStatusApi, STATUS_PATH: ARGOCD_STATUS_PATH } = require('./argocd-status');
+const { createArgoConsole, credentials: argoConsoleCredentials } = require('./argocd-console');
 const { createHostApi, PLUGIN_API_NAMESPACE: HOST_PLUGIN_API_NAMESPACE } = require('./host-api');
 const {
   createBeszelMetricsApi,
@@ -786,6 +787,14 @@ function loadBeszelMetricsSource() {
 
 const beszelMetricsSource = loadBeszelMetricsSource();
 const argoStatusApi = createArgoStatusApi({ verifyReader: verifyConsoleAdmin, k8sRequest });
+const argoConsole = createArgoConsole({
+  ...argoConsoleCredentials(process.env.RCC_ARGO_CONSOLE_CREDENTIAL_DIR),
+  publicOrigin: process.env.CONSOLE_PUBLIC_URL,
+  verifyReader: verifyConsoleAdmin,
+  audit: (actor, event) => logAudit(actor, event.action, 'cc1:argocd', 'allowed',
+    'RCC-authorized native Argo CD read access', { targetType: 'argocd-console', payloadDigest: toHashHex(JSON.stringify(event)) }),
+  log: (event) => console.log(JSON.stringify(event)),
+});
 
 const prometheusMetricsClient=process.env.RCC_PROMETHEUS_URL?createPrometheusClient({baseUrl:process.env.RCC_PROMETHEUS_URL,bindings:JSON.parse(process.env.RCC_PROMETHEUS_HOST_BINDINGS||'{}')}):null;
 const beszelMetricsApi = createBeszelMetricsApi({
@@ -2498,6 +2507,7 @@ const server = http.createServer(async (req, res) => {
   }
   const p = url.pathname;
   try {
+    if (await argoConsole.handle(req, res)) return undefined;
     if (p === '/healthz') { res.writeHead(200); return res.end('ok'); }
     if (p === '/readyz') {
       try { return json(res, 200, await requireSupabase()); }

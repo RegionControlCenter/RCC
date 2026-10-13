@@ -35,7 +35,7 @@ async function fixture({admin=true,viewport={width:1440,height:1000},clock=false
   await context.addInitScript(({token,exp})=>{
     sessionStorage.setItem('opensphere.supabase.session',JSON.stringify({access_token:token,refresh_token:'isolated-fixture-only',expires_at:exp,user:{id:'isolated-ui-fixture',email:'fixture@example.invalid',user_metadata:{preferred_username:'UI 검증 운영자'}}}));
   },{token,exp});
-  const state={data:structuredClone(actual),code:200,calls:0,external:[],errors:[]};
+  const state={data:structuredClone(actual),code:200,calls:0,consoleCalls:0,consoleCode:201,consolePath:'/api/platform/argocd/console/applications',external:[],errors:[]};
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url());
     // Existing web fonts are fulfilled locally; no external request is sent.
@@ -43,6 +43,12 @@ async function fixture({admin=true,viewport={width:1440,height:1000},clock=false
     if (url.origin!==origin) {state.external.push(url.origin);return route.abort();}
     if (url.pathname==='/api/identity/session') return route.fulfill({json:{subject:'isolated-ui-fixture',groups:admin?['console-admins']:[],permissions:[]}});
     if (url.pathname==='/api/platform/argocd/status') {state.calls++;return route.fulfill({status:state.code,json:state.code===200?state.data:{error:'isolated fixture error'}});}
+    if (url.pathname==='/api/platform/argocd/console-session') {
+      if (route.request().method()==='DELETE') return route.fulfill({status:204,body:''});
+      state.consoleCalls++;
+      return route.fulfill({status:state.consoleCode,json:state.consoleCode===201?{path:state.consolePath,mode:'read',expiresAt:new Date(Date.now()+900000).toISOString()}:{error:'isolated native fixture error'}});
+    }
+    if (url.pathname.startsWith('/api/platform/argocd/console/')) return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Isolated native frame fixture</title><h1>Isolated native frame fixture</h1>'});
     if (url.pathname==='/api/catalog/entities') return route.fulfill({json:[]});
     if (url.pathname.startsWith('/api/')||url.pathname.startsWith('/auth/')) return route.fulfill({status:404,json:{error:'Not part of this isolated UI fixture'}});
     return route.continue();
@@ -55,6 +61,13 @@ async function fixture({admin=true,viewport={width:1440,height:1000},clock=false
 async function check(name,run){await run();results.push({name,passed:true});}
 try {
   const f=await fixture();
+  await check('the native console is the default view and uses an authenticated fixed same-origin route',async()=>{
+    await f.page.locator('iframe.argo-native-frame').waitFor();
+    assert.equal(await f.page.locator('iframe.argo-native-frame').getAttribute('src'),'/api/platform/argocd/console/applications');
+    assert.ok(f.state.consoleCalls>=1);
+    const link=f.page.getByRole('link',{name:'새 창에서 열기',exact:true});assert.equal(await link.getAttribute('target'),'_blank');assert.equal(await link.getAttribute('rel'),'noopener noreferrer');
+  });
+  await f.page.getByRole('button',{name:'상태 요약',exact:true}).click();
   await f.page.locator('os-argocd-page h2', {hasText:'애플리케이션'}).waitFor();
   await check('administrator has a first-level native menu and a populated readonly page',async()=>{
     assert.equal(await f.page.locator('.os-nav a[href="/argocd"]').count(),1);
@@ -91,21 +104,31 @@ try {
   assert.deepEqual(f.state.errors,[]);assert.deepEqual(f.state.external,[]);await f.context.close();
   const user=await fixture({admin:false});
   await check('non-administrator deep links and navigation cannot read the status endpoint',async()=>{
-    await user.page.waitForURL(origin+'/');assert.equal(await user.page.locator('.os-nav a[href="/argocd"]').count(),0);assert.equal(user.state.calls,0);
+    await user.page.waitForURL(origin+'/');assert.equal(await user.page.locator('.os-nav a[href="/argocd"]').count(),0);assert.equal(user.state.calls,0);assert.equal(user.state.consoleCalls,0);
   });
   await user.context.close();
   const mobile=await fixture({viewport:{width:390,height:844}});
+  await mobile.page.getByRole('button',{name:'상태 요약',exact:true}).click();
   await mobile.page.locator('#argo-applications-title').waitFor();
   await check('mobile summary is readable without page-wide horizontal overflow',async()=>{
     const sizes=await mobile.page.evaluate(()=>({width:innerWidth,body:document.documentElement.scrollWidth}));assert.ok(sizes.body<=sizes.width+1,JSON.stringify(sizes));
     assert.equal(await mobile.page.locator('.argo-summary article').count(),4);
   });
   await mobile.page.screenshot({path:path.join(out,'argocd-mobile.png'),fullPage:true});assert.deepEqual(mobile.state.errors,[]);await mobile.context.close();
-  const clock=await fixture({clock:true});await clock.page.locator('#argo-applications-title').waitFor();const before=clock.state.calls;
+  const clock=await fixture({clock:true});await clock.page.getByRole('button',{name:'상태 요약',exact:true}).click();await clock.page.locator('#argo-applications-title').waitFor();const before=clock.state.calls;
   await check('visible page polling actually refreshes after thirty seconds',async()=>{
     await clock.page.clock.fastForward(31000);await clock.page.waitForFunction(()=>!document.querySelector('.argo-toolbar button')?.disabled);assert.ok(clock.state.calls>before);
   });
   await clock.context.close();
+  const broken=await fixture();await broken.page.locator('iframe.argo-native-frame').waitFor();broken.state.consoleCode=403;
+  await check('a rejected native handoff clears the frame without hiding the independent status summary',async()=>{
+    await broken.page.getByRole('button',{name:'다시 연결',exact:true}).click();await broken.page.getByText('콘솔 관리자 권한이 필요합니다.',{exact:false}).waitFor();assert.equal(await broken.page.locator('iframe.argo-native-frame').count(),0);
+    await broken.page.getByRole('button',{name:'상태 요약',exact:true}).click();await broken.page.locator('#argo-applications-title').waitFor();
+  });await broken.context.close();
+  const redirected=await fixture();await redirected.page.locator('iframe.argo-native-frame').waitFor();redirected.state.consolePath='https://outside.example.invalid/';
+  await check('unexpected launch paths never become an iframe or external navigation',async()=>{
+    await redirected.page.getByRole('button',{name:'다시 연결',exact:true}).click();await redirected.page.getByText('지원하지 않는 관리 화면 연결 응답입니다.',{exact:false}).waitFor();assert.equal(await redirected.page.locator('iframe.argo-native-frame').count(),0);assert.deepEqual(redirected.state.external,[]);
+  });await redirected.context.close();
   const result={frontendFixturesOnly:true,productionUserLoginVerified:false,actualSnapshotUsed:true,tests:results.length,passed:results.length,failed:0,results};
   fs.writeFileSync(path.join(out,'browser-checks.json'),JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}

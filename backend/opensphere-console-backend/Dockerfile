@@ -13,6 +13,7 @@ COPY opensphere-console-backend/external-channel-api.js ./external-channel-api.j
 COPY opensphere-console-backend/recovery-owner.js ./recovery-owner.js
 COPY opensphere-console-backend/kubernetes-read-proxy.js ./kubernetes-read-proxy.js
 COPY opensphere-console-backend/argocd-status.js ./argocd-status.js
+COPY opensphere-console-backend/argocd-console.js ./argocd-console.js
 COPY opensphere-console-backend/agent-signature.js ./agent-signature.js
 COPY opensphere-console-backend/host-api.js ./host-api.js
 COPY opensphere-console-backend/prometheus-metrics.js ./prometheus-metrics.js
