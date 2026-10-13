@@ -3,9 +3,9 @@
   "name": "R2D2(22)",
   "packageName": "polyon-region-control-center",
   "packageVersion": "0.1.0",
-  "id": "r2d2-20261013-argocd-native-r1",
-  "builtAt": "2026-10-13T07:09:21.634Z",
-  "sourceCommit": "7980cb653a70052c862ec6153c8b03c5ba72a9ca",
+  "id": "r2d2-20261013-argocd-native-r2",
+  "builtAt": "2026-10-13T07:12:58.855Z",
+  "sourceCommit": "938ea8bb28cbbc2d18ae319cd6d0bc26004ab98e",
   "modified": false,
   "sourceDigest": "b744adb371710fc36deb560ef8ac159017442d6f72961f02f56c35b9163bc677",
   "upstream": {
