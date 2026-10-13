@@ -225,6 +225,10 @@ bearer and live operator roles. Logout/account switch clears the ticket; stream
 leases are bounded by its expiry. CLI/PAT tokens cannot establish this browser
 handoff. Opening a read session does not weaken MFA for operational mutations.
 
+A separate tab does not clone RCC sessionStorage. Its initial native requests
+use the prepared HttpOnly ticket, but lease renewal needs a real RCC login if
+that tab has no RCC session. Use the same-tab launch for login continuity.
+
 The backend injects an API-key-only Argo service account `rcc-console`. The key
 has get permission only for `rcc-cc1-web`, `rcc-cc1-pilot`, their logs and the
 `rcc-platform` project, with no sync/create/delete/exec/account-administration
