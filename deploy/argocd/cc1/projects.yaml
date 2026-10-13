@@ -33,6 +33,13 @@ spec:
       kind: Service
     - group: ''
       kind: ConfigMap
+    # Runtime descendants must remain visible for native tree/log inspection.
+    # The delivery validator and Kubernetes roles still prohibit creating or
+    # modifying Pods/ReplicaSets directly in either destination namespace.
+    - group: apps
+      kind: ReplicaSet
+    - group: ''
+      kind: Pod
   namespaceResourceBlacklist:
     - group: ''
       kind: Secret

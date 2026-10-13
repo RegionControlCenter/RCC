@@ -209,6 +209,7 @@ spec:
               valueFrom:
                 secretKeyRef: { name: polyon-notification-runtime, key: internal-token }
             - { name: CONSOLE_PUBLIC_URL, value: "https://rcc.cc1.opl.io.kr" }
+            - { name: RCC_ARGO_CONSOLE_CREDENTIAL_DIR, value: /var/run/rcc-argocd-console }
             - { name: GITEA_URL, value: "http://polyon-gitea.polyon-rcc-change.svc.cluster.local:3000" }
             - { name: GITEA_ORGANIZATION, value: polyon }
             - { name: GITEA_REPOSITORY, value: cc1-config }
@@ -309,7 +310,15 @@ spec:
             - { name: rcc-agent-keys, mountPath: /etc/rcc/agent-keys, readOnly: true }
             - { name: rcc-maintenance-key, mountPath: /etc/rcc/maintenance, readOnly: true }
             - { name: rcc-ai-agent-keys, mountPath: /etc/rcc/ai-agent, readOnly: true }
+            - { name: rcc-argocd-console, mountPath: /var/run/rcc-argocd-console, readOnly: true }
       volumes:
+        # Native Argo read bridge is installed separately; absence must not
+        # prevent a fresh RCC bootstrap or expose an unauthenticated console.
+        - name: rcc-argocd-console
+          secret:
+            secretName: rcc-argocd-console
+            optional: true
+            defaultMode: 288
         # Optional: without it /api/agent/health answers 503 and the header
         # chat stays hidden; the rest of the console is unaffected.
         - name: rcc-ai-agent-keys

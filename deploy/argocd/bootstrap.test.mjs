@@ -49,6 +49,18 @@ test('pilot grants cannot write secrets or persistent state', () => {
   assert.equal(allowed('argocd', 'argoproj.io', 'applications/status', 'patch', 'probe'), true);
 });
 
+test('native runtime child visibility cannot grant direct Pod or ReplicaSet delivery', () => {
+  const project = yaml.loadAll(fs.readFileSync(new URL('./cc1/projects.yaml', import.meta.url), 'utf8'))
+    .find(item => item.metadata?.name === 'rcc-platform');
+  assert.ok(project.spec.namespaceResourceWhitelist.some(item => item.group === '' && item.kind === 'Pod'));
+  assert.ok(project.spec.namespaceResourceWhitelist.some(item => item.group === 'apps' && item.kind === 'ReplicaSet'));
+  for (const namespace of ['polyon-rcc', 'rcc-gitops-pilot']) {
+    for (const [group, resource] of [['', 'pods'], ['apps', 'replicasets']]) {
+      for (const verb of ['create', 'patch', 'update', 'delete']) assert.equal(allowed(namespace, group, resource, verb, 'unreviewed-child'), false);
+    }
+  }
+});
+
 test('all active and dormant container images use verified ARM64 digests', () => {
   const known = new Set(lock.images.map(item => item.pinned));
   for (const item of bundle.filter(item => ['Deployment', 'StatefulSet'].includes(item.kind))) {

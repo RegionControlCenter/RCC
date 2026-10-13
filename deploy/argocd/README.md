@@ -233,6 +233,14 @@ reviewed Git/manual-deployment contract. The private bootstrap `admin` is not
 forwarded. Argo sees the delegated service identity; RCC records the real human
 subject in the handoff audit and request logs.
 
+The `rcc-platform` kind whitelist includes runtime descendants `Pod` and
+`ReplicaSet` so the original resource tree/log viewer can see them. Before this
+addition the tree contained only declared Service/Deployment/ConfigMap objects.
+This is **visibility, not new delivery authority**: both the content validator
+and Kubernetes roles reject direct Pod/ReplicaSet creation or mutation in both
+destinations. The existing source/destination/Secret/stateful/cluster boundaries
+remain unchanged.
+
 Apply only `cc1/native-access.yaml` after its server-side dry run, then run:
 
 ```sh
