@@ -2,4 +2,5 @@
 ARG BASE_IMAGE=polyon-rcc-web:80a2001-continuity-20261009
 FROM ${BASE_IMAGE}
 COPY --chown=nginx:nginx dist/opensphere-console/browser/ /usr/share/nginx/html/
+COPY --chown=nginx:nginx nginx/rcc.conf.template /etc/nginx/templates/default.conf.template
 RUN chmod -R a+rX /usr/share/nginx/html
