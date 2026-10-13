@@ -1,0 +1,35 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rcc-cc1-pilot
+  namespace: argocd
+spec:
+  destination:
+    namespace: rcc-gitops-pilot
+    server: https://kubernetes.default.svc
+  project: rcc-platform
+  source:
+    path: environments/cc1/pilot
+    repoURL: http://polyon-gitea.polyon-rcc-change.svc.cluster.local:3000/polyon/rcc-gitops.git
+    targetRevision: main
+  syncPolicy:
+    syncOptions:
+      - FailOnSharedResource=true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: rcc-cc1-web
+  namespace: argocd
+spec:
+  destination:
+    namespace: polyon-rcc
+    server: https://kubernetes.default.svc
+  project: rcc-platform
+  source:
+    path: environments/cc1/rcc-web
+    repoURL: http://polyon-gitea.polyon-rcc-change.svc.cluster.local:3000/polyon/rcc-gitops.git
+    targetRevision: main
+  syncPolicy:
+    syncOptions:
+      - FailOnSharedResource=true

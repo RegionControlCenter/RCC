@@ -1,0 +1,46 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist:
+    - group: '*'
+      kind: '*'
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: rcc-platform
+  namespace: argocd
+spec:
+  description: CC1 RCC fixed services, explicit manual delivery
+  sourceRepos:
+    - http://polyon-gitea.polyon-rcc-change.svc.cluster.local:3000/polyon/rcc-gitops.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: rcc-gitops-pilot
+    - server: https://kubernetes.default.svc
+      namespace: polyon-rcc
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ''
+      kind: Service
+    - group: ''
+      kind: ConfigMap
+  namespaceResourceBlacklist:
+    - group: ''
+      kind: Secret
+    - group: ''
+      kind: PersistentVolumeClaim
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+  orphanedResources:
+    warn: false

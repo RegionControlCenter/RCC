@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Read-only CC1 takeover observations. Never reads or exports secret values.
+
+Usage: observe-cc1.py <installation-evidence-directory>
+Historical resource samples are observations, not proof of end-user sessions.
+"""
+import datetime
+import hashlib
+import json
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+DIRECTORY = Path(__file__).resolve().parent
+KUBE = str(DIRECTORY.parent / 'rcc/kubectl-cc1')
+ROOT = Path(sys.argv[1])
+
+
+def kube(*arguments):
+    process = subprocess.run([KUBE, *arguments], capture_output=True, timeout=45)
+    if process.returncode:
+        raise RuntimeError('Read-only Kubernetes query failed; output withheld')
+    return json.loads(process.stdout)
+
+
+def prometheus(endpoint):
+    return kube('get', '--raw', '/api/v1/namespaces/monitoring/services/'
+                'http:kps-prometheus:9090/proxy' + endpoint)
+
+
+def query(expression):
+    result = prometheus('/api/v1/query?' + urllib.parse.urlencode({'query': expression}))
+    if result.get('status') != 'success':
+        raise RuntimeError('Prometheus query did not succeed')
+    return result['data']['result']
+
+
+def observe():
+    failures = []
+    applications = kube('-n', 'argocd', 'get', 'applications', '-o', 'json')['items']
+    app_states = []
+    for app in applications:
+        name = app['metadata']['name']
+        if name not in ['rcc-cc1-pilot', 'rcc-cc1-web']:
+            continue
+        status = app.get('status', {})
+        state = {'name': name, 'sync': status.get('sync', {}).get('status'),
+                 'health': status.get('health', {}).get('status'),
+                 'revision': status.get('sync', {}).get('revision'),
+                 'operation': status.get('operationState', {}).get('phase')}
+        if state['sync'] != 'Synced' or state['health'] != 'Healthy':
+            failures.append('Application is not Synced/Healthy: ' + name)
+        if app.get('spec', {}).get('syncPolicy', {}).get('automated') is not None:
+            failures.append('Unexpected automatic sync policy: ' + name)
+        if app['metadata'].get('finalizers'):
+            failures.append('Unexpected Application deletion finalizer: ' + name)
+        app_states.append(state)
+    if len(app_states) != 2:
+        failures.append('Expected two manually managed Applications')
+
+    targets = prometheus('/api/v1/targets')['data']['activeTargets']
+    metrics = [{'service': target['labels'].get('service'), 'health': target['health'],
+                'errorPresent': bool(target.get('lastError'))} for target in targets
+               if target['labels'].get('namespace') == 'argocd']
+    if len(metrics) != 3 or any(target['health'] != 'up' for target in metrics):
+        failures.append('Argo CD metrics are missing or unavailable')
+
+    pods = []
+    for pod in kube('-n', 'argocd', 'get', 'pods', '-o', 'json')['items']:
+        if pod['metadata'].get('deletionTimestamp'):
+            continue
+        states = pod.get('status', {}).get('containerStatuses', [])
+        pods.append({'name': pod['metadata']['name'], 'phase': pod['status'].get('phase'),
+                     'ready': bool(states) and all(state.get('ready') for state in states),
+                     'restarts': sum(state.get('restartCount', 0) for state in states)})
+    if len(pods) != 4 or any(not pod['ready'] for pod in pods):
+        failures.append('Expected four ready core Argo CD pods')
+
+    assets = []
+    for path, original in json.loads((ROOT / 'evidence/public-web-before.json').read_text()).items():
+        with urllib.request.urlopen('https://rcc.cc1.opl.io.kr' + path, timeout=20) as response:
+            digest = hashlib.sha256(response.read()).hexdigest()
+            assets.append({'path': path, 'status': response.status, 'unchanged': digest == original})
+        if digest != original:
+            failures.append('Public RCC asset differs from the verified takeover: ' + path)
+
+    baseline = json.loads((ROOT / 'evidence/workloads-before.json').read_text())['items']
+    live = {(item['kind'], item['metadata']['namespace'], item['metadata']['name']): item
+            for item in kube('get', 'deployment,statefulset', '-A', '-o', 'json')['items']}
+    unchanged = 0
+    for original in baseline:
+        identity = (original['kind'], original['metadata']['namespace'], original['metadata']['name'])
+        if identity == ('Deployment', 'polyon-rcc', 'polyon-rcc-web'):
+            continue
+        current = live.get(identity)
+        if not current or current['metadata']['uid'] != original['metadata']['uid'] or current['spec'] != original['spec']:
+            failures.append('Non-adopted workload differs from baseline: ' + '/'.join(identity))
+        else:
+            unchanged += 1
+
+    resource_samples = {expression: query(expression) for expression in [
+        'sum(container_memory_working_set_bytes{namespace="argocd",container!="",container!="POD"})',
+        'sum(rate(container_cpu_usage_seconds_total{namespace="argocd",container!="",container!="POD"}[5m]))',
+        'min_over_time(up{namespace="argocd",service=~"argocd-metrics|argocd-server-metrics|argocd-repo-server"}[24h])',
+        'count_over_time(up{namespace="argocd",service=~"argocd-metrics|argocd-server-metrics|argocd-repo-server"}[24h])',
+        'ALERTS{alertname=~"RccArgo.*",alertstate="firing"}',
+    ]}
+    started = datetime.datetime.fromisoformat(json.loads((ROOT / 'evidence/web-sync-start.json').read_text())['startedAt'])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if now - started >= datetime.timedelta(hours=24):
+        samples = resource_samples['count_over_time(up{namespace="argocd",service=~"argocd-metrics|argocd-server-metrics|argocd-repo-server"}[24h])']
+        if len(samples) != 3 or any(float(sample['value'][1]) < 24 * 3600 / 30 * 0.95 for sample in samples):
+            failures.append('24-hour metrics sample coverage is below the 95% observation threshold')
+    if resource_samples['ALERTS{alertname=~"RccArgo.*",alertstate="firing"}']:
+        failures.append('An Argo CD alert is firing')
+    return {'observedAt': now.isoformat(), 'elapsedSinceWebTakeoverHours': round((now - started).total_seconds() / 3600, 3),
+            'observation24HoursElapsed': now - started >= datetime.timedelta(hours=24),
+            'applications': app_states, 'metrics': metrics, 'pods': pods,
+            'publicAssets': assets, 'unchangedOtherWorkloads': unchanged,
+            'resourceSamples': resource_samples, 'failures': failures,
+            'authenticatedUserJourneyVerified': False}
+
+
+stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+output = ROOT / 'evidence/observations' / (stamp + '.json')
+output.parent.mkdir(parents=True, exist_ok=True)
+try:
+    result = observe()
+except Exception as error:
+    result = {'observedAt': stamp, 'failures': ['Observation failed: ' + type(error).__name__],
+              'observation24HoursElapsed': False}
+output.write_text(json.dumps(result, indent=2) + '\n')
+(ROOT / 'evidence/observation-latest.json').write_text(json.dumps(result, indent=2) + '\n')
+print(json.dumps({'report': str(output), 'elapsedHours': result.get('elapsedSinceWebTakeoverHours'),
+                  'observation24HoursElapsed': result['observation24HoursElapsed'],
+                  'failureCount': len(result['failures']), 'failures': result['failures']}))
+raise SystemExit(1 if result['failures'] else 0)

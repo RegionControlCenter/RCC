@@ -79,6 +79,19 @@ ERR
 
 preflight_signing_key
 
+# Read-only ownership preflight. An unknown/unreachable state must not become
+# permission for the legacy deployer to overwrite a Git-owned web release.
+read_web_delivery_owner() {
+  local existing_namespace
+  existing_namespace="$("$here/kubectl-cc1" get namespace "$app_namespace" --ignore-not-found -o name)" || return
+  if [[ -z "$existing_namespace" ]]; then
+    # A verified absent namespace is a fresh install, not a connection error.
+    return 0
+  fi
+  "$here/kubectl-cc1" -n "$app_namespace" get deployment,service -o json | node "$here/delivery-filter.mjs" owner
+}
+rcc_web_delivery_owner="$(read_web_delivery_owner)"
+
 # Beszel is not installed on CC1. The dashboard's Beszel-backed metrics stay
 # unavailable until a separate CC1 read-only metrics authority is provisioned.
 
@@ -540,7 +553,10 @@ sed \
   -e "s#__POLYON_RCC_WEB_IMAGE__#${web_image}#g" \
   -e "s#__POLYON_RCC_BACKEND_IMAGE__#${backend_image}#g" \
   "$here/rcc-cc1.yaml" >"$tmp/rcc.yaml"
-k apply -f - <"$tmp/rcc.yaml"
+# Refresh ownership immediately before applying; a long image build may have
+# overlapped the explicit Argo CD handoff.
+rcc_web_delivery_owner="$(read_web_delivery_owner)"
+node "$here/delivery-filter.mjs" filter "$rcc_web_delivery_owner" <"$tmp/rcc.yaml" | k apply -f -
 k -n "$app_namespace" rollout status deployment/polyon-rcc-backend --timeout=10m
 k -n "$app_namespace" rollout status deployment/polyon-rcc-web --timeout=10m
 sed -e "s#__POLYON_KNOWLEDGE_EMBEDDING_IMAGE__#${knowledge_image}#g" "$repo/deploy/agent/knowledge-embedding.json" | k apply -f -
@@ -565,7 +581,12 @@ else
 fi
 
 echo "[9/9] CC1 application deployment complete"
-echo "WEB_IMAGE=$web_image"
+if [[ "$rcc_web_delivery_owner" == "argocd" ]]; then
+  echo "WEB_DELIVERY_OWNER=argocd"
+  echo "WEB_IMAGE_BUILT_NOT_APPLIED=$web_image"
+else
+  echo "WEB_IMAGE=$web_image"
+fi
 echo "BACKEND_IMAGE=$backend_image"
 echo "MCP_IMAGE=$mcp_image"
 echo "OPENCLAW_IMAGE=$openclaw_image"

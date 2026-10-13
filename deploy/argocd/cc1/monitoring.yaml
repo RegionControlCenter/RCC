@@ -1,0 +1,81 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rcc-argocd-prometheus-metrics
+  namespace: argocd
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+              operator.prometheus.io/name: kps-prometheus
+      ports:
+        - protocol: TCP
+          port: 8082
+        - protocol: TCP
+          port: 8083
+        - protocol: TCP
+          port: 8084
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: rcc-argocd
+  namespace: argocd
+spec:
+  namespaceSelector:
+    matchNames: [argocd]
+  selector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [argocd-metrics, argocd-server-metrics, argocd-repo-server]
+  endpoints:
+    - port: metrics
+      interval: 30s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: rcc-argocd
+  namespace: argocd
+spec:
+  groups:
+    - name: rcc.argocd.delivery
+      rules:
+        - alert: RccArgoAppDegraded
+          expr: argocd_app_info{project="rcc-platform",health_status="Degraded"} == 1
+          for: 5m
+          labels:
+            severity: warning
+            owner: rcc
+          annotations:
+            summary: Argo CD application has remained Degraded for five minutes
+            description: Inspect the exact deployed revision and service health; sync success alone is not completion.
+        - alert: RccArgoProductionDrift
+          expr: argocd_app_info{name="rcc-cc1-web",sync_status="OutOfSync"} == 1
+          for: 10m
+          labels:
+            severity: warning
+            owner: rcc
+          annotations:
+            summary: RCC web desired and live state differ
+            description: Check whether a reviewed manual deployment is pending before changing any resource.
+        - alert: RccArgoMetricsUnavailable
+          expr: |
+            up{namespace="argocd",service=~"argocd-metrics|argocd-server-metrics|argocd-repo-server"} == 0
+            or absent(up{namespace="argocd",service="argocd-metrics"})
+            or absent(up{namespace="argocd",service="argocd-server-metrics"})
+            or absent(up{namespace="argocd",service="argocd-repo-server"})
+          for: 5m
+          labels:
+            severity: warning
+            owner: rcc
+          annotations:
+            summary: An Argo CD metrics endpoint is unavailable

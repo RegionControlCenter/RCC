@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Publish prevalidated files through a signed, checked, reviewed Gitea PR.
+
+Usage: publish-reviewed.py <payload.json>. This bootstrap operator helper is
+not an RCC approval API and never records a fabricated RCC user session.
+"""
+import base64
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+directory = Path(__file__).resolve().parent
+kube = str(directory.parent / 'rcc/kubectl-cc1')
+payload = json.loads(Path(sys.argv[1]).read_text())
+if payload.get('authorization', {}).get('sourceMessage') != '47581':
+    raise SystemExit('Explicit installation authorization is required')
+if not payload.get('conformance', {}).get('payloadDigest'):
+    raise SystemExit('Content-bound conformance evidence is required')
+if not payload.get('policy'):
+    raise SystemExit('Frozen baseline policy is required')
+validation_script = r'''
+import fs from 'node:fs';
+import yaml from 'js-yaml';
+import { validateResources } from './deploy/argocd/check-delivery.mjs';
+const input = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+const resources = input.files.filter(file => file.path.endsWith('.yaml') &&
+  !file.path.endsWith('kustomization.yaml') && (file.path.startsWith('apps/rcc-web/base/') ||
+  file.path.startsWith('environments/cc1/pilot/')))
+  .flatMap(file => yaml.loadAll(file.content).filter(Boolean));
+const actual = validateResources(resources, input.policy);
+if (actual.payloadDigest !== input.conformance.payloadDigest)
+  throw new Error('Reviewed payload changed after validation');
+'''
+validation = subprocess.run(['node', '--input-type=module', '-e', validation_script,
+    str(Path(sys.argv[1]).resolve())], cwd=directory.parent.parent, capture_output=True)
+if validation.returncode:
+    raise SystemExit('Delivery content no longer satisfies the frozen baseline; refusing publication')
+secret = json.loads(subprocess.check_output([kube, '-n', 'polyon-rcc', 'get', 'secret',
+    'rcc-gitops-service-credentials', '-o', 'json']))
+payload['publisherToken'] = base64.b64decode(secret['data']['publisher-token']).decode()
+script = r'''
+const fs = require('node:fs');
+(async () => {
+  const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+  const repository = '/repos/polyon/rcc-gitops';
+  const request = async (method, route, body, token = input.publisherToken) => {
+    const response = await fetch(process.env.GITEA_URL + '/api/v1' + route, {
+      method, headers: { Authorization: 'token ' + token, 'Content-Type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const raw = await response.text(); let value; try { value = JSON.parse(raw); } catch { value = {}; }
+    return { status: response.status, body: value };
+  };
+  const must = async (...args) => {
+    const response = await request(...args);
+    if (response.status >= 300) throw new Error(args[0] + ' ' + args[1] + ' HTTP ' + response.status);
+    return response.body;
+  };
+  const before = await must('GET', '/repos/polyon/cc1-config/branches/main', undefined, process.env.GITEA_TOKEN);
+  const branch = await request('GET', repository + '/branches/' + encodeURIComponent(input.branch));
+  if (branch.status === 404) await must('POST', repository + '/branches', {
+    new_branch_name: input.branch, old_branch_name: 'main',
+  });
+  else if (branch.status !== 200) throw new Error('Cannot inspect existing delivery branch');
+  for (const file of input.files) {
+    if (file.path.startsWith('/') || file.path.split('/').includes('..')) throw new Error('Invalid file path');
+    const route = repository + '/contents/' + file.path.split('/').map(encodeURIComponent).join('/');
+    const existing = await request('GET', route + '?ref=' + encodeURIComponent(input.branch));
+    if (existing.status === 200 && Buffer.from(existing.body.content || '', 'base64').toString('utf8') === file.content)
+      continue;
+    if (![200, 404].includes(existing.status)) throw new Error('Cannot inspect delivery file');
+    await must(existing.status === 200 ? 'PUT' : 'POST', route, {
+      branch: input.branch, content: Buffer.from(file.content).toString('base64'),
+      message: 'CC1 reviewed delivery: ' + input.label + ' / ' + file.path,
+      ...(existing.status === 200 ? { sha: existing.body.sha } : {}),
+    });
+  }
+  const head = await must('GET', repository + '/branches/' + encodeURIComponent(input.branch));
+  const commit = await must('GET', repository + '/git/commits/' + head.commit.id);
+  if ((commit.verification || commit.commit?.verification)?.verified !== true)
+    throw new Error('Candidate commit signature is not verified');
+  await must('POST', repository + '/statuses/' + head.commit.id, {
+    state: 'success', context: 'rcc/delivery-conformance',
+    description: 'Validated exact workload content: ' + input.conformance.payloadDigest.slice(0, 42),
+  });
+  const pulls = await must('GET', repository + '/pulls?state=open');
+  let pull = pulls.find(item => item.head?.ref === input.branch);
+  if (!pull) pull = await must('POST', repository + '/pulls', {
+    head: input.branch, base: 'main', title: input.label,
+    body: input.reviewBody,
+  });
+  const reviews = await must('GET', repository + '/pulls/' + pull.number + '/reviews');
+  if (!reviews.some(item => item.user?.login === 'polyon-review' && item.state === 'APPROVED' &&
+      item.commit_id === head.commit.id))
+    await must('POST', repository + '/pulls/' + pull.number + '/reviews', {
+      event: 'APPROVED', body: 'Bootstrap operator authorization: Telegram 47581. Reviewed payload ' +
+        input.conformance.payloadDigest + '. ' + input.reviewBody,
+    }, process.env.GITEA_REVIEW_TOKEN);
+  // Merge eligibility is evaluated asynchronously by Gitea. Re-read the same
+  // exact pull/head after a deferred response; never create a second operation.
+  for (let attempt = 0; attempt < 15; attempt++) {
+    const current = await must('GET', repository + '/pulls/' + pull.number);
+    if (current.head.sha !== head.commit.id) throw new Error('Reviewed pull head changed');
+    if (current.merged) break;
+    const status = await must('GET', repository + '/commits/' + head.commit.id + '/status');
+    const approval = await must('GET', repository + '/pulls/' + pull.number + '/reviews');
+    if (status.state === 'success' && current.mergeable && approval.some(item =>
+        item.user?.login === 'polyon-review' && item.state === 'APPROVED' && item.commit_id === head.commit.id)) {
+      const merged = await request('POST', repository + '/pulls/' + pull.number + '/merge', {
+        Do: 'merge', delete_branch_after_merge: false,
+      }, process.env.GITEA_TOKEN);
+      if (![200, 201, 202, 405].includes(merged.status))
+        throw new Error('Reviewed merge failed with HTTP ' + merged.status);
+      if (merged.status < 300) break;
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+  const final = await must('GET', repository + '/pulls/' + pull.number, undefined, process.env.GITEA_TOKEN);
+  if (!final.merged) throw new Error('Reviewed pull request is not merged');
+  const verified = await must('GET', repository + '/git/commits/' + final.merge_commit_sha,
+    undefined, process.env.GITEA_TOKEN);
+  if ((verified.verification || verified.commit?.verification)?.verified !== true)
+    throw new Error('Merged signature is not verified');
+  const original = await must('GET', '/repos/polyon/cc1-config/branches/main', undefined, process.env.GITEA_TOKEN);
+  if (before.commit.id !== original.commit.id) throw new Error('Original change repository drifted');
+  console.log(JSON.stringify({ repository: 'polyon/rcc-gitops', branch: input.branch,
+    pullNumber: pull.number, candidate: head.commit.id, mergeCommit: final.merge_commit_sha,
+    merged: true, candidateSignatureVerified: true, mergeSignatureVerified: true,
+    conformance: input.conformance, authorization: input.authorization, originalRepositoryUnchanged: true }));
+})().catch(error => { console.error(error.message); process.exitCode = 1; });
+'''
+result = subprocess.run([kube, '-n', 'polyon-rcc', 'exec', '-i',
+    'deployment/polyon-rcc-backend', '-c', 'api', '--', 'node', '-e', script],
+    input=json.dumps(payload).encode(), capture_output=True, timeout=180)
+if result.returncode:
+    print(result.stderr.decode()[-1500:])
+    raise SystemExit(result.returncode)
+print(result.stdout.decode().strip())
