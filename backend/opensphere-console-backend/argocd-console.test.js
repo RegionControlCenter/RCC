@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { SESSION_PATH, PREFIX, APP_PATH, COOKIE, TTL, parsePath, nativeHtml, createArgoConsole } = require('./argocd-console');
+const { SESSION_PATH, LOGOUT_PATH, PREFIX, APP_PATH, COOKIE, TTL, parsePath, nativeHtml, createArgoConsole } = require('./argocd-console');
 const origin = 'https://console.example.invalid';
 const key = Buffer.alloc(32, 7);
 const makeToken = (sub, exp) => ['fixture', Buffer.from(JSON.stringify({ sub, exp })).toString('base64url'), 'fixture'].join('.');
@@ -112,6 +112,14 @@ test('native streams are terminated at the ticket expiry instead of keeping an e
   const f = await fixture(t), cookie = await f.session(); f.state.now += TTL - 80; f.state.stream = true;
   const response = await f.fetchAt(PREFIX + '/api/v1/stream/applications', { headers: { cookie } });
   assert.equal(response.status, 200); await assert.rejects(response.text());
+});
+test('RCC logout uses a cookie-matching path and immediately closes active native streams', async t => {
+  const f = await fixture(t), cookie = await f.session(); f.state.stream = true;
+  assert.ok(LOGOUT_PATH.startsWith(PREFIX + '/'));
+  const response = await f.fetchAt(PREFIX + '/api/v1/stream/applications', { headers: { cookie } });
+  const ended = assert.rejects(response.text());
+  const logout = await f.fetchAt(LOGOUT_PATH, { method: 'DELETE', headers: { origin, cookie } });
+  assert.equal(logout.status, 204); assert.match(logout.headers.get('set-cookie'), /Max-Age=0/); await ended;
 });
 test('only an upstream-local redirect is rewritten into the authenticated prefix', async t => {
   const f = await fixture(t), cookie = await f.session(); f.state.redirect = '/applications';

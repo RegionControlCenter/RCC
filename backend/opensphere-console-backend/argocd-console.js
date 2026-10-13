@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const SESSION_PATH = '/api/platform/argocd/console-session';
 const PREFIX = '/api/platform/argocd/console';
 const APP_PATH = PREFIX + '/applications';
+const LOGOUT_PATH = PREFIX + '/logout';
 const COOKIE = 'rcc_argocd_console';
 const TTL = 15 * 60 * 1000;
 const UPSTREAM_HOST = 'argocd-server.argocd.svc.cluster.local';
@@ -115,7 +116,7 @@ function createArgoConsole({ key, token, ca, publicOrigin, verifyReader,
     const parsed = parsePath(req.url);
     if (!session && !parsed) return false;
     try {
-      if (session && req.method === 'DELETE') {
+      if ((session || parsed?.path === '/logout' || parsed?.path === '/api/v1/session') && req.method === 'DELETE') {
         sameOrigin(req);
         let subject = null;
         if (enabled) { try { subject = open(req).sub; } catch { /* expired streams are already bounded */ } }
@@ -123,7 +124,8 @@ function createArgoConsole({ key, token, ca, publicOrigin, verifyReader,
         for (const connection of active) {
           if (connection.cookie === cookieValue(req.headers.cookie) || (subject && connection.subject === subject)) connection.up.destroy();
         }
-        send(res, 204, null, { 'set-cookie': clearCookie() }); return true;
+        const nativeLogout = parsed?.path === '/api/v1/session';
+        send(res, nativeLogout ? 200 : 204, nativeLogout ? {} : null, { 'set-cookie': clearCookie() }); return true;
       }
       if (!enabled) fail(503, '원본 관리 화면 연결이 준비되지 않았습니다.');
       if (session) {
@@ -142,11 +144,6 @@ function createArgoConsole({ key, token, ca, publicOrigin, verifyReader,
       if (parsed.invalid) fail(400, '지원하지 않는 원본 화면 경로입니다.');
       if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin' && req.headers['sec-fetch-site'] !== 'none') fail(403, 'RCC 화면에서 다시 연결하십시오.');
       if (req.headers.origin && req.headers.origin !== origin) fail(403, 'RCC 화면에서 다시 연결하십시오.');
-      if (req.method === 'DELETE' && parsed.path === '/api/v1/session') {
-        sameOrigin(req); const ticket = open(req);
-        for (const connection of active) if (connection.subject === ticket.sub) connection.up.destroy();
-        send(res, 200, {}, { 'set-cookie': clearCookie() }); return true;
-      }
       if (!['GET', 'HEAD'].includes(req.method)) fail(403, '배포 변경은 기존 Git 승인 절차를 사용하십시오.');
       if (parsed.path.startsWith('/auth/') || parsed.path.startsWith('/extensions/') || /\/exec(?:\/|$)/.test(parsed.path)) fail(403, '현재 연결 권한으로 사용할 수 없는 기능입니다.');
       const ticket = open(req);
@@ -213,4 +210,4 @@ function createArgoConsole({ key, token, ca, publicOrigin, verifyReader,
   return { enabled, handle };
 }
 
-module.exports = { SESSION_PATH, PREFIX, APP_PATH, COOKIE, TTL, CSP, credentials, parsePath, nativeHtml, createArgoConsole };
+module.exports = { SESSION_PATH, LOGOUT_PATH, PREFIX, APP_PATH, COOKIE, TTL, CSP, credentials, parsePath, nativeHtml, createArgoConsole };

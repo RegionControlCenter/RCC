@@ -89,7 +89,7 @@ export class AuthService {
   // and let a new connection await that clear to avoid a late cookie race.
   private resetArgoConsole(): void {
     this.argoConsoleReset = this.argoConsoleReset.catch(() => undefined).then(async () => {
-      try { await fetch('/api/platform/argocd/console-session', { method: 'DELETE', credentials: 'same-origin', signal: AbortSignal.timeout(5000) }); }
+      try { await fetch('/api/platform/argocd/console/logout', { method: 'DELETE', credentials: 'same-origin', signal: AbortSignal.timeout(5000) }); }
       catch { /* live role and short ticket expiry remain server-enforced */ }
     });
   }

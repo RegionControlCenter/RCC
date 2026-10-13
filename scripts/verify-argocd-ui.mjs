@@ -48,6 +48,7 @@ async function fixture({admin=true,viewport={width:1440,height:1000},clock=false
       state.consoleCalls++;
       return route.fulfill({status:state.consoleCode,json:state.consoleCode===201?{path:state.consolePath,mode:'read',expiresAt:new Date(Date.now()+900000).toISOString()}:{error:'isolated native fixture error'}});
     }
+    if (url.pathname==='/api/platform/argocd/console/logout' && route.request().method()==='DELETE') return route.fulfill({status:204,body:''});
     if (url.pathname.startsWith('/api/platform/argocd/console/')) return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Isolated native frame fixture</title><h1>Isolated native frame fixture</h1>'});
     if (url.pathname==='/api/catalog/entities') return route.fulfill({json:[]});
     if (url.pathname.startsWith('/api/')||url.pathname.startsWith('/auth/')) return route.fulfill({status:404,json:{error:'Not part of this isolated UI fixture'}});
