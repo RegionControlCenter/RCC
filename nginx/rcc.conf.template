@@ -170,8 +170,8 @@ server {
         proxy_set_header X-OS-Correlation-ID $rcc_correlation_id;
         proxy_buffering off;
         proxy_read_timeout 80s;
-        # Security headers including frame-ancestors 'self' come from the BFF;
-        # do not inherit the RCC shell's frame-ancestors 'none'.
+        # The BFF supplies its own security headers and denies framing. The
+        # original Argo tool opens as a standalone top-level document.
         add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
     }
 

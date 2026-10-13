@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const vm = require('node:vm');
 const { SESSION_PATH, LOGOUT_PATH, PREFIX, APP_PATH, COOKIE, TTL, parsePath, nativeHtml, createArgoConsole } = require('./argocd-console');
 const origin = 'https://console.example.invalid';
 const key = Buffer.alloc(32, 7);
@@ -48,7 +49,7 @@ test('native routing preserves the real frontend but rejects encoded traversal b
   assert.equal(parsePath('/unrelated'), null);
   assert.deepEqual(parsePath(APP_PATH + '?view=tiles'), { path: '/applications', query: '?view=tiles' });
   for (const suffix of ['/../identity', '/%2e%2e/x', '/%2Fapi', '/%5cx', '/a\\b']) assert.equal(parsePath(PREFIX + suffix).invalid, true);
-  assert.equal(nativeHtml('<base href="/"><script src="main.js"></script>'), `<base href="${PREFIX}/"><script src="main.js"></script>`);
+  assert.equal(nativeHtml('<base href="/"><script src="main.js"></script>'), `<base href="${PREFIX}/"><script defer src="${PREFIX}/rcc-session.js"></script><script src="main.js"></script>`);
   assert.throws(() => nativeHtml('<html>Unexpected upstream</html>'));
 });
 test('handoff encrypts the verified RCC bearer and bounds the cookie without exposing the Argo token', async t => {
@@ -74,13 +75,29 @@ test('browser credentials and identity headers are replaced, TLS is validated, a
   const response = await f.fetchAt(APP_PATH, { headers: { cookie, authorization: 'Bearer malicious', 'x-rcc-user': 'forged', 'x-forwarded-host': 'outside.invalid' } });
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('set-cookie'), null); assert.equal(response.headers.get('etag'), null);
-  assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+  assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   assert.match(await response.text(), new RegExp(PREFIX.replaceAll('/', '\\/') + '\\/'));
   assert.equal(f.state.seen[0].url, '/applications'); assert.equal(f.state.seen[0].headers.authorization, 'Bearer fixture-argo-service-token');
   for (const header of ['cookie', 'x-rcc-user', 'x-forwarded-host']) assert.equal(f.state.seen[0].headers[header], undefined);
 });
 test('a spoofed bearer header never substitutes for the encrypted console ticket', async t => {
   const f = await fixture(t); assert.equal((await f.fetchAt(APP_PATH, { headers: { authorization: 'Bearer ' + f.bearer } })).status, 401); assert.equal(f.state.seen.length, 0);
+});
+test('the top-level session companion renews via RCC without exposing credentials or fetching upstream', async t => {
+  const f = await fixture(t), path = PREFIX + '/rcc-session.js';
+  assert.equal((await f.fetchAt(path)).status, 401);
+  const cookie = await f.session(), response = await f.fetchAt(path, { headers: { cookie } });
+  assert.equal(response.status, 200); assert.match(response.headers.get('content-type'), /text\/javascript/);
+  const script = await response.text();
+  assert.ok(!script.includes(f.bearer)); assert.ok(!script.includes('fixture-argo-service-token')); assert.equal(f.state.seen.length, 0);
+  let timer, delay, redirected; const listeners = {};
+  const location = { pathname: APP_PATH + '/argocd/rcc-cc1-web', search: '?view=tree', replace: value => redirected = value };
+  vm.runInNewContext(script, { Date: { now: () => f.state.now }, location, encodeURIComponent,
+    setTimeout: (fn, ms) => { timer = fn; delay = ms; }, document: { hidden: false, addEventListener: (name, fn) => listeners[name] = fn }, addEventListener: (name, fn) => listeners[name] = fn });
+  assert.equal(delay, TTL - 45000); timer(); assert.equal(redirected, undefined);
+  f.state.now += TTL - 45000; listeners.visibilitychange();
+  assert.equal(redirected, '/argocd?auto=1&nativeReturn=' + encodeURIComponent(location.pathname + location.search));
+  f.state.allowed = false; assert.equal((await f.fetchAt(path, { headers: { cookie } })).status, 403);
 });
 test('tampering and duplicate cookie values fail closed', async t => {
   const f = await fixture(t), cookie = await f.session();

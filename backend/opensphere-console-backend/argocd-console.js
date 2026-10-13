@@ -14,7 +14,7 @@ const LOGOUT_PATH = PREFIX + '/logout';
 const COOKIE = 'rcc_argocd_console';
 const TTL = 15 * 60 * 1000;
 const UPSTREAM_HOST = 'argocd-server.argocd.svc.cluster.local';
-const CSP = "default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
+const CSP = "default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'";
 const PASS_HEADERS = new Set(['accept', 'accept-language', 'content-type', 'user-agent',
   'if-none-match', 'if-modified-since', 'range', 'last-event-id']);
 const DROP_RESPONSE = new Set(['set-cookie', 'connection', 'keep-alive', 'transfer-encoding',
@@ -55,7 +55,13 @@ function nativeHtml(value) {
   // and the private Argo operator UI/API retain their original root paths.
   const bases = value.match(/<base\s+href=["']\/["']\s*\/?\s*>/g) || [];
   if (bases.length !== 1) fail(502, '원본 관리 화면의 접속 경로를 확인하지 못했습니다.');
-  return value.replace(bases[0], `<base href="${PREFIX}/">`);
+  return value.replace(bases[0], `<base href="${PREFIX}/"><script defer src="${PREFIX}/rcc-session.js"></script>`);
+}
+
+function sessionCompanion(expires) {
+  // Only a lease timestamp reaches the browser, never either bearer. Renewal
+  // uses the real RCC login in a top-level page, then returns to an allowed app.
+  return `'use strict';(()=>{const deadline=${JSON.stringify(expires - 45000)};let leaving=false;const renew=()=>{if(leaving||Date.now()<deadline)return;leaving=true;location.replace('/argocd?auto=1&nativeReturn='+encodeURIComponent(location.pathname+location.search));};setTimeout(renew,Math.max(0,deadline-Date.now()));document.addEventListener('visibilitychange',()=>{if(!document.hidden)renew();});addEventListener('pageshow',renew);})();`;
 }
 
 function createArgoConsole({ key, token, ca, publicOrigin, verifyReader,
@@ -149,6 +155,12 @@ function createArgoConsole({ key, token, ca, publicOrigin, verifyReader,
       const ticket = open(req);
       const actor = await verifyReader({ headers: { authorization: 'Bearer ' + ticket.bearer }, method: 'GET', url: req.url }, { requireAal2: false });
       if (actor.sub !== ticket.sub) fail(401, '로그인 계정이 변경됐습니다. 다시 연결하십시오.');
+      if (parsed.path === '/rcc-session.js') {
+        const body = sessionCompanion(ticket.exp);
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store',
+          'content-security-policy': CSP, 'x-content-type-options': 'nosniff' });
+        res.end(req.method === 'HEAD' ? undefined : body); return true;
+      }
       const headers = {};
       for (const [name, value] of Object.entries(req.headers)) if (PASS_HEADERS.has(name.toLowerCase())) headers[name.toLowerCase()] = value;
       headers.authorization = 'Bearer ' + (typeof token === 'function' ? token() : token);
@@ -210,4 +222,4 @@ function createArgoConsole({ key, token, ca, publicOrigin, verifyReader,
   return { enabled, handle };
 }
 
-module.exports = { SESSION_PATH, LOGOUT_PATH, PREFIX, APP_PATH, COOKIE, TTL, CSP, credentials, parsePath, nativeHtml, createArgoConsole };
+module.exports = { SESSION_PATH, LOGOUT_PATH, PREFIX, APP_PATH, COOKIE, TTL, CSP, credentials, parsePath, nativeHtml, sessionCompanion, createArgoConsole };

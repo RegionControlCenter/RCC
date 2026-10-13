@@ -389,7 +389,8 @@ export class AuthService {
   }
 
   private clearSession(broadcast = true): void {
-    this.resetArgoConsole();
+    // An anonymous new RCC tab must not clear another tab's native ticket.
+    if (this.subject()) this.resetArgoConsole();
     if (broadcast && this.subject()) this.sessionChannel?.postMessage({ type: 'logout', subject: this.subject() });
     this.sessionEpoch++;
     if (this.refreshTimer !== null) {

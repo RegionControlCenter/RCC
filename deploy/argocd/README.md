@@ -211,9 +211,10 @@ deployment history, stale compare evidence and unobserved business verification.
 
 ## Native Argo CD frontend (Telegram 47612)
 
-The same `/argocd` menu now defaults to the **original Argo CD frontend** in an
-RCC-authenticated frame; **상태 요약** retains the independent summary. **새 창에서
-열기** opens the original frontend on the same authenticated route. This is not
+The same `/argocd` menu now defaults to a launch panel for the **original Argo CD
+frontend** as an independent full-page document, never an iframe. **상태 요약**
+retains the independent summary. **원본 관리 화면 열기** replaces the RCC page;
+**새 창에서 열기** opens a separate tab on the same authenticated route. This is not
 a duplicate implementation of Argo's resource tree, diff, logs or history UI.
 
 `POST /api/platform/argocd/console-session` verifies a real RCC browser login and
@@ -257,7 +258,10 @@ only to the Argo server in the two approved application namespaces.
 
 The reverse proxy validates Argo's existing public certificate against its
 exact service DNS name, strips browser identity/cookies/authorization, and
-rewrites only the original HTML base href. The verified native JS/CSS remain
+rewrites the original HTML base href and adds a small external RCC lease companion.
+Before ticket expiry the companion navigates through the real RCC login and back
+to an allowlisted native application route; no credential enters the script.
+`frame-ancestors 'none'` prevents embedding the native tool. The native JS/CSS remain
 unaltered. No public Argo Ingress/DNS, shared admin credential, new Okta client,
 disabled Argo auth, or upstream root-path change is introduced; private operator
 access and existing observation jobs continue to work.
@@ -271,7 +275,7 @@ during reader-token rotation; rotate it with a backend restart when invalidating
 all tickets. If Argo's certificate changes, replace only the public `ca.crt`
 after verifying the new certificate. Never disable TLS verification.
 
-Rollback removes the frame entry using a reviewed prior web image and restores
+Rollback removes the launch entry using a reviewed prior web image and restores
 the prior backend image/spec. Remove only this account binding/new native Role
 bindings/NetworkPolicy after checking no active reader depends on them. Never
 restore complete old Secret/ConfigMap objects over unrelated changes.
