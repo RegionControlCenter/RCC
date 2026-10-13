@@ -402,6 +402,15 @@ const documents = [
       'governed-change', 'llm-key', 'retention'],
   }),
   doc({
+    sourceId: 'help-center/rcc-argocd',
+    title: true,
+    path: 'OpenSphere-console/docs/manual/RCC-ARGO-CD.md',
+    documentType: 'guide', authorityTier: 2,
+    perspective: ['k8s-cluster-ceph'], plane: ['p1-control'],
+    component: ['rcc', 'argocd', 'gitea'], audience: ['admin', 'operator'],
+    tags: ['help-center', 'manual-band-operate', 'rcc', 'argocd', 'gitops', 'delivery'],
+  }),
+  doc({
     sourceId: 'help-center/perspective-06-api',
     title: '6. API',
     path: 'OpenSphere-console/docs/manual/06-API.md',

@@ -13,6 +13,7 @@ import UserMultiple16 from '@carbon/icons/es/user--multiple/16';
 import UserAdmin16 from '@carbon/icons/es/user--admin/16';
 import Grid16 from '@carbon/icons/es/grid/16';
 import Kubernetes16 from '@carbon/icons/es/kubernetes/16';
+import ContinuousDeployment16 from '@carbon/icons/es/continuous-deployment/16';
 import ChatBot16 from '@carbon/icons/es/chat-bot/16';
 import Settings16 from '@carbon/icons/es/settings/16';
 import ChevronLeft16 from '@carbon/icons/es/chevron--left/16';
@@ -117,6 +118,11 @@ interface NavBand {
           @if (agentAdmin()) {
             <a clrVerticalNavLink routerLink="/agent" routerLinkActive="active">
               <img clrVerticalNavIcon class="openclaw-product-logo" src="/logos/products/openclaw.svg" alt="" width="20" height="20" />OpenClaw
+            </a>
+          }
+          @if (psp.isAdmin()) {
+            <a clrVerticalNavLink routerLink="/argocd" routerLinkActive="active" ariaCurrentWhenActive="page">
+              <os-cicon clrVerticalNavIcon [icon]="iconArgoCd" [size]="20" />Argo CD 관리
             </a>
           }
           <a clrVerticalNavLink routerLink="/studio/directus" routerLinkActive="active">
@@ -399,6 +405,7 @@ export class OsShell {
   readonly iconChevLeft = ChevronLeft16;
   readonly iconChevRight = ChevronRight16;
   readonly iconDirectus = Application16;
+  readonly iconArgoCd = ContinuousDeployment16;
   /** nav 항목 → Carbon 아이콘(접힘 레일 필수). 경로 키워드 매핑, 기본 Grid. */
   /** 플러그인 항목의 1단 아이콘 SVG(큐레이션에 없는 토큰 → 전체 라이브러리). 큐레이션/네이티브는 null(os-cicon 사용). */
   pluginSvg(item: NavItem): string | null {

@@ -18,6 +18,27 @@ KUBE = str(DIRECTORY.parent / 'rcc/kubectl-cc1')
 ROOT = Path(sys.argv[1])
 
 
+def observation_baseline():
+    # Preserve the original takeover evidence. A later, explicitly authorized
+    # feature release records a separate content-bound observation checkpoint.
+    descriptor = ROOT / 'evidence/active-observation-baseline.json'
+    if not descriptor.exists():
+        return {'workloads': ROOT / 'evidence/workloads-before.json',
+                'assets': ROOT / 'evidence/public-web-before.json', 'authorization': '47581'}
+    value = json.loads(descriptor.read_text())
+    if value.get('authorization', {}).get('sourceMessage') != '47598':
+        raise RuntimeError('Unrecognized observation baseline authority')
+    result = {'authorization': '47598'}
+    for name in ['workloads', 'assets']:
+        candidate = (ROOT / value[name]['path']).resolve()
+        if not candidate.is_relative_to((ROOT / 'evidence').resolve()):
+            raise RuntimeError('Observation baseline must remain inside evidence storage')
+        if hashlib.sha256(candidate.read_bytes()).hexdigest() != value[name]['sha256']:
+            raise RuntimeError('Observation baseline content changed')
+        result[name] = candidate
+    return result
+
+
 def kube(*arguments):
     process = subprocess.run([KUBE, *arguments], capture_output=True, timeout=45)
     if process.returncode:
@@ -38,6 +59,7 @@ def query(expression):
 
 
 def observe():
+    baseline_paths = observation_baseline()
     failures = []
     applications = kube('-n', 'argocd', 'get', 'applications', '-o', 'json')['items']
     app_states = []
@@ -79,14 +101,14 @@ def observe():
         failures.append('Expected four ready core Argo CD pods')
 
     assets = []
-    for path, original in json.loads((ROOT / 'evidence/public-web-before.json').read_text()).items():
+    for path, original in json.loads(baseline_paths['assets'].read_text()).items():
         with urllib.request.urlopen('https://rcc.cc1.opl.io.kr' + path, timeout=20) as response:
             digest = hashlib.sha256(response.read()).hexdigest()
             assets.append({'path': path, 'status': response.status, 'unchanged': digest == original})
         if digest != original:
             failures.append('Public RCC asset differs from the verified takeover: ' + path)
 
-    baseline = json.loads((ROOT / 'evidence/workloads-before.json').read_text())['items']
+    baseline = json.loads(baseline_paths['workloads'].read_text())['items']
     live = {(item['kind'], item['metadata']['namespace'], item['metadata']['name']): item
             for item in kube('get', 'deployment,statefulset', '-A', '-o', 'json')['items']}
     unchanged = 0
@@ -116,6 +138,7 @@ def observe():
     if resource_samples['ALERTS{alertname=~"RccArgo.*",alertstate="firing"}']:
         failures.append('An Argo CD alert is firing')
     return {'observedAt': now.isoformat(), 'elapsedSinceWebTakeoverHours': round((now - started).total_seconds() / 3600, 3),
+            'baselineAuthorizationMessage': baseline_paths['authorization'],
             'observation24HoursElapsed': now - started >= datetime.timedelta(hours=24),
             'applications': app_states, 'metrics': metrics, 'pods': pods,
             'publicAssets': assets, 'unchangedOtherWorkloads': unchanged,

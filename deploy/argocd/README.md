@@ -196,3 +196,15 @@ Gitea or databases to eliminate the bootstrap dependency.
 5. Only then review automatic sync or additional fixed services. Backend, runtime
    gateways, data migration, RCC adapter and OpenClaw updater are not silently
    included in this first takeover.
+
+## RCC native status entry (2026-10-13 follow-up, Telegram 47598)
+
+`Argo CD 관리` is a first-level RCC navigation entry at `/argocd`. The RCC Console
+administrator role gates the menu, route and every read request. The browser uses
+`GET /api/platform/argocd/status`; no Argo CD admin session is forwarded.
+`cc1/rcc-status-reader.yaml` grants the existing RCC backend only named-Application
+`get` for `rcc-cc1-web` and `rcc-cc1-pilot`, not list/write/Secret access.
+This follow-up updates the existing backend and the Argo-owned web release, but
+does **not** transfer backend ownership or enable auto-sync, prune or self-heal.
+The native page distinguishes sync, health, latest operation, last successful
+deployment history, stale compare evidence and unobserved business verification.

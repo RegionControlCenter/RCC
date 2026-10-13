@@ -5,6 +5,7 @@ import { MyInfo } from './pages/my-info';
 import { AdminLayout } from './pages/admin-layout';
 import { ManualPage } from './pages/manual';
 import { authenticatedGuard } from './core/authenticated.guard';
+import { consoleAdminGuard } from './core/console-admin.guard';
 import { AGENT_ADMIN_SECTIONS, agentAdminGuard } from './core/agent-nav';
 import { OC_SCREENS } from './pages/openclaw/oc-catalog';
 import { loadView } from './pages/openclaw/oc-views';
@@ -63,6 +64,11 @@ function pluginHostMatcher(segments: UrlSegment[]): UrlMatchResult | null {
 
 export const routes: Routes = [
   { path: '', component: RccOverviewPage, canActivate: [authenticatedGuard] },
+  {
+    path: 'argocd',
+    loadComponent: () => import('./pages/argocd-page').then(module => module.ArgoCdPage),
+    canActivate: [authenticatedGuard, consoleAdminGuard],
+  },
   {
     path: 'studio/directus',
     loadComponent: () => import('./pages/directus-page').then((module) => module.DirectusPage),

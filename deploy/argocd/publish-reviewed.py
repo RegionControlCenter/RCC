@@ -13,8 +13,11 @@ from pathlib import Path
 directory = Path(__file__).resolve().parent
 kube = str(directory.parent / 'rcc/kubectl-cc1')
 payload = json.loads(Path(sys.argv[1]).read_text())
-if payload.get('authorization', {}).get('sourceMessage') != '47581':
-    raise SystemExit('Explicit installation authorization is required')
+authorization = payload.get('authorization', {})
+if authorization.get('sourceMessage') not in ['47581', '47598']:
+    raise SystemExit('Explicit bootstrap or read-only RCC status UI authorization is required')
+if authorization.get('sourceMessage') == '47598' and authorization.get('scope') != 'RCC Argo CD read-only management menu and status':
+    raise SystemExit('Read-only status UI authorization does not permit another delivery scope')
 if not payload.get('conformance', {}).get('payloadDigest'):
     raise SystemExit('Content-bound conformance evidence is required')
 if not payload.get('policy'):
@@ -94,7 +97,7 @@ const fs = require('node:fs');
   if (!reviews.some(item => item.user?.login === 'polyon-review' && item.state === 'APPROVED' &&
       item.commit_id === head.commit.id))
     await must('POST', repository + '/pulls/' + pull.number + '/reviews', {
-      event: 'APPROVED', body: 'Bootstrap operator authorization: Telegram 47581. Reviewed payload ' +
+      event: 'APPROVED', body: 'Operator authorization: Telegram ' + input.authorization.sourceMessage + '. Reviewed payload ' +
         input.conformance.payloadDigest + '. ' + input.reviewBody,
     }, process.env.GITEA_REVIEW_TOKEN);
   // Merge eligibility is evaluated asynchronously by Gitea. Re-read the same

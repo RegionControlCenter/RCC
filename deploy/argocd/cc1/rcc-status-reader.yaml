@@ -1,0 +1,24 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rcc-argocd-status-reader
+  namespace: argocd
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [rcc-cc1-web, rcc-cc1-pilot]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rcc-argocd-status-reader
+  namespace: argocd
+subjects:
+  - kind: ServiceAccount
+    name: polyon-rcc-backend
+    namespace: polyon-rcc
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: rcc-argocd-status-reader

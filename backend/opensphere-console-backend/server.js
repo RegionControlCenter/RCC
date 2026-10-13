@@ -9,6 +9,7 @@ const { createNotificationApi } = require('./notification-api');
 const { createExternalChannelApi } = require('./external-channel-api');
 const { normalizedRecoveryEvidence } = require('./recovery-owner');
 const { createKubernetesReadProxy } = require('./kubernetes-read-proxy');
+const { createArgoStatusApi, STATUS_PATH: ARGOCD_STATUS_PATH } = require('./argocd-status');
 const { createHostApi, PLUGIN_API_NAMESPACE: HOST_PLUGIN_API_NAMESPACE } = require('./host-api');
 const {
   createBeszelMetricsApi,
@@ -784,6 +785,7 @@ function loadBeszelMetricsSource() {
 }
 
 const beszelMetricsSource = loadBeszelMetricsSource();
+const argoStatusApi = createArgoStatusApi({ verifyReader: verifyConsoleAdmin, k8sRequest });
 
 const prometheusMetricsClient=process.env.RCC_PROMETHEUS_URL?createPrometheusClient({baseUrl:process.env.RCC_PROMETHEUS_URL,bindings:JSON.parse(process.env.RCC_PROMETHEUS_HOST_BINDINGS||'{}')}):null;
 const beszelMetricsApi = createBeszelMetricsApi({
@@ -2778,6 +2780,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, authErrorStatus(e), { error: e.msg || 'Supabase status unavailable' });
       }
     }
+    if (p === ARGOCD_STATUS_PATH) return argoStatusApi(req, res);
     if (p === '/api/platform/gitea/status' && req.method === 'GET') {
       try {
         await verifyConsoleAdmin(req);

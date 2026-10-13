@@ -67,6 +67,7 @@ export class SearchService {
   constructor() { void this.capabilities.load(); }
 
   private available(result: SearchResult): boolean {
+    if (result.path === '/argocd' && !this.psp.isAdmin()) return false;
     const feature = this.featureForPath[result.path] ?? (result.path.startsWith('/agent/oc/') ? 'agent' : undefined);
     return !feature || this.capabilities.isNavigable(feature);
   }
@@ -97,6 +98,7 @@ export class SearchService {
   /** 정적 셸 페이지 인덱스 */
   private readonly STATIC: SearchResult[] = [
     { label: '홈', sublabel: 'PolyON RCC', path: '/', kind: 'page' },
+    { label: 'Argo CD 관리', sublabel: '배포 · 동기화 · 건강 상태', path: '/argocd', kind: 'page' },
     { label: 'Backbone Service Stack', sublabel: '관리 · BBSS 가용성', path: '/manage/bbss', kind: 'page' },
     { label: 'BBSS Supabase', sublabel: '관리 · Data & Identity 기반', path: '/manage/bbss/supabase', kind: 'page' },
     { label: 'BBSS Gitea', sublabel: '관리 · Declarative Change 기반', path: '/manage/bbss/gitea', kind: 'page' },
