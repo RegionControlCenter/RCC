@@ -1,11 +1,11 @@
-# OpenClaw 설정 커버리지 (RCC 콘솔, OpenClaw 2026.10.1)
+# OpenClaw 설정 커버리지 (RCC 콘솔, OpenClaw 2026.10.2)
 
 > 생성 파일 — 직접 고치지 말고 `backend/opensphere-console-backend/agent-console-coverage.js`를 고친 뒤
 > `node backend/opensphere-console-backend/scripts/gen-config-coverage.js` 를 실행한다. 정책(agent-console-policy.js)과
 > 시작 시 병합(enforceConfig, rcc-policy.json)이 같은 모듈을 쓰므로 이 표가 곧 집행 규칙이다.
 
-- 대상: OpenClaw 2026.10.1 (e178c39) — 스키마 출처 `ghcr.io/openclaw/openclaw@sha256:7d9b121b1d03779689ac802321403bd049cee0ebdcd552db95f81418f1ddb4f5 (isolated synthetic config schema)`
-- 스키마 최상위 키 45개, 3단계까지 키 경로 1684개(`openclaw-2026.10.1-config-keys.json`) — 모두 아래 규칙으로 분류됨(규칙 없는 키 = C).
+- 대상: OpenClaw 2026.10.2 (b8952d4) — 스키마 출처 `ghcr.io/openclaw/openclaw@sha256:904a62cb9502358de9a4441cb7f579ae94c346cfa9ccbdd2502d43c1ac66e77e (isolated synthetic config schema)`
+- 스키마 최상위 키 45개, 3단계까지 키 경로 1684개(`openclaw-2026.10.2-config-keys.json`) — 모두 아래 규칙으로 분류됨(규칙 없는 키 = C).
 - Control UI 설정 앱 28개 화면(사이드바 27 + 에이전트 기본 설정) 각각의 키를 화면별로 나눴다.
 
 ## 분류 기준

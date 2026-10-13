@@ -2,15 +2,24 @@
   "schemaVersion": 1,
   "repository": "openclaw/openclaw",
   "approved": {
-    "version": "2026.10.1",
-    "sourceRef": "v2026.10.1",
-    "sourceCommit": "e178c39e9aae3fa440735217f9aef9574f286677",
+    "version": "2026.10.2",
+    "sourceRef": "v2026.10.2",
+    "sourceCommit": "b8952d477f0c932d8ddc6da5c89cab5a169b6ff1",
     "platform": "linux/arm64",
-    "image": "ghcr.io/openclaw/openclaw@sha256:7d9b121b1d03779689ac802321403bd049cee0ebdcd552db95f81418f1ddb4f5",
-    "schemaFixture": "docs/design/openclaw-2026.10.1-config-keys.json",
+    "image": "ghcr.io/openclaw/openclaw@sha256:904a62cb9502358de9a4441cb7f579ae94c346cfa9ccbdd2502d43c1ac66e77e",
+    "schemaFixture": "docs/design/openclaw-2026.10.2-config-keys.json",
     "gatewayProtocol": 4
   },
   "previous": [
+    {
+      "version": "2026.10.1",
+      "sourceRef": "v2026.10.1",
+      "sourceCommit": "e178c39e9aae3fa440735217f9aef9574f286677",
+      "platform": "linux/arm64",
+      "image": "ghcr.io/openclaw/openclaw@sha256:7d9b121b1d03779689ac802321403bd049cee0ebdcd552db95f81418f1ddb4f5",
+      "schemaFixture": "docs/design/openclaw-2026.10.1-config-keys.json",
+      "gatewayProtocol": 4
+    },
     {
       "version": "2026.9.8",
       "sourceRef": "v2026.9.8",

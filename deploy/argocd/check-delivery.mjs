@@ -48,6 +48,32 @@ export function validateResources(resources, policy) {
         if (canonical(spec) !== canonical(original.spec))
           throw new Error('Production Pod/spec differs from the frozen baseline');
       }
+    } else if (item.metadata.namespace === 'polyon-rcc-agent') {
+      const original = expected.get(id);
+      const gate = policy.openclaw;
+      if (!gate || gate.authorization !== '47623' || item.kind !== 'Deployment' || !original ||
+          !gate.names.includes(item.metadata.name) || !/^ghcr\.io\/openclaw\/openclaw@sha256:[a-f0-9]{64}$/.test(gate.image || ''))
+        throw new Error('OpenClaw resource is outside the explicit upgrade contract');
+      if (item.metadata.annotations?.['rcc.polyon.io/engine-image-owner'] !== 'argocd' ||
+          canonical(item.metadata.labels) !== canonical(original.metadata.labels))
+        throw new Error('OpenClaw image ownership or runtime identity changed');
+      const spec = structuredClone(item.spec);
+      for (const kind of ['containers', 'initContainers']) {
+        const base = original.spec.template.spec[kind] || [];
+        const requested = spec.template.spec[kind] || [];
+        if (base.length !== requested.length) throw new Error('OpenClaw container layout changed');
+        for (const container of requested) {
+          const prior = base.find(c => c.name === container.name);
+          if (!prior || ![prior.image, gate.image].includes(container.image) || !allowedImages.has(container.image))
+            throw new Error('Unverified OpenClaw engine image');
+          container.image = prior.image;
+        }
+      }
+      if (canonical(spec) !== canonical(original.spec))
+        throw new Error('OpenClaw upgrade may change only engine images, not settings, volumes or replicas');
+      for (const c of [...item.spec.template.spec.containers, ...(item.spec.template.spec.initContainers || [])])
+        if ((c.env || []).some(e => e.value !== undefined && /(TOKEN|PASSWORD|PRIVATE_KEY|API_KEY)/i.test(e.name)))
+          throw new Error('Literal OpenClaw credentials cannot enter Git');
     } else if (item.metadata.namespace === 'rcc-gitops-pilot') {
       if (!['rcc-gitops-probe', 'rcc-gitops-probe-page'].includes(item.metadata.name))
         throw new Error('Unexpected pilot resource');

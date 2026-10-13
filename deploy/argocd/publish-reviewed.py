@@ -14,12 +14,19 @@ directory = Path(__file__).resolve().parent
 kube = str(directory.parent / 'rcc/kubectl-cc1')
 payload = json.loads(Path(sys.argv[1]).read_text())
 authorization = payload.get('authorization', {})
-if authorization.get('sourceMessage') not in ['47581', '47598', '47612']:
+if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623']:
     raise SystemExit('Explicit bootstrap or read-only RCC status UI authorization is required')
 if authorization.get('sourceMessage') == '47598' and authorization.get('scope') != 'RCC Argo CD read-only management menu and status':
     raise SystemExit('Read-only status UI authorization does not permit another delivery scope')
 if authorization.get('sourceMessage') == '47612' and authorization.get('scope') != 'RCC authenticated native Argo CD console access':
     raise SystemExit('Native console authorization does not permit another delivery scope')
+if authorization.get('sourceMessage') == '47623' and authorization.get('scope') != 'OpenClaw 2026.10.2 update via Argo CD':
+    raise SystemExit('OpenClaw update authorization does not permit another delivery scope')
+if authorization.get('sourceMessage') == '47623' and any(not (
+        file['path'].startswith('environments/cc1/openclaw/') or
+        file['path'] in ['control-plane/openclaw-update.yaml', 'OPENCLAW-UPDATES.md'])
+        for file in payload.get('files', [])):
+    raise SystemExit('OpenClaw update may not replace unrelated Git delivery files')
 if not payload.get('conformance', {}).get('payloadDigest'):
     raise SystemExit('Content-bound conformance evidence is required')
 if not payload.get('policy'):
@@ -31,7 +38,7 @@ import { validateResources } from './deploy/argocd/check-delivery.mjs';
 const input = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
 const resources = input.files.filter(file => file.path.endsWith('.yaml') &&
   !file.path.endsWith('kustomization.yaml') && (file.path.startsWith('apps/rcc-web/base/') ||
-  file.path.startsWith('environments/cc1/pilot/')))
+  file.path.startsWith('environments/cc1/pilot/') || file.path.startsWith('environments/cc1/openclaw/')))
   .flatMap(file => yaml.loadAll(file.content).filter(Boolean));
 const actual = validateResources(resources, input.policy);
 if (actual.payloadDigest !== input.conformance.payloadDigest)

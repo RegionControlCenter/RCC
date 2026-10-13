@@ -1,0 +1,342 @@
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "AppProject",
+  "metadata": {
+    "name": "rcc-openclaw-updates",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "description": "Engine images only; settings, keys, volumes and lifecycle remain RCC-owned",
+    "sourceRepos": [
+      "http://polyon-gitea.polyon-rcc-change.svc.cluster.local:3000/polyon/rcc-gitops.git"
+    ],
+    "destinations": [
+      {
+        "server": "https://kubernetes.default.svc",
+        "namespace": "polyon-rcc-agent"
+      }
+    ],
+    "clusterResourceWhitelist": [],
+    "namespaceResourceWhitelist": [
+      {
+        "group": "apps",
+        "kind": "Deployment"
+      },
+      {
+        "group": "apps",
+        "kind": "ReplicaSet"
+      },
+      {
+        "group": "",
+        "kind": "Pod"
+      }
+    ],
+    "namespaceResourceBlacklist": [
+      {
+        "group": "",
+        "kind": "Secret"
+      },
+      {
+        "group": "",
+        "kind": "PersistentVolumeClaim"
+      },
+      {
+        "group": "rbac.authorization.k8s.io",
+        "kind": "Role"
+      },
+      {
+        "group": "rbac.authorization.k8s.io",
+        "kind": "RoleBinding"
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "rbac.authorization.k8s.io/v1",
+  "kind": "Role",
+  "metadata": {
+    "name": "rcc-argocd-openclaw-images",
+    "namespace": "polyon-rcc-agent"
+  },
+  "rules": [
+    {
+      "apiGroups": [
+        "apps"
+      ],
+      "resources": [
+        "deployments",
+        "replicasets"
+      ],
+      "verbs": [
+        "get",
+        "list",
+        "watch"
+      ]
+    },
+    {
+      "apiGroups": [
+        ""
+      ],
+      "resources": [
+        "pods"
+      ],
+      "verbs": [
+        "get",
+        "list",
+        "watch"
+      ]
+    },
+    {
+      "apiGroups": [
+        "apps"
+      ],
+      "resources": [
+        "deployments"
+      ],
+      "resourceNames": [
+        "oc-237297c36d952897c422",
+        "rcc-system-agent"
+      ],
+      "verbs": [
+        "update",
+        "patch"
+      ]
+    }
+  ]
+}
+---
+{
+  "apiVersion": "rbac.authorization.k8s.io/v1",
+  "kind": "RoleBinding",
+  "metadata": {
+    "name": "rcc-argocd-openclaw-images",
+    "namespace": "polyon-rcc-agent"
+  },
+  "roleRef": {
+    "apiGroup": "rbac.authorization.k8s.io",
+    "kind": "Role",
+    "name": "rcc-argocd-openclaw-images"
+  },
+  "subjects": [
+    {
+      "kind": "ServiceAccount",
+      "name": "argocd-application-controller",
+      "namespace": "argocd"
+    }
+  ]
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "rcc-cc1-openclaw-personal",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "rcc-openclaw-updates",
+    "destination": {
+      "server": "https://kubernetes.default.svc",
+      "namespace": "polyon-rcc-agent"
+    },
+    "source": {
+      "repoURL": "http://polyon-gitea.polyon-rcc-change.svc.cluster.local:3000/polyon/rcc-gitops.git",
+      "targetRevision": "main",
+      "path": "environments/cc1/openclaw/personal"
+    },
+    "ignoreDifferences": [
+      {
+        "group": "apps",
+        "kind": "Deployment",
+        "name": "oc-237297c36d952897c422",
+        "namespace": "polyon-rcc-agent",
+        "jsonPointers": [
+          "/spec/progressDeadlineSeconds",
+          "/spec/replicas",
+          "/spec/revisionHistoryLimit",
+          "/spec/selector",
+          "/spec/strategy",
+          "/spec/template/metadata",
+          "/spec/template/spec/volumes",
+          "/spec/template/spec/securityContext",
+          "/spec/template/spec/automountServiceAccountToken",
+          "/spec/template/spec/enableServiceLinks",
+          "/spec/template/spec/restartPolicy",
+          "/spec/template/spec/terminationGracePeriodSeconds",
+          "/spec/template/spec/dnsPolicy",
+          "/spec/template/spec/schedulerName",
+          "/spec/template/spec/nodeSelector",
+          "/spec/template/spec/affinity",
+          "/spec/template/spec/tolerations",
+          "/spec/template/spec/imagePullSecrets",
+          "/spec/template/spec/hostAliases",
+          "/spec/template/spec/dnsConfig",
+          "/spec/template/spec/priorityClassName",
+          "/spec/template/spec/runtimeClassName",
+          "/spec/template/spec/containers/0/name",
+          "/spec/template/spec/containers/0/command",
+          "/spec/template/spec/containers/0/args",
+          "/spec/template/spec/containers/0/env",
+          "/spec/template/spec/containers/0/envFrom",
+          "/spec/template/spec/containers/0/resources",
+          "/spec/template/spec/containers/0/volumeMounts",
+          "/spec/template/spec/containers/0/ports",
+          "/spec/template/spec/containers/0/securityContext",
+          "/spec/template/spec/containers/0/readinessProbe",
+          "/spec/template/spec/containers/0/livenessProbe",
+          "/spec/template/spec/containers/0/startupProbe",
+          "/spec/template/spec/containers/0/terminationMessagePath",
+          "/spec/template/spec/containers/0/terminationMessagePolicy",
+          "/spec/template/spec/containers/0/imagePullPolicy",
+          "/spec/template/spec/containers/0/workingDir",
+          "/spec/template/spec/initContainers/0/name",
+          "/spec/template/spec/initContainers/0/command",
+          "/spec/template/spec/initContainers/0/args",
+          "/spec/template/spec/initContainers/0/env",
+          "/spec/template/spec/initContainers/0/envFrom",
+          "/spec/template/spec/initContainers/0/resources",
+          "/spec/template/spec/initContainers/0/volumeMounts",
+          "/spec/template/spec/initContainers/0/ports",
+          "/spec/template/spec/initContainers/0/securityContext",
+          "/spec/template/spec/initContainers/0/readinessProbe",
+          "/spec/template/spec/initContainers/0/livenessProbe",
+          "/spec/template/spec/initContainers/0/startupProbe",
+          "/spec/template/spec/initContainers/0/terminationMessagePath",
+          "/spec/template/spec/initContainers/0/terminationMessagePolicy",
+          "/spec/template/spec/initContainers/0/imagePullPolicy",
+          "/spec/template/spec/initContainers/0/workingDir",
+          "/spec/template/spec/initContainers/1/name",
+          "/spec/template/spec/initContainers/1/command",
+          "/spec/template/spec/initContainers/1/args",
+          "/spec/template/spec/initContainers/1/env",
+          "/spec/template/spec/initContainers/1/envFrom",
+          "/spec/template/spec/initContainers/1/resources",
+          "/spec/template/spec/initContainers/1/volumeMounts",
+          "/spec/template/spec/initContainers/1/ports",
+          "/spec/template/spec/initContainers/1/securityContext",
+          "/spec/template/spec/initContainers/1/readinessProbe",
+          "/spec/template/spec/initContainers/1/livenessProbe",
+          "/spec/template/spec/initContainers/1/startupProbe",
+          "/spec/template/spec/initContainers/1/terminationMessagePath",
+          "/spec/template/spec/initContainers/1/terminationMessagePolicy",
+          "/spec/template/spec/initContainers/1/imagePullPolicy",
+          "/spec/template/spec/initContainers/1/workingDir"
+        ]
+      }
+    ],
+    "syncPolicy": {
+      "syncOptions": [
+        "FailOnSharedResource=true",
+        "RespectIgnoreDifferences=true"
+      ]
+    }
+  }
+}
+---
+{
+  "apiVersion": "argoproj.io/v1alpha1",
+  "kind": "Application",
+  "metadata": {
+    "name": "rcc-cc1-openclaw-system",
+    "namespace": "argocd"
+  },
+  "spec": {
+    "project": "rcc-openclaw-updates",
+    "destination": {
+      "server": "https://kubernetes.default.svc",
+      "namespace": "polyon-rcc-agent"
+    },
+    "source": {
+      "repoURL": "http://polyon-gitea.polyon-rcc-change.svc.cluster.local:3000/polyon/rcc-gitops.git",
+      "targetRevision": "main",
+      "path": "environments/cc1/openclaw/system"
+    },
+    "ignoreDifferences": [
+      {
+        "group": "apps",
+        "kind": "Deployment",
+        "name": "rcc-system-agent",
+        "namespace": "polyon-rcc-agent",
+        "jsonPointers": [
+          "/spec/progressDeadlineSeconds",
+          "/spec/replicas",
+          "/spec/revisionHistoryLimit",
+          "/spec/selector",
+          "/spec/strategy",
+          "/spec/template/metadata",
+          "/spec/template/spec/volumes",
+          "/spec/template/spec/securityContext",
+          "/spec/template/spec/automountServiceAccountToken",
+          "/spec/template/spec/enableServiceLinks",
+          "/spec/template/spec/restartPolicy",
+          "/spec/template/spec/terminationGracePeriodSeconds",
+          "/spec/template/spec/dnsPolicy",
+          "/spec/template/spec/schedulerName",
+          "/spec/template/spec/nodeSelector",
+          "/spec/template/spec/affinity",
+          "/spec/template/spec/tolerations",
+          "/spec/template/spec/imagePullSecrets",
+          "/spec/template/spec/hostAliases",
+          "/spec/template/spec/dnsConfig",
+          "/spec/template/spec/priorityClassName",
+          "/spec/template/spec/runtimeClassName",
+          "/spec/template/spec/containers/0/name",
+          "/spec/template/spec/containers/0/command",
+          "/spec/template/spec/containers/0/args",
+          "/spec/template/spec/containers/0/env",
+          "/spec/template/spec/containers/0/envFrom",
+          "/spec/template/spec/containers/0/resources",
+          "/spec/template/spec/containers/0/volumeMounts",
+          "/spec/template/spec/containers/0/ports",
+          "/spec/template/spec/containers/0/securityContext",
+          "/spec/template/spec/containers/0/readinessProbe",
+          "/spec/template/spec/containers/0/livenessProbe",
+          "/spec/template/spec/containers/0/startupProbe",
+          "/spec/template/spec/containers/0/terminationMessagePath",
+          "/spec/template/spec/containers/0/terminationMessagePolicy",
+          "/spec/template/spec/containers/0/imagePullPolicy",
+          "/spec/template/spec/containers/0/workingDir",
+          "/spec/template/spec/initContainers/0/name",
+          "/spec/template/spec/initContainers/0/command",
+          "/spec/template/spec/initContainers/0/args",
+          "/spec/template/spec/initContainers/0/env",
+          "/spec/template/spec/initContainers/0/envFrom",
+          "/spec/template/spec/initContainers/0/resources",
+          "/spec/template/spec/initContainers/0/volumeMounts",
+          "/spec/template/spec/initContainers/0/ports",
+          "/spec/template/spec/initContainers/0/securityContext",
+          "/spec/template/spec/initContainers/0/readinessProbe",
+          "/spec/template/spec/initContainers/0/livenessProbe",
+          "/spec/template/spec/initContainers/0/startupProbe",
+          "/spec/template/spec/initContainers/0/terminationMessagePath",
+          "/spec/template/spec/initContainers/0/terminationMessagePolicy",
+          "/spec/template/spec/initContainers/0/imagePullPolicy",
+          "/spec/template/spec/initContainers/0/workingDir",
+          "/spec/template/spec/initContainers/1/name",
+          "/spec/template/spec/initContainers/1/command",
+          "/spec/template/spec/initContainers/1/args",
+          "/spec/template/spec/initContainers/1/env",
+          "/spec/template/spec/initContainers/1/envFrom",
+          "/spec/template/spec/initContainers/1/resources",
+          "/spec/template/spec/initContainers/1/volumeMounts",
+          "/spec/template/spec/initContainers/1/ports",
+          "/spec/template/spec/initContainers/1/securityContext",
+          "/spec/template/spec/initContainers/1/readinessProbe",
+          "/spec/template/spec/initContainers/1/livenessProbe",
+          "/spec/template/spec/initContainers/1/startupProbe",
+          "/spec/template/spec/initContainers/1/terminationMessagePath",
+          "/spec/template/spec/initContainers/1/terminationMessagePolicy",
+          "/spec/template/spec/initContainers/1/imagePullPolicy",
+          "/spec/template/spec/initContainers/1/workingDir"
+        ]
+      }
+    ],
+    "syncPolicy": {
+      "syncOptions": [
+        "FailOnSharedResource=true",
+        "RespectIgnoreDifferences=true"
+      ]
+    }
+  }
+}

@@ -2,7 +2,7 @@
 
 > 자동 생성 문서 — `node scripts/gen-openclaw-native-ui.mjs` (원본: `src/app/pages/openclaw/oc-catalog.ts`). 직접 고치지 마세요.
 
-- 대상: OpenClaw 2026.10.1 (e178c39) 고정 이미지(`ghcr.io/openclaw/openclaw@sha256:7d9b121b1d03779689a…`)의 Control UI 라우트 58개 + RCC 전용 화면 목록
+- 대상: OpenClaw 2026.10.2 (b8952d4) 고정 이미지(`ghcr.io/openclaw/openclaw@sha256:904a62cb9502358de9a…`)의 Control UI 라우트 58개 + RCC 전용 화면 목록
 - 화면 59개 = 네이티브 구현 43개 + 잠금(화면은 표시, 사유 카드) 16개 — 빠진 화면 없음(계약 테스트 `rcc-openclaw-native-ui.test.js`)
 - 구현: Angular 22 + Clarity(RCC 디자인 시스템), 1단 `AI 에이전트` 진입 링크 + 2단 OpenClaw 원본 그룹·순서·SVG 아이콘 메뉴(Angular/Clarity, 운영·RCC 관리는 별도 그룹) + 네이티브 콘텐츠
 - 호출 경로: 브라우저 → `POST /api/agent/console/session`(RCC 세션 + console.agent.admin; 중요 변경은 AAL2, HttpOnly 쿠키 티켓) → `wss://…/api/agent/console/<system|me>`(RCC 정책 중계: A/B/C 검사, 한국어 잠금 사유, 플러그인 공급망 검사, `agent_config_revision`/`agent_audit_event` 감사, 시스템 에이전트 PVC 저장) → OpenClaw 게이트웨이 프로토콜 v4(기기 서명)

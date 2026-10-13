@@ -60,7 +60,7 @@ test('ambiguous architecture and changed manifest bytes fail closed', async () =
 test('candidate records review gates without changing the approved pin', async () => {
   const original = JSON.stringify(pin), commit = 'a'.repeat(40), imageRequest = imageRequests();
   const request = async url => {
-    if (url.includes('/releases/')) return { json: { tag_name: 'v2026.10.1', draft: false, prerelease: false, body: 'Security improvements', published_at: '2026-10-10T00:00:00Z' } };
+    if (url.includes('/releases/')) return { json: { tag_name: pin.approved.sourceRef, draft: false, prerelease: false, body: 'Security improvements', published_at: '2026-10-10T00:00:00Z' } };
     if (url.includes('/git/ref/')) return { json: { object: { type: 'commit', sha: commit } } };
     if (url.includes('/compare/')) return { json: { files: [{ filename: 'ui/src/ui/navigation.ts', status: 'modified' }], total_commits: 3 } };
     return imageRequest(url);
@@ -75,7 +75,7 @@ test('candidate records review gates without changing the approved pin', async (
 test('300-file API limit is explicitly reported, never represented as a complete change analysis', async () => {
   const imageRequest = imageRequests();
   const request = async url => {
-    if (url.includes('/releases/')) return { json: { tag_name: 'v2026.10.1', draft: false, prerelease: false } };
+    if (url.includes('/releases/')) return { json: { tag_name: pin.approved.sourceRef, draft: false, prerelease: false } };
     if (url.includes('/git/ref/')) return { json: { object: { type: 'commit', sha: 'a'.repeat(40) } } };
     if (url.includes('/compare/')) return { json: { files: Array.from({ length: 300 }, (_, i) => ({ filename: `src/${i}.ts` })) } };
     return imageRequest(url);

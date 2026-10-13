@@ -26,6 +26,33 @@ const FIELD_MANAGER = 'polyon-rcc-agent-controller';
 const LOG_TAIL_MAX = 200;
 const LOG_LINE_MAX = 300;
 const SENSITIVE_KEY = /token|secret|password|passwd|api[-_]?key|authorization|cookie|credential/i;
+const ENGINE_IMAGE_OWNER = 'rcc.polyon.io/engine-image-owner';
+
+// Argo selects engine images; RCC continues to own configuration and lifecycle.
+// Retain every live container/init image and guard the read-to-write interval.
+// A concurrent Argo rollout therefore conflicts rather than restoring an old pin.
+function preserveGitOpsEngineImages(desired, current, hash) {
+  if (!current?.metadata?.annotations?.[ENGINE_IMAGE_OWNER]) return desired;
+  if (current.metadata.annotations[ENGINE_IMAGE_OWNER] !== 'argocd' ||
+      current.metadata.labels?.[LABEL_MANAGED] !== MANAGED_BY || current.metadata.labels?.[LABEL_USER] !== hash ||
+      current.metadata.name !== desired.metadata.name || !current.metadata.resourceVersion || !current.metadata.uid)
+    throw { code: 409, msg: 'gateway engine image ownership changed; review the deployment' };
+  for (const kind of ['containers', 'initContainers']) {
+    const live = current.spec?.template?.spec?.[kind] || [];
+    const requested = desired.spec.template.spec[kind] || [];
+    if (live.length !== requested.length) throw { code: 409, msg: 'GitOps gateway container layout changed' };
+    for (const container of requested) {
+      const found = live.find(c => c.name === container.name);
+      if (!found || !/^ghcr\.io\/openclaw\/openclaw@sha256:[a-f0-9]{64}$/.test(found.image || ''))
+        throw { code: 409, msg: 'GitOps gateway image identity is not supported' };
+      container.image = found.image;
+      if (found.imagePullPolicy) container.imagePullPolicy = found.imagePullPolicy;
+    }
+  }
+  desired.metadata.resourceVersion = current.metadata.resourceVersion;
+  desired.metadata.uid = current.metadata.uid;
+  return desired;
+}
 
 /** Remove anything credential-shaped from a rendered gateway config (admin view). */
 function sanitizeConfig(value, key = '') {
@@ -131,6 +158,9 @@ function createAgentRuntimeController({
     if (skillsMount) await apply(`${nsBase}/configmaps`, skillsConfigMap(namespace, skillsPack, { [LABEL_MANAGED]: MANAGED_BY }));
     const skillDocs = skillsMount ? skillsPack.skills.filter((s) => skillsMount.items.includes(s.name)) : [];
     const manifests = buildRuntimeManifests({ namespace, subject, hash, image, config, llmRevision, llmSecretName, mcpToken, resources, replicas: 1, skillsMount, skillDocs, persistentHome, personaFiles });
+    const deployment = await call('GET', `${appsBase}/deployments/${manifests.deployment.metadata.name}`);
+    if (deployment.status !== 404 && !deployment.ok) throw { code: 502, msg: 'gateway engine ownership lookup failed' };
+    preserveGitOpsEngineImages(manifests.deployment, deployment.body, hash);
     // Persistent home (system gateway): create once; never resized or deleted here.
     if (manifests.pvc) {
       const existing = await call('GET', `${nsBase}/persistentvolumeclaims/${manifests.pvc.metadata.name}`);
@@ -346,4 +376,4 @@ function createAgentRuntimeController({
   return { namespace, ensure, scale, remove, status, detail, resources, logs, restart, mcpStatus, list, bumpLlmRevision, writeLlmSecret, deleteLlmSecret, llmSecretPresent, withLlmCredential, serviceUrl, assertScoped };
 }
 
-module.exports = { createAgentRuntimeController, FIELD_MANAGER, sanitizeConfig, maskLogLine, LOG_TAIL_MAX };
+module.exports = { createAgentRuntimeController, FIELD_MANAGER, ENGINE_IMAGE_OWNER, preserveGitOpsEngineImages, sanitizeConfig, maskLogLine, LOG_TAIL_MAX };
