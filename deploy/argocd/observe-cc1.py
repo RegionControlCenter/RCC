@@ -120,12 +120,28 @@ def observe():
     live = {(item['kind'], item['metadata']['namespace'], item['metadata']['name']): item
             for item in kube('get', 'deployment,statefulset', '-A', '-o', 'json')['items']}
     unchanged = 0
+    runtime_lifecycle = []
     for original in baseline:
         identity = (original['kind'], original['metadata']['namespace'], original['metadata']['name'])
         if identity == ('Deployment', 'polyon-rcc', 'polyon-rcc-web'):
             continue
         current = live.get(identity)
-        if not current or current['metadata']['uid'] != original['metadata']['uid'] or current['spec'] != original['spec']:
+        compared_spec = current.get('spec') if current else None
+        # RCC, not Argo, owns this existing personal runtime's 0/1 lifecycle.
+        # A real conversation may start it after the engine update. Do not
+        # rebaseline or ignore images, configuration, volumes or identity.
+        if (baseline_paths['authorization'] == '47623' and
+                identity == ('Deployment', 'polyon-rcc-agent', 'oc-237297c36d952897c422') and
+                current and current['metadata']['uid'] == original['metadata']['uid'] and
+                all(item['metadata'].get('annotations', {}).get('rcc.polyon.io/engine-image-owner') == 'argocd'
+                    and item['metadata'].get('labels', {}).get('app.kubernetes.io/managed-by') == 'polyon-rcc-backend'
+                    for item in [original, current]) and
+                current['metadata'].get('labels', {}).get('polyon.io/agent-user') == original['metadata'].get('labels', {}).get('polyon.io/agent-user') and
+                original['spec'].get('replicas') in [0, 1] and current['spec'].get('replicas') in [0, 1]):
+            compared_spec = {**current['spec'], 'replicas': original['spec']['replicas']}
+            runtime_lifecycle.append({'name': identity[2], 'baselineReplicas': original['spec']['replicas'],
+                                      'currentReplicas': current['spec']['replicas'], 'owner': 'rcc'})
+        if not current or current['metadata']['uid'] != original['metadata']['uid'] or compared_spec != original['spec']:
             failures.append('Non-adopted workload differs from baseline: ' + '/'.join(identity))
         else:
             unchanged += 1
@@ -150,6 +166,7 @@ def observe():
             'observation24HoursElapsed': now - started >= datetime.timedelta(hours=24),
             'applications': app_states, 'metrics': metrics, 'pods': pods,
             'publicAssets': assets, 'unchangedOtherWorkloads': unchanged,
+            'rccOwnedRuntimeLifecycle': runtime_lifecycle,
             'resourceSamples': resource_samples, 'failures': failures,
             'authenticatedUserJourneyVerified': False}
 
