@@ -10,20 +10,20 @@ import { ClarityModule } from '@clr/angular';
     <div class="rcc-overview">
       <section class="hero">
         <p class="eyebrow">PolyON Region Control Center</p>
-        <h1>CC1 운영</h1>
-        <p>CC1 서비스 현황과 콘솔 관리 기능을 이 클러스터에서 독립적으로 확인합니다.</p>
+        <h1>중앙 운영 관리</h1>
+        <p>등록된 클러스터와 Linux 인스턴스의 상태를 한곳에서 확인하고, 대상을 지정하여 승인된 변경을 관리합니다.</p>
       </section>
 
       <section aria-labelledby="control-centers-title">
-        <h2 id="control-centers-title">콘솔 관리</h2>
+        <h2 id="control-centers-title">클러스터·인스턴스 관리</h2>
         <div class="cards">
           <article class="card">
             <div class="card-block">
               <div class="card-title-row">
-                <h3>CC1</h3>
-                <span class="label label-success">연결됨</span>
+                <h3>중앙 관리</h3>
+                <span class="label">대상별 조회·제어</span>
               </div>
-              <p>CC1 Kubernetes와 Linux 호스트 상태를 이 클러스터에서 조회합니다.</p>
+              <p>CC1·SP1·CC2 등 등록된 대상을 선택하여 Kubernetes와 Linux 호스트의 현재 상태를 확인합니다.</p>
               <div class="card-actions">
                 <a class="btn btn-sm btn-primary" routerLink="/cc/kubernetes">Kubernetes</a>
                 <a class="btn btn-sm btn-outline" routerLink="/cc/hosts">Linux 호스트</a>
@@ -38,9 +38,9 @@ import { ClarityModule } from '@clr/angular';
         <h2 id="contracts-title">운영 계약</h2>
         <ul>
           <li>사용자와 권한의 기준은 Supabase입니다.</li>
-          <li>Gitea 서비스는 동작하지만 변경 통제 API는 아직 준비되지 않았습니다.</li>
-          <li>Kubernetes 직접 화면은 1차에서 읽기 전용입니다.</li>
-          <li>Secret, exec, port-forward와 범용 쓰기는 차단합니다.</li>
+          <li>지원되는 변경은 대상 확인 → 제안 → 추가 인증·승인 → 적용 → 결과 확인 순서로 처리합니다.</li>
+          <li>조회·승인·실행 결과는 선택한 클러스터의 고유 식별자에 연결됩니다.</li>
+          <li>민감 정보 조회와 임의 명령 실행은 허용하지 않으며, 호스트 운영체제 변경은 별도 정책을 따릅니다.</li>
         </ul>
       </section>
     </div>

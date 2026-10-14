@@ -109,7 +109,7 @@ export class KubernetesConsolePage implements OnDestroy {
   readonly crumbs = computed<{ label: string; link: 'home' | 'overview' | 'group' | null; groupId?: string }[]>(() => {
     const a = this.active();
     const out: { label: string; link: 'home' | 'overview' | 'group' | null; groupId?: string }[] = [{ label: 'PolyON', link: 'home' }];
-    out.push({ label: this.controlCenterId().toUpperCase(), link: 'overview' });
+    out.push({ label: this.clusters.clusters().find(c => c.id === this.clusters.selected())?.displayName ?? this.clusters.selected(), link: 'overview' });
     if (a.id === 'overview') { out.push({ label: 'Kubernetes', link: null }); return out; }
     out.push({ label: 'Kubernetes', link: 'overview' });
     const g = this.filteredNav().find((x) => x.items.some((it) => it.id === a.id));
@@ -181,7 +181,7 @@ export class KubernetesConsolePage implements OnDestroy {
     }
   }
 
-  // CC1 전용 RCC의 단일 클러스터 경로: `/cc/kubernetes/<resource>`.
+  // 중앙 제어센터 식별자는 유지한다. 실제 클러스터 대상은 ClusterContextService가 소유한다.
   private currentControlCenterId(): string {
     return 'cc1';
   }
