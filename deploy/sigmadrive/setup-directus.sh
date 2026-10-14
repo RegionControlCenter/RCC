@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/../.." && pwd)
 kubectl="$repo_root/deploy/rcc/kubectl-cc1"
-base_url="https://rcc.cc1.opl.io.kr/directus"
+base_url="https://rcc.opl.io.kr/directus"
 
 secret=$("$kubectl" -n directus get secret directus-secrets -o json)
 email=$(jq -r '.data["admin-email"]' <<< "$secret" | base64 -d)

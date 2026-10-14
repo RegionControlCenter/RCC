@@ -27,12 +27,12 @@ env = read_env(sys.argv[1] if len(sys.argv) > 1 else 'okta.env')
 for required in ('OKTA_ISSUER', 'OKTA_CLIENT_ID', 'OKTA_CLIENT_SECRET', 'OKTA_SCOPES', 'OKTA_REDIRECT_URI'):
     if not env.get(required):
         raise SystemExit(f'{required} missing')
-if env['OKTA_REDIRECT_URI'] != 'https://rcc.cc1.opl.io.kr/auth/v1/callback':
-    raise SystemExit('CC1 Okta callback mismatch')
+if env['OKTA_REDIRECT_URI'] != 'https://rcc.opl.io.kr/auth/v1/callback':
+    raise SystemExit('central RCC Okta callback mismatch')
 provider = {
     'provider_type': 'oidc',
     'identifier': 'custom:okta',
-    'name': 'Okta CC1',
+    'name': 'Okta RCC',
     'client_id': env['OKTA_CLIENT_ID'],
     'client_secret': env['OKTA_CLIENT_SECRET'],
     'issuer': env['OKTA_ISSUER'],

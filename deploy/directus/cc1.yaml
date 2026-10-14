@@ -133,7 +133,7 @@ spec:
           env:
             - { name: HOST, value: 0.0.0.0 }
             - { name: PORT, value: '8055' }
-            - { name: PUBLIC_URL, value: 'https://rcc.cc1.opl.io.kr/directus' }
+            - { name: PUBLIC_URL, value: 'https://rcc.opl.io.kr/directus' }
             - { name: AUTH_PROVIDERS, value: okta }
             - { name: AUTH_OKTA_DRIVER, value: openid }
             - { name: AUTH_OKTA_ISSUER_URL, value: 'https://integrator-1653288.okta.com/oauth2/default/.well-known/openid-configuration' }

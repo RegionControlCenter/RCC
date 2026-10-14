@@ -21,9 +21,9 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - { name: SUPABASE_REST_URL, value: "http://polyon-supabase-rest.polyon-rcc-data.svc.cluster.local:3000" }
-            - { name: SUPABASE_AUTH_ISSUER, value: "https://rcc.cc1.opl.io.kr/auth/v1" }
+            - { name: SUPABASE_AUTH_ISSUER, value: "https://rcc.opl.io.kr/auth/v1" }
             - { name: SUPABASE_AUTH_AUDIENCE, value: authenticated }
-            - { name: CONSOLE_PUBLIC_URL, value: "https://rcc.cc1.opl.io.kr" }
+            - { name: CONSOLE_PUBLIC_URL, value: "https://rcc.opl.io.kr" }
             - { name: NOTIFICATION_SMTP_ALLOWED_HOSTS, value: "" }
             - name: SUPABASE_SERVICE_ROLE_KEY
               valueFrom: { secretKeyRef: { name: polyon-supabase-runtime, key: service-role-key } }

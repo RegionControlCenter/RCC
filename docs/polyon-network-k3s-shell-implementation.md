@@ -1,7 +1,7 @@
 # PolyON CC1 네트워크·k3s OS Shell 1차 적용 보고
 
 - 작성: 2026-10-11, 한국 시간
-- 대상: https://rcc.cc1.opl.io.kr
+- 대상: https://rcc.opl.io.kr
 - 범위: 사용자 승인에 따른 PolyON 내부 OpenClaw 운영 도구 구현·배포·조회 시험
 - 현재 판정: **독립적으로 진행 가능한 1차 구현·배포 완료. DNS 자동 변경 연결은 대상 정보 대기. k3s 운영 호스트 실행 권한은 기존 비활성 상태 유지.**
 
@@ -48,7 +48,7 @@
 로그인된 Macmini Chrome의 기존 대시보드·대화 화면에서 에이전트를 통해 시험했다.
 
 - Ingress 계획: 기존 `polyon-rcc-web` 서비스의 8080 포트, Traefik class, letsencrypt resolver를 확인하고 계획만 반환했다.
-- DNS 관찰: `rcc.cc1.opl.io.kr`의 A 주소는 `168.107.19.101`. AAAA/CNAME은 조회 결과 ENODATA.
+- DNS 관찰: `rcc.opl.io.kr`의 A 주소는 `168.107.19.101`. AAAA/CNAME은 조회 결과 ENODATA.
 - HTTPS 검증: 실제 주소에 연결해 200 응답, 인증서 신뢰 성공, 리다이렉트 없음.
 - 인증서 만료: Let's Encrypt 발급, **2026-12-31 08:47:26 UTC**. 인증서 정보는 실제 TLS 핸드셰이크에서 확인했다.
 - 노드 상태: 등록 활성·최신 수집 상태와 `k3sEnabled=false`를 반환했다.

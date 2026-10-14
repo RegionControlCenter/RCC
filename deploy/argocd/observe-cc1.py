@@ -112,7 +112,7 @@ def observe():
 
     assets = []
     for path, original in json.loads(baseline_paths['assets'].read_text()).items():
-        with urllib.request.urlopen('https://rcc.cc1.opl.io.kr' + path, timeout=20) as response:
+        with urllib.request.urlopen('https://rcc.opl.io.kr' + path, timeout=20) as response:
             digest = hashlib.sha256(response.read()).hexdigest()
             assets.append({'path': path, 'status': response.status, 'unchanged': digest == original})
         if digest != original:

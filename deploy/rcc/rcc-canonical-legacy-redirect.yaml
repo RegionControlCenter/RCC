@@ -1,0 +1,36 @@
+# Canonical browser links without changing methods of signed machine POSTs.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: polyon-rcc-canonical
+  namespace: polyon-rcc
+  labels:
+    app.kubernetes.io/part-of: polyon-rcc
+    rcc.polyon.io/task: "47849"
+spec:
+  redirectRegex:
+    regex: '^https://rcc[.]cc1[.]opl[.]io[.]kr/(.*)$'
+    replacement: 'https://rcc.opl.io.kr/${1}'
+    permanent: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: polyon-rcc-legacy-browser
+  namespace: polyon-rcc
+  labels:
+    app.kubernetes.io/part-of: polyon-rcc
+    rcc.polyon.io/task: "47849"
+spec:
+  entryPoints: [websecure]
+  routes:
+    - match: 'Host(`rcc.cc1.opl.io.kr`) && (Method(`GET`) || Method(`HEAD`))'
+      kind: Rule
+      priority: 10000
+      middlewares:
+        - name: polyon-rcc-canonical
+      services:
+        - name: polyon-rcc-web
+          port: 80
+  tls:
+    certResolver: letsencrypt

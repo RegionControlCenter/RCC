@@ -7,7 +7,7 @@ repo="$(cd "$here/../.." && pwd)"
 project_root="$(cd "$repo/.." && pwd)"
 sdk="$project_root/OpenSphere-SDK"
 target_host="cc1-k3s"
-domain="rcc.cc1.opl.io.kr"
+domain="rcc.opl.io.kr"
 data_namespace="polyon-rcc-data"
 change_namespace="polyon-rcc-change"
 app_namespace="polyon-rcc"
@@ -574,6 +574,7 @@ k -n "$app_namespace" rollout status deployment/polyon-network-reconciler --time
 sed -e "s#__POLYON_WORKLOAD_RECONCILER_IMAGE__#${network_image}#g" "$repo/deploy/agent/workload-reconciler.json" | k apply -f -
 k -n "$app_namespace" rollout status deployment/polyon-workload-reconciler --timeout=5m
 python3 "$here/register-cc1-okta.py" "$repo/okta.env"
+k apply -f "$here/rcc-canonical-legacy-redirect.yaml"
 
 echo "[7/9] Verify internal HTTP and authority readiness"
 k -n "$app_namespace" get deploy,pod,svc,ingress

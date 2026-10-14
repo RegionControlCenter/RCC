@@ -198,7 +198,7 @@ spec:
             - { name: KUBERNETES_READ_MAX_BYTES, value: "8388608" }
             - { name: NODE_EXTRA_CA_CERTS, value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt }
             - { name: SUPABASE_AUTH_URL, value: "http://polyon-supabase-auth.polyon-rcc-data.svc.cluster.local:9999" }
-            - { name: SUPABASE_AUTH_ISSUER, value: "https://rcc.cc1.opl.io.kr/auth/v1" }
+            - { name: SUPABASE_AUTH_ISSUER, value: "https://rcc.opl.io.kr/auth/v1" }
             - { name: SUPABASE_AUTH_AUDIENCE, value: authenticated }
             - { name: SUPABASE_REQUIRE_AAL2, value: "true" }
             - { name: SUPABASE_BACKEND_DB_ROLE, value: opensphere_console_backend }
@@ -208,7 +208,7 @@ spec:
             - name: NOTIFICATION_DISPATCHER_TOKEN
               valueFrom:
                 secretKeyRef: { name: polyon-notification-runtime, key: internal-token }
-            - { name: CONSOLE_PUBLIC_URL, value: "https://rcc.cc1.opl.io.kr" }
+            - { name: CONSOLE_PUBLIC_URL, value: "https://rcc.opl.io.kr" }
             - { name: RCC_ARGO_CONSOLE_CREDENTIAL_DIR, value: /var/run/rcc-argocd-console }
             - { name: GITEA_URL, value: "http://polyon-gitea.polyon-rcc-change.svc.cluster.local:3000" }
             - { name: GITEA_ORGANIZATION, value: polyon }
@@ -562,8 +562,19 @@ spec:
   ingressClassName: traefik
   tls:
     - hosts:
+        - rcc.opl.io.kr
+        # Legacy signed machine reports remain accepted during migration.
         - rcc.cc1.opl.io.kr
   rules:
+    - host: rcc.opl.io.kr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: polyon-rcc-web
+                port: { name: http }
     - host: rcc.cc1.opl.io.kr
       http:
         paths:
