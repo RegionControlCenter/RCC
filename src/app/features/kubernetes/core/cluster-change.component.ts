@@ -12,6 +12,7 @@ import { errText } from '../shared/k8s-error';
 @Component({
   selector: 'app-cluster-change', standalone: true,
   imports: [CommonModule, FormsModule, ClarityModule],
+  styles: [':host ::ng-deep .clr-accordion-panel-open > .clr-accordion-content-region { height: auto !important; max-height: none !important; }'],
   template: `
     <clr-accordion style="margin-bottom: 1rem" *ngIf="profile()?.writerConfigured">
       <clr-accordion-panel>
