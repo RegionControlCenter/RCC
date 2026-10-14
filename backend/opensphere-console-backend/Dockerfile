@@ -12,6 +12,7 @@ COPY opensphere-console-backend/notification-api.js ./notification-api.js
 COPY opensphere-console-backend/external-channel-api.js ./external-channel-api.js
 COPY opensphere-console-backend/recovery-owner.js ./recovery-owner.js
 COPY opensphere-console-backend/kubernetes-read-proxy.js ./kubernetes-read-proxy.js
+COPY --chown=1001:1001 kubernetes-clusters /app/kubernetes-clusters
 COPY opensphere-console-backend/argocd-status.js ./argocd-status.js
 COPY opensphere-console-backend/argocd-console.js ./argocd-console.js
 COPY opensphere-console-backend/agent-signature.js ./agent-signature.js

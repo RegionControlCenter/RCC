@@ -14,7 +14,7 @@ directory = Path(__file__).resolve().parent
 kube = str(directory.parent / 'rcc/kubectl-cc1')
 payload = json.loads(Path(sys.argv[1]).read_text())
 authorization = payload.get('authorization', {})
-if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623']:
+if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837']:
     raise SystemExit('Explicit bootstrap or read-only RCC status UI authorization is required')
 if authorization.get('sourceMessage') == '47598' and authorization.get('scope') != 'RCC Argo CD read-only management menu and status':
     raise SystemExit('Read-only status UI authorization does not permit another delivery scope')
@@ -27,6 +27,9 @@ if authorization.get('sourceMessage') == '47623' and any(not (
         file['path'] in ['control-plane/openclaw-update.yaml', 'OPENCLAW-UPDATES.md'])
         for file in payload.get('files', [])):
     raise SystemExit('OpenClaw update may not replace unrelated Git delivery files')
+if authorization.get('sourceMessage') == '47837' and (authorization.get('scope') != 'RCC CC1 central SP1 CC2 management update' or any(not (
+        file['path'].startswith('apps/rcc-web/base/') or file['path'] == 'CENTRAL-CLUSTERS.md') for file in payload.get('files', []))):
+    raise SystemExit('Central management update may replace only reviewed RCC web delivery and its central-cluster documentation')
 if not payload.get('conformance', {}).get('payloadDigest'):
     raise SystemExit('Content-bound conformance evidence is required')
 if not payload.get('policy'):

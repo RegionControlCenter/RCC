@@ -18,7 +18,7 @@ function sendJson(res, status, body, headers = {}) {
 
 function parseKubernetesReadRequest(rawUrl, allowedControlCenters) {
   const url = new URL(rawUrl, 'http://polyon-rcc.local');
-  const match = url.pathname.match(/^\/api\/control-centers\/([^/]+)\/k8s(\/.*)$/);
+  const match = url.pathname.match(/^\/api\/control-centers\/([^/]+)(?:\/clusters\/([^/]+))?\/k8s(\/.*)$/);
   if (!match) throw { code: 404, msg: 'Kubernetes read route not found' };
 
   const controlCenterId = match[1];
@@ -26,7 +26,8 @@ function parseKubernetesReadRequest(rawUrl, allowedControlCenters) {
   if (!allowedControlCenters.has(controlCenterId)) throw { code: 404, msg: 'control center is not configured' };
 
   let path;
-  try { path = decodeURIComponent(match[2]); }
+  if (match[2] && !CONTROL_CENTER_ID_RE.test(match[2])) throw { code: 400, msg: 'invalid cluster id' };
+  try { path = decodeURIComponent(match[3]); }
   catch { throw { code: 400, msg: 'bad Kubernetes path encoding' }; }
   const segments = path.split('/').filter(Boolean);
   if (!/^\/(api|apis)\//.test(path)) throw { code: 400, msg: 'only Kubernetes /api and /apis paths are allowed' };
@@ -43,7 +44,7 @@ function parseKubernetesReadRequest(rawUrl, allowedControlCenters) {
     throw { code: 400, msg: 'Kubernetes watch streams are not available through the RCC read API' };
   }
 
-  return { controlCenterId, path, search: url.search };
+  return { controlCenterId, ...(match[2] ? { clusterId: match[2] } : {}), path, search: url.search };
 }
 
 function createKubernetesReadProxy(options = {}) {
@@ -56,6 +57,7 @@ function createKubernetesReadProxy(options = {}) {
   const readToken = options.readToken || (() => fs.readFileSync(tokenPath, 'utf8').trim());
   const verify = options.verify;
   const audit = options.audit;
+  const clusters = options.clusters;
 
   if (typeof verify !== 'function') throw new Error('Kubernetes read proxy verify callback is required');
   if (typeof audit !== 'function') throw new Error('Kubernetes read proxy audit callback is required');
@@ -77,7 +79,12 @@ function createKubernetesReadProxy(options = {}) {
     let response;
     let payload;
     try {
-      response = await upstreamFetch(`${apiServer}${parsed.path}${parsed.search}`, {
+      if (parsed.clusterId) {
+        if (!clusters?.configured || clusters.controlCenterId !== parsed.controlCenterId) throw { code: 404, msg: 'cluster is not configured' };
+        const identity = await clusters.identity(parsed.clusterId);
+        parsed.clusterUid = identity.clusterUid;
+        response = await clusters.fetch(parsed.clusterId, parsed.path + parsed.search, { method: req.method });
+      } else response = await upstreamFetch(`${apiServer}${parsed.path}${parsed.search}`, {
         method: req.method,
         headers: {
           authorization: `Bearer ${readToken()}`,
@@ -92,6 +99,7 @@ function createKubernetesReadProxy(options = {}) {
 
       await audit(actor, {
         controlCenterId: parsed.controlCenterId,
+        ...(parsed.clusterId ? { clusterId: parsed.clusterId, clusterUid: parsed.clusterUid } : {}),
         path: parsed.path,
         status: response.status,
       });
@@ -104,6 +112,7 @@ function createKubernetesReadProxy(options = {}) {
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
       'x-polyon-control-center': parsed.controlCenterId,
+      ...(parsed.clusterId ? { 'x-polyon-cluster': parsed.clusterId } : {}),
     });
     res.end(payload);
   };

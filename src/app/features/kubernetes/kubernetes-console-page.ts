@@ -8,6 +8,8 @@ import { NAV, NavItem, NavGroup, ManagementView } from './nav';
 import { NAV_ICON } from './nav-icons';
 import { OverviewComponent } from './resources/overview.component';
 import { K8sService } from './core/k8s.service';
+import { ClusterContextService } from './core/cluster-context.service';
+import { ClusterChangeComponent } from './core/cluster-change.component';
 
 // None 인캡슐레이션 → Clarity의 전역 테마를 유지하면서 동적 자식 리소스에도
 // Cluster Manager 공통 스타일을 전달한다. 디자인 토큰은 컴포넌트 호스트에만 둔다.
@@ -16,7 +18,7 @@ import { K8sService } from './core/k8s.service';
 @Component({
   selector: 'polyon-kubernetes-console',
   standalone: true,
-  imports: [CommonModule, ClarityModule, OverviewComponent],
+  imports: [CommonModule, ClarityModule, OverviewComponent, ClusterChangeComponent],
   encapsulation: ViewEncapsulation.None,
   styleUrls: ['./kubernetes-console-page.css'],
   styles: [`
@@ -36,6 +38,17 @@ import { K8sService } from './core/k8s.service';
   template: `
     <div class="os-shell">
       <section class="os-content">
+        <div class="clr-form-control" style="margin: 0 0 1rem">
+          <label class="clr-control-label" for="managed-cluster">관리 대상</label>
+          <div class="clr-control-container">
+            <select id="managed-cluster" class="clr-select" [value]="clusters.selected()"
+                    (change)="chooseCluster($any($event.target).value)">
+              <option *ngIf="!selectedIsKnown()" [value]="clusters.selected()" [selected]="true">{{ clusters.selected() }} · 목록 확인 필요</option>
+              <option *ngFor="let cluster of clusters.clusters()" [value]="cluster.id" [selected]="cluster.id === clusters.selected()">{{ cluster.displayName }}</option>
+            </select>
+            <span class="clr-subtext" *ngIf="clusters.error()">{{ clusters.error() }}</span>
+          </div>
+        </div>
         <!-- 페이지 경로(breadcrumb) — 비-현재 크럼브는 링크(AI Hub 방식). -->
         <nav class="cc-crumbs" aria-label="페이지 경로">
           <ng-container *ngFor="let c of crumbs(); let last = last">
@@ -45,13 +58,27 @@ import { K8sService } from './core/k8s.service';
             <span class="cc-crumb-sep" *ngIf="!last">/</span>
           </ng-container>
         </nav>
-        <app-overview *ngIf="active().id === 'overview'" (open)="openId($event)"></app-overview>
-        <ng-container *ngIf="active().id !== 'overview'" [ngComponentOutlet]="active().component"></ng-container>
+        <ng-container *ngFor="let target of [clusters.selected()]; trackBy: trackCluster">
+          <app-cluster-change></app-cluster-change>
+          <app-overview *ngIf="active().id === 'overview'" (open)="openId($event)"></app-overview>
+          <ng-container *ngIf="active().id !== 'overview'" [ngComponentOutlet]="active().component"></ng-container>
+        </ng-container>
       </section>
     </div>
   `,
 })
 export class KubernetesConsolePage implements OnDestroy {
+  readonly clusters = inject(ClusterContextService);
+  readonly trackCluster = (_: number, id: string) => id;
+  chooseCluster(id: string): void {
+    const before = this.clusters.selected();
+    this.clusters.select(id);
+    if (before !== this.clusters.selected()) {
+      this.availableGroups.set(new Set());
+      this.discoverCapabilities();
+    }
+  }
+  selectedIsKnown(): boolean { return this.clusters.clusters().some(c => c.id === this.clusters.selected()); }
   private k8s = inject(K8sService);
   private router = inject(Router);
   private destroyRef = inject(DestroyRef);
@@ -100,24 +127,31 @@ export class KubernetesConsolePage implements OnDestroy {
   }
 
   constructor() {
+    this.clusters.load();
     this.router.events.pipe(
       filter((event): event is NavigationEnd => event instanceof NavigationEnd),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe(() => this.applyUrlState());
+    this.discoverCapabilities();
+    this.applyUrlState();
+    window.addEventListener('popstate', this.onPopState);
+  }
+
+  private discoverCapabilities(): void {
+    const target = this.clusters.selected();
     // CRD 디스커버리 → 전체 CRD의 spec.group 집합으로 capability-gate(item.requires).
     // (bare GET /apis는 백엔드 k8s 프록시가 400 거부 → 프록시가 허용하는 CRD 목록을 사용. requires는 전부 CRD apiGroup이라 충분.)
     this.k8s
       .get<{ items?: Array<{ spec?: { group?: string } }> }>('/apis/apiextensions.k8s.io/v1/customresourcedefinitions')
       .subscribe({
         next: d => {
+          if (this.clusters.selected() !== target) return;
           this.availableGroups.set(new Set((d.items ?? []).map(c => c.spec?.group).filter((g): g is string => !!g)));
           // capability 목록이 준비된 뒤 VM/MTV/CSI deep-link를 다시 해석한다.
           this.applyUrlState();
         },
-        error: () => this.availableGroups.set(new Set()),
+        error: () => { if (this.clusters.selected() === target) this.availableGroups.set(new Set()); },
       });
-    this.applyUrlState();
-    window.addEventListener('popstate', this.onPopState);
   }
 
   ngOnDestroy(): void {
@@ -165,6 +199,10 @@ export class KubernetesConsolePage implements OnDestroy {
 
   private applyUrlState(): void {
     try {
+      if (this.clusters.syncFromUrl()) {
+        this.availableGroups.set(new Set());
+        this.discoverCapabilities();
+      }
       this.controlCenterId.set(this.currentControlCenterId());
       const [res] = this.currentUiRoute().split('/');
       this.viewScope.set('k8s');

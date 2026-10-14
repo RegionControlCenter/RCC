@@ -196,7 +196,7 @@ function validateProposal(body, deniedNamespaces) {
     ingressDelete.normalize({namespace,name});
     if(['manifest','replicas','container','image'].some(k=>b[k]!==undefined))throw httpError(400,'Ingress delete cannot contain an apply or workload payload');
     out.preconditions=ingressDelete.preconditions({uid:b.expectedUid,generation:b.expectedGeneration,resourceDigest:b.expectedResourceDigest});
-  }else if(b.expectedUid!==undefined||b.expectedGeneration!==undefined||b.expectedResourceDigest!==undefined){if(b.expectedResourceDigest!==undefined||operation!=='restart'||kind!=='Deployment'||namespace!=='polyon-rcc-change'||!UUID.test(b.expectedUid||'')||!Number.isSafeInteger(b.expectedGeneration)||b.expectedGeneration<1)throw httpError(400,'invalid bounded restart preconditions');out.preconditions={uid:b.expectedUid,generation:b.expectedGeneration};}
+  }else if(b.expectedUid!==undefined||b.expectedGeneration!==undefined||b.expectedResourceDigest!==undefined){if(b.expectedResourceDigest!==undefined||!['restart','scale','set-image'].includes(operation)||kind!=='Deployment'||namespace!=='polyon-rcc-change'||!UUID.test(b.expectedUid||'')||!Number.isSafeInteger(b.expectedGeneration)||b.expectedGeneration<1)throw httpError(400,'invalid bounded deployment preconditions');out.preconditions={uid:b.expectedUid,generation:b.expectedGeneration};}
   if (operation === 'apply') {
     const manifest = b.manifest;
     if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw httpError(400, 'apply requires a manifest object');
@@ -269,7 +269,7 @@ function createAgentApi({
   deleteNativeSessionImpl = deleteNativeSession,
   runNativeCodingTaskImpl = runNativeCodingTask,
   upstreamVersionReader = null,
-  shellReadImpl,nodeControl,productEvidence,podMetrics,
+  shellReadImpl,nodeControl,productEvidence,podMetrics,clusterRegistry,
   env = process.env,
   now = () => Date.now(),
   log = (line) => console.log(JSON.stringify(line)),
@@ -765,26 +765,67 @@ function createAgentApi({
     readNamespaces:String(env.RCC_SHELL_READ_NAMESPACES||'polyon-rcc,polyon-rcc-data,polyon-rcc-change').split(','),
     logNamespaces:String(env.RCC_SHELL_LOG_NAMESPACES||'polyon-rcc,polyon-rcc-change').split(','),
     deniedNamespaces:settings.deniedNamespaces});
+  async function clusterTools(tool, args = {}) {
+    if (!args.clusterId) return shellReadImpl ? shellReadImpl(tool, args) : shellTools.run(tool, args);
+    if (!clusterRegistry?.configured) throw httpError(503, 'central cluster registry is not configured');
+    const identity = await clusterRegistry.identity(args.clusterId);
+    const clean = { ...args }; delete clean.clusterId; delete clean.expectedClusterUid;
+    const remote = createTools({ k8sGet: async (path, options = {}) => {
+      const result = await clusterRegistry.fetch(identity.clusterId, path);
+      if (!result.ok) throw httpError(result.status, 'selected cluster resource is unavailable');
+      return options.text ? result.text() : result.json();
+    }, readNamespaces: ['*'], logNamespaces: ['default', 'kube-system', 'polyon-rcc-change'], deniedNamespaces: ['polyon-rcc-agent'], now });
+    let result;
+    if (tool === 'pod_metrics') {
+      const ns = remote.checkNamespace(clean.namespace);
+      const value = await clusterRegistry.json(identity.clusterId, `/apis/metrics.k8s.io/v1beta1/namespaces/${ns}/pods/${encodeURIComponent(clean.pod)}`);
+      result = { source: 'polyon:pod-metrics', text: JSON.stringify({ ...value, historyAvailable: false }) };
+    } else result = await remote.run(tool, clean);
+    let observation;
+    try { observation = JSON.parse(result.text); } catch { observation = { observation: result.text }; }
+    const value = { ...(Array.isArray(observation) ? { items: observation } : observation), ...identity };
+    const text = JSON.stringify(value), wrapped = wrapUntrusted(result.source, text);
+    return { ...result, text, wrapped, digest: 'sha256:' + sha256(wrapped), summary: redact(text).slice(0, 1200) };
+  }
   async function ownStatus(context){
     const hash=userHash(context.actor.sub); // chosen by authenticated caller; never model input
-    const [policy,info,network]=await Promise.all([loadPolicy(),runtime.detail(hash).catch(()=>({state:'unknown'})),shellK8sGet('/apis/apps/v1/namespaces/polyon-rcc/deployments/polyon-network-reconciler').catch(()=>null)]);
+    const [policy,info,network,workload]=await Promise.all([loadPolicy(),runtime.detail(hash).catch(()=>({state:'unknown'})),shellK8sGet('/apis/apps/v1/namespaces/polyon-rcc/deployments/polyon-network-reconciler').catch(()=>null),shellK8sGet('/apis/apps/v1/namespaces/polyon-rcc/deployments/polyon-workload-reconciler').catch(()=>null)]);
     const value=selfStatus({info,policy,actor:{perms:can(context.actor,PERM_APPROVE)?[PERM_APPROVE]:[]},build:r2d2Build,pin:releasePin,catalog:AGENT_TOOL_CATALOG,network,checkedAt:new Date(now()).toISOString()});
+    value.managedClusters = clusterRegistry?.configured ? clusterRegistry.publicProfiles() : [];
+    value.changes.deployment = { namespaces: ['polyon-rcc-change'], operations: ['restart','scale','set-image'],
+      executorReady: Boolean(workload?.status?.readyReplicas > 0 && workload.spec?.template?.metadata?.annotations?.['rcc.polyon.io/workload-contract'] === 'reviewed-deployment-mutations/v1'),
+      requiresReviewedIdentity: true, authorisedApprovalRequired: true, remoteHealthSeparate: true };
+    value.clusterSelection = 'Use clusterId for SP1/CC2. Registration is not live health; cluster_summary observes the selected target.';
     const source='polyon:own-agent-status', text=JSON.stringify(value), wrapped=wrapUntrusted(source,text);
     return {source,text,wrapped,digest:'sha256:'+sha256(wrapped),summary:redact(text).slice(0,1200)};
   }
   async function reviewIngressDelete(args){
     const proposal=validateProposal(args,settings.deniedNamespaces);
+    if (args.clusterId) {
+      if (!clusterRegistry?.configured) throw httpError(503, 'central cluster registry is not configured');
+      const binding = await clusterRegistry.identity(args.clusterId);
+      if (args.expectedClusterUid !== binding.clusterUid) throw httpError(409, 'selected cluster changed or was not reviewed; obtain a fresh plan');
+      if (!clusterRegistry.profile(args.clusterId).writeNamespaces.includes(proposal.namespace)) throw httpError(403, 'namespace is outside selected cluster authority');
+      proposal.cluster = binding;
+      if (proposal.kind === 'Deployment' && (!proposal.preconditions || !['restart','scale','set-image'].includes(proposal.operation))) throw httpError(403, 'selected cluster Deployment control requires reviewed restart, scale or image preconditions');
+      if (!['Deployment','Ingress','Certificate'].includes(proposal.kind)) throw httpError(403, 'selected cluster has no installed executor for this resource');
+    }
+    if (proposal.kind === 'Deployment' && proposal.preconditions && (args.clusterId || proposal.operation !== 'restart')) {
+      const result = args.clusterId ? await clusterRegistry.json(args.clusterId, `/apis/apps/v1/namespaces/${proposal.namespace}/deployments/${proposal.name}`) : await shellK8sGet(`/apis/apps/v1/namespaces/${proposal.namespace}/deployments/${proposal.name}`);
+      if (result.metadata?.uid !== proposal.preconditions.uid || result.metadata?.generation !== proposal.preconditions.generation || result.spec?.paused) throw httpError(409, 'Deployment changed or is paused; review again');
+      if (proposal.operation === 'set-image' && !result.spec?.template?.spec?.containers?.some(c => c.name === proposal.container)) throw httpError(400, 'reviewed container is not in this Deployment');
+    }
     if(proposal.kind!=='Ingress'||proposal.operation!=='delete')return proposal;
-    const result=await(shellReadImpl?shellReadImpl('ingress_delete_plan',{namespace:proposal.namespace,name:proposal.name}):shellTools.run('ingress_delete_plan',{namespace:proposal.namespace,name:proposal.name}));
+    const result=await clusterTools('ingress_delete_plan',{namespace:proposal.namespace,name:proposal.name,...(args.clusterId?{clusterId:args.clusterId}:{})});
     const live=JSON.parse(result.text);
     if(live.expectedUid!==proposal.preconditions.uid||live.expectedGeneration!==proposal.preconditions.generation||live.expectedResourceDigest!==proposal.preconditions.resourceDigest)throw httpError(409,'Ingress changed; review a fresh delete plan');
     return proposal;
   }
   async function restartBody(args){
  if(args.namespace!=='polyon-rcc-change')throw httpError(403,'restart execution scope is polyon-rcc-change');
- const p=await (shellReadImpl?shellReadImpl('deployment_restart_plan',{namespace:args.namespace,name:args.name}):shellTools.run('deployment_restart_plan',{namespace:args.namespace,name:args.name}));const live=JSON.parse(p.text);
+ const p=await clusterTools('deployment_restart_plan',{namespace:args.namespace,name:args.name,...(args.clusterId?{clusterId:args.clusterId}:{})});const live=JSON.parse(p.text);
  if(live.expectedUid!==args.expectedUid||live.expectedGeneration!==args.expectedGeneration)throw httpError(409,'deployment changed; review a fresh plan');
- return {title:'Restart '+args.name,reason:args.reason,operation:'restart',kind:'Deployment',namespace:args.namespace,name:args.name,expectedUid:args.expectedUid,expectedGeneration:args.expectedGeneration};
+ return {title:'Restart '+args.name,reason:args.reason,operation:'restart',kind:'Deployment',namespace:args.namespace,name:args.name,expectedUid:args.expectedUid,expectedGeneration:args.expectedGeneration,...(args.clusterId?{clusterId:args.clusterId,expectedClusterUid:args.expectedClusterUid}:{})};
  }
  const shell=createCommandControl({
     now,
@@ -796,7 +837,7 @@ function createAgentApi({
       need(fresh,PERM_USE);context.actor=fresh;
       if(context.turn)context.turn.actor=fresh;
     },
-    read:async(tool,args,context)=>{let result;if(tool==='agent_status')result=await ownStatus(context);else if(['request_status','host_metrics','manual_search','manual_read'].includes(tool)){if(!productEvidence)throw httpError(503,'product evidence unavailable');result=await productEvidence.run(tool,args,context);}else if(tool==='node_config_status'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');result=await nodeControl.status(context,args);}else result=await(shellReadImpl?shellReadImpl(tool,args):shellTools.run(tool,args));if(context.routeOwned)context.routeRaw=result;return result;},
+    read:async(tool,args,context)=>{let result;if(tool==='agent_status')result=await ownStatus(context);else if(['request_status','host_metrics','manual_search','manual_read'].includes(tool)){if(!productEvidence)throw httpError(503,'product evidence unavailable');result=await productEvidence.run(tool,args,context);}else if(tool==='node_config_status'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');result=await nodeControl.status(context,args);}else result=await clusterTools(tool,args);if(context.routeOwned)context.routeRaw=result;return result;},
     validateProposal:async(args,def,context)=>{if(def.tool==='deployment_restart_request')return restartBody(args);if(def.tool==='host_journal_request'){if(!nodeControl)throw httpError(503,'node control unavailable');return nodeControl.admitJournal(context,args);}if(def.tool==='node_config_request'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');return nodeControl.admit(context,args);}return reviewIngressDelete(args);},
     propose:async(context,args,requestId,def)=>{if(def.tool==='deployment_restart_request'){const body=await restartBody(args);return submitProposal(context.turn||{actor:context.actor,sessionId:null,messageId:null,proposals:0},body,requestId);}
  if(def.tool==='host_journal_request')return nodeControl.requestJournal(context,args);
@@ -1028,6 +1069,7 @@ function createAgentApi({
     });
     const desiredState = {
       contract: 'polyon.rcc.agent-proposal/v1',
+      ...(proposal.cluster ? { cluster: proposal.cluster } : {}),
       operation: proposal.operation,
       resource: { apiVersion: proposal.apiVersion, kind: proposal.kind, namespace: proposal.namespace, name: proposal.name },
       ...(proposal.preconditions?{preconditions:proposal.preconditions}:{}),
@@ -1041,7 +1083,7 @@ function createAgentApi({
         consumerId: ['Ingress','Certificate'].includes(proposal.kind) ? 'rcc-agent-network' : proposal.preconditions ? 'rcc-agent-workload' : 'rcc-agent-k8s',
         action: proposal.operation === 'delete' ? 'delete' : 'apply',
         target: `${proposal.kind}/${proposal.namespace}/${proposal.name}`,
-        reason: `[RCC AI 에이전트 제안] ${proposal.title} - ${proposal.reason}`.slice(0, 1000),
+        reason: `[RCC AI 에이전트 제안${proposal.cluster ? ' · ' + proposal.cluster.clusterId.toUpperCase() : ''}] ${proposal.title} - ${proposal.reason}`.slice(0, 1000),
         desiredState,
         idempotencyKey: `agent:${proposalId}`,
       });
@@ -1053,7 +1095,7 @@ function createAgentApi({
       await restRequest('agent_proposal', { method: 'PATCH', query: `id=eq.${proposalId}`, body: patch, prefer: 'return=minimal' });
       await audit(actor, 'agent.proposal.create', `${proposal.kind}/${proposal.namespace}/${proposal.name}`, 'ok', { subjectId: actor.sub, proposalId, requestId: patch.change_request_id, pullUrl: patch.pull_url });
       turn.proposals += 1;
-      const event = { id: proposalId, title: proposal.title, operation: proposal.operation, target: `${proposal.kind}/${proposal.namespace}/${proposal.name}`, status: 'proposed', requestId: patch.change_request_id, pullRequest: { number: patch.pull_number, url: patch.pull_url } };
+      const event = { id: proposalId, title: proposal.title, operation: proposal.operation, target: `${proposal.kind}/${proposal.namespace}/${proposal.name}`, ...(proposal.cluster ? { cluster: proposal.cluster } : {}), status: 'proposed', requestId: patch.change_request_id, pullRequest: { number: patch.pull_number, url: patch.pull_url } };
       turn.send?.('proposal', event);
       return { ...event, note: 'Proposal only. Explicit approval by an authorised operator is required before the reconciler applies it. The requester may approve their own proposal.' };
     } catch (error) {

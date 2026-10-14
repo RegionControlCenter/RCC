@@ -61,6 +61,7 @@ interface AdminGroup {
               clrVerticalNavLink
               class="cm-direct-item"
               [routerLink]="item.route"
+              [queryParamsHandling]="item.route.includes('kubernetes') ? 'preserve' : null"
               routerLinkActive="active"
               ariaCurrentWhenActive="page"
               [routerLinkActiveOptions]="{
@@ -104,6 +105,7 @@ interface AdminGroup {
                       <a
                         clrVerticalNavLink
                         [routerLink]="item.route"
+                        [queryParamsHandling]="item.route.includes('kubernetes') ? 'preserve' : null"
                         routerLinkActive="active"
                         ariaCurrentWhenActive="page"
                         [routerLinkActiveOptions]="{

@@ -110,7 +110,7 @@ const TOOL_DEFINITIONS = Object.freeze([
   },
   {
     name: 'propose_change',
-    description: 'Submit a Kubernetes change PROPOSAL in RCC change control; not approval or completion. An authorised operator may approve their own request, and the assigned reconciler applies after merge. Ingress: typed apply or reviewed delete with expectedUid, expectedGeneration and expectedResourceDigest from ingress_delete_plan. Delete protects RCC management and controller-owned resources. Certificate: typed apply only. Other kinds/operations require a supported executor; a proposal alone never proves execution. Preserve stable requestId and inspect request_status for uncertain outcomes. Secrets/RBAC/Namespaces are not allowed.',
+    description: 'Control the selected registered cluster through RCC approval and assigned execution. Proposal is not approval or completion. Deployment in polyon-rcc-change: restart, scale, set-image with fresh expectedUid/expectedGeneration from describe_resource or deployment_restart_plan. Ingress: typed apply or reviewed delete with exact expectedUid/expectedGeneration/expectedResourceDigest from ingress_delete_plan. Certificate: typed apply only if its API and namespaced Issuer exist. Requester may approve with existing authorisation/additional authentication. Preserve requestId and inspect request_status for original execution receipts. No Secrets/RBAC/Namespaces or arbitrary manifests.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -133,7 +133,18 @@ const TOOL_DEFINITIONS = Object.freeze([
       additionalProperties: false,
     },
   },
-]);
+].map(definition => {
+  const targeted = ['cluster_summary', 'list_pods', 'describe_resource', 'list_events', 'pod_logs', 'pod_metrics',
+    'ingress_plan', 'ingress_delete_plan', 'ingress_verify', 'certificate_plan', 'deployment_restart_plan',
+    'deployment_verify', 'deployment_restart_request', 'propose_change'];
+  if (!targeted.includes(definition.name)) return definition;
+  return { ...definition, description: definition.description + ' Select a registered cluster using clusterId; omitted means the existing CC1 cluster. Never substitute another target when a cluster is unavailable.',
+    inputSchema: { ...definition.inputSchema, properties: { ...definition.inputSchema.properties,
+      clusterId: { type: 'string', maxLength: 63 },
+      ...(['propose_change', 'deployment_restart_request'].includes(definition.name) ? {
+        expectedClusterUid: { type: 'string', maxLength: 36, description: 'Immutable clusterUid returned by the selected cluster plan. Required for explicitly selected targets.' },
+      } : {}) } } };
+}));
 
 const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 const DNS_SUBDOMAIN = /^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/;

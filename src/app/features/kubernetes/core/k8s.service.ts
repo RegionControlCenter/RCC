@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { AuthService } from '../../../core/auth.service';
+import { ClusterContextService } from './cluster-context.service';
 
 /** 제네릭 K8s API 프록시 클라이언트. 백엔드 /api/k8s/<표준 K8s 경로>로 패스스루.
  *  Main Shell HttpInterceptor가 ctx.api.fetch로 인증을 중개하고, backend가 유효한 Console 신원만
@@ -18,6 +19,7 @@ export interface K8sList<T = any> {
 export class K8sService {
   private http = inject(HttpClient);
   private auth = inject(AuthService);
+  private clusters = inject(ClusterContextService);
 
   private controlCenterId(): string {
     const match = window.location.pathname.match(/^\/cc\/([a-z0-9-]+)\/kubernetes(?:\/|$)/);
@@ -25,7 +27,9 @@ export class K8sService {
   }
 
   private base(): string {
-    return `/api/control-centers/${this.controlCenterId()}/k8s`;
+    const cluster = this.clusters.selected();
+    if (cluster === 'cc1') return `/api/control-centers/${this.controlCenterId()}/k8s`;
+    return `/api/control-centers/cc1/clusters/${encodeURIComponent(cluster)}/k8s`;
   }
 
   /** RCC Supabase 세션을 동일 출처 API 경계에 전달한다. */

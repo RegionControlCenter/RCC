@@ -9,6 +9,7 @@ const { createNotificationApi } = require('./notification-api');
 const { createExternalChannelApi } = require('./external-channel-api');
 const { normalizedRecoveryEvidence } = require('./recovery-owner');
 const { createKubernetesReadProxy } = require('./kubernetes-read-proxy');
+const { createRegistry } = require('../kubernetes-clusters/client');
 const { createArgoStatusApi, STATUS_PATH: ARGOCD_STATUS_PATH } = require('./argocd-status');
 const { createArgoConsole, credentials: argoConsoleCredentials } = require('./argocd-console');
 const { createHostApi, PLUGIN_API_NAMESPACE: HOST_PLUGIN_API_NAMESPACE } = require('./host-api');
@@ -685,9 +686,11 @@ function projectedSessionGroups(actor) {
   return [...groups];
 }
 
+const clusterRegistry = createRegistry({ defaultId: CONTROL_CENTER_IDS[0] || 'cc1' });
 const kubernetesReadProxy = createKubernetesReadProxy({
   apiServer: K8S_API,
   allowedControlCenters: CONTROL_CENTER_IDS,
+  clusters: clusterRegistry,
   timeoutMs: KUBERNETES_READ_TIMEOUT_MS,
   maxBytes: KUBERNETES_READ_MAX_BYTES,
   verify: verifyControlCenterReader,
@@ -891,6 +894,7 @@ function readOptionalKeyFile(file) {
 }
 const agentPodMetrics = process.env.RCC_PROMETHEUS_URL ? createPodMetricsClient({ baseUrl: process.env.RCC_PROMETHEUS_URL }) : null;
 const agentApi = createAgentApi({
+ clusterRegistry,
  podMetrics:agentPodMetrics,
  productEvidence:createEvidence({restRequest,metrics:beszelMetricsApi.handle,manual:manualApi.handle,operations:operationApi.handle}),
  nodeControl:createNodeControl({verifyOperator:verifyControlCenterAssignment,requireAssurance:requireAal2,restRequest,requestOperation:operationApi.requestFromAgent}),
@@ -2523,6 +2527,14 @@ const server = http.createServer(async (req, res) => {
       return res.end(metricsText());
     }
     if (p.startsWith('/api/control-centers/')) {
+      const catalog = p.match(/^\/api\/control-centers\/([a-z0-9-]+)\/clusters$/);
+      if (catalog) {
+        if (req.method !== 'GET') return json(res, 405, { error: 'cluster catalog is read-only' });
+        if (!CONTROL_CENTER_IDS.includes(catalog[1])) return json(res, 404, { error: 'control center is not configured' });
+        await verifyControlCenterReader(req, catalog[1]);
+        return json(res, 200, { controlCenterId: catalog[1], clusters: clusterRegistry.configured
+          ? clusterRegistry.publicProfiles() : [{ id: catalog[1], displayName: catalog[1].toUpperCase(), controlCenterId: catalog[1], writerConfigured: false, writeNamespaces: [] }] });
+      }
       // Operation routes are claimed first, then host routes; anything neither
       // owns falls through to the unchanged Kubernetes read proxy.
       if (await operationApi.handle(req, res)) return undefined;

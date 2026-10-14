@@ -170,7 +170,7 @@ function sseBody(events) {
   return Readable.from([Buffer.from(text)]);
 }
 
-function setup({ sharedRest, gatewayEvents, onGateway, onCoding, governed, logAudit, shellReadImpl, now, env: extraEnv = {} } = {}) {
+function setup({ sharedRest, gatewayEvents, onGateway, onCoding, governed, logAudit, shellReadImpl, clusterRegistry, now, env: extraEnv = {} } = {}) {
   const rest = sharedRest || fakeRest();
   const runtime = fakeRuntime();
   const gatewayCalls = [];
@@ -192,6 +192,7 @@ function setup({ sharedRest, gatewayEvents, onGateway, onCoding, governed, logAu
     runtime,
     ...(now ? { now } : {}),
     ...(shellReadImpl?{shellReadImpl}:{}),
+    ...(clusterRegistry ? {clusterRegistry} : {}),
     deleteNativeSessionImpl: async () => ({ deleted: true }),
     runNativeCodingTaskImpl: async details => { codingCalls.push(details); return onCoding ? onCoding(details) : { output: 'const reviewed = true;', usage: { input_tokens: 2, output_tokens: 3 } }; },
     governedChange: governed || (async () => ({ requestId: randomUUID(), pullRequest: { number: 12, url: 'https://gitea.example/polyon/cc1-config/pulls/12' } })),
@@ -860,6 +861,23 @@ test('OpenClaw invokes the same OS Shell read contract with fresh user authority
 
 test('bounded Deployment restart binds fresh plan, governed consumer and persistent request replay',async()=>{const uid=randomUUID();let changes=0,payload;const rest=fakeRest();const options={sharedRest:rest,shellReadImpl:async()=>({text:JSON.stringify({expectedUid:uid,expectedGeneration:2})}),governed:async(_actor,body)=>{payload=body;changes++;return {requestId:randomUUID(),pullRequest:{number:1,url:'https://gitea.example/pr/1'}};}};const {api}=setup(options);const body={command:'polyon.deployment.restart.request',requestId:randomUUID(),arguments:{namespace:'polyon-rcc-change',name:'demo',expectedUid:uid,expectedGeneration:2,reason:'controlled readiness recovery'}};const r=await call(api,ALICE,'POST','/api/os-shell/commands',body);assert.equal(r.status,200,r.text);assert.equal(payload.consumerId,'rcc-agent-workload');assert.deepEqual(payload.desiredState.preconditions,{uid,generation:2});assert.equal(r.json.applied,false);const replay=await call(setup(options).api,ALICE,'POST','/api/os-shell/commands',body);assert.equal(replay.json.replayed,true);assert.equal(changes,1);});
 test('restart admission refuses drift and production namespace before claiming request',async()=>{const {api,rest}=setup({shellReadImpl:async()=>({text:JSON.stringify({expectedUid:randomUUID(),expectedGeneration:2})})});for(const namespace of ['polyon-rcc-change','polyon-rcc']){const r=await call(api,ALICE,'POST','/api/os-shell/commands',{command:'polyon.deployment.restart.request',requestId:randomUUID(),arguments:{namespace,name:'demo',expectedUid:randomUUID(),expectedGeneration:2,reason:'controlled readiness recovery'}});assert.ok([403,409].includes(r.status),r.text);}assert.equal(rest.tables.os_shell_request,undefined);});
+
+test('central remote proposal binds the selected cluster into immutable governance, not local fallback',async()=>{
+ const uid=randomUUID(),clusterUid=randomUUID();let payload,calls=[];
+ const clusterRegistry={configured:true,identity:async id=>{calls.push(id);if(id!=='sp1')throw {code:404,msg:'unconfigured'};return {clusterId:id,clusterUid};},profile:()=>({writeNamespaces:['polyon-rcc-change']}),json:async(id,path)=>{assert.equal(id,'sp1');assert.match(path,/deployments\/demo$/);return {metadata:{uid,generation:2},spec:{template:{spec:{containers:[{name:'app'}]}}}};}};
+ const {api}=setup({clusterRegistry,governed:async(_actor,value)=>{payload=value;return {requestId:randomUUID()};}});
+ const args={clusterId:'sp1',expectedClusterUid:clusterUid,title:'SP1 reviewed scale',reason:'central scoped scale after observation',operation:'scale',kind:'Deployment',namespace:'polyon-rcc-change',name:'demo',replicas:2,expectedUid:uid,expectedGeneration:2};
+ const r=await call(api,ALICE,'POST','/api/os-shell/commands',{command:'polyon.changes.propose',requestId:randomUUID(),arguments:args});
+ assert.equal(r.status,200,r.text);assert.equal(payload.consumerId,'rcc-agent-workload');assert.deepEqual(payload.desiredState.cluster,{clusterId:'sp1',clusterUid});assert.equal(r.json.data.proposal.cluster.clusterId,'sp1');assert.ok(calls.every(id=>id==='sp1'));assert.equal(r.json.applied,false);
+});
+test('remote identity drift, stale review and unsupported executor fail before claiming any request',async()=>{
+ const uid=randomUUID(),clusterUid=randomUUID();let changed=false;
+ const clusterRegistry={configured:true,identity:async id=>{if(id!=='sp1')throw {code:404,msg:'unconfigured; no fallback'};return {clusterId:id,clusterUid};},profile:()=>({writeNamespaces:['polyon-rcc-change']}),json:async()=>({metadata:{uid,generation:changed?3:2}})};
+ for(const alter of [a=>a.expectedClusterUid=randomUUID(),a=>a.clusterId='unknown',a=>{a.operation='apply';a.manifest={kind:'Deployment',metadata:{name:'demo'},spec:{}};},a=>changed=true]){
+  changed=false;const {api,rest}=setup({clusterRegistry});const args={clusterId:'sp1',expectedClusterUid:clusterUid,title:'reviewed scale',reason:'controlled evidence based change',operation:'scale',kind:'Deployment',namespace:'polyon-rcc-change',name:'demo',replicas:2,expectedUid:uid,expectedGeneration:2};alter(args);
+  const r=await call(api,ALICE,'POST','/api/os-shell/commands',{command:'polyon.changes.propose',requestId:randomUUID(),arguments:args});assert.notEqual(r.status,200);assert.equal(rest.tables.os_shell_request,undefined);
+ }
+});
 
 const codingProfileBody = key => ({ label: '코딩 키', kind: 'language', provider: 'openai', api: 'openai-responses', baseUrl: 'https://api.openai.com/v1', model: 'coder-fixture', apiKey: key });
 async function addProfile(api, body = codingProfileBody(SECRET_KEY + '-coding')) {

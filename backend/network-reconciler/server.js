@@ -1,6 +1,9 @@
 'use strict';
 const fs=require('node:fs'),https=require('node:https'),http=require('node:http');
 const {applyApproved,deleteApproved}=require('./contract');
+const {createRegistry}=require('../kubernetes-clusters/client');
+const {bindExecutionTarget}=require('../kubernetes-clusters/execution-target');
+const clusterRegistry=createRegistry({defaultId:'cc1'});
 const NAME=process.env.RECONCILER_KIND==='workload'?'polyon-workload-reconciler':'polyon-network-reconciler',BACKEND=process.env.CONSOLE_BACKEND_URL,GITEA=process.env.GITEA_URL,REPO=process.env.GITEA_REPOSITORY||'polyon/cc1-config';
 const namespaces=(process.env.ALLOWED_NAMESPACES||'').split(',').filter(Boolean);
 const enabled=process.env.EXECUTION_ENABLED==='true';
@@ -17,13 +20,15 @@ function kubernetes(method,path,body){const payload=body?JSON.stringify(body):nu
 async function reconcile(work){
  if(work.git_repo!==REPO)throw new Error('repository outside approved contract');
  const manifestPath=NAME==='polyon-workload-reconciler'?'/api/platform/reconcile/workload-manifest':'/api/platform/reconcile/network-manifest';
- const claim={requestId:work.request_id,...(NAME==='polyon-network-reconciler'?{attempt:work.attempt}:{})};
+ const claim={requestId:work.request_id,attempt:work.attempt};
  const approved=await backend(manifestPath,claim);
- const executor=NAME==='polyon-workload-reconciler'?require('./workload').restartApproved:approved?.spec?.desiredState?.operation==='delete'?deleteApproved:applyApproved;
- return executor(approved,work,{get:p=>kubernetes('GET',p),patch:(p,m)=>kubernetes('PATCH',p,m),remove:(p,m)=>kubernetes('DELETE',p,m),assertClaim:()=>backend(manifestPath,claim),namespaces});
+ const target=await bindExecutionTarget(approved,{clusters:clusterRegistry,local:kubernetes,localNamespaces:namespaces,assertClaim:()=>backend(manifestPath,claim)});
+ const executor=NAME==='polyon-workload-reconciler'?require('./workload').mutateApproved:approved?.spec?.desiredState?.operation==='delete'?deleteApproved:applyApproved;
+ const evidence=await executor(approved,work,{get:p=>target.invoke('GET',p),patch:(p,m)=>target.invoke('PATCH',p,m),remove:(p,m)=>target.invoke('DELETE',p,m),assertClaim:()=>backend(manifestPath,claim),namespaces:target.namespaces});
+ return {...evidence,...(target.binding?{cluster:target.binding}:{})};
 }
 async function tick(){if(!enabled||busy||stopping)return;busy=true;try{const q=await backend('/api/platform/reconcile/next',{reconciler:NAME,limit:1});lastClaimAt=new Date().toISOString();lastClaimError=null;const work=q.items?.[0];if(!work)return;
- let evidence={},succeeded=false,result;try{evidence=await reconcile(work);succeeded=true;result=NAME==='polyon-workload-reconciler'?'Original restart marker and deployment rollout verified. Service endpoint and business health require separate verification.':evidence.resourceAbsentVerified?'Reviewed Ingress deletion acknowledged and absence observed. Services and Secrets were not deleted; external routing is a separate check.':'Approved resource applied and desired spec read back. DNS, issuance and endpoint verification are separate checks.';}catch(e){evidence=e.evidence||{};result=String(e.msg||e.message||e).slice(0,1500);}
+ let evidence={},succeeded=false,result;try{evidence=await reconcile(work);succeeded=true;result=NAME==='polyon-workload-reconciler'?'Original approved Deployment mutation and desired rollout verified. Endpoint and business health require separate verification.':evidence.resourceAbsentVerified?'Reviewed Ingress deletion acknowledged and absence observed. Services and Secrets were not deleted; external routing is a separate check.':'Approved resource applied and desired spec read back. DNS, issuance and endpoint verification are separate checks.';}catch(e){evidence=e.evidence||{};result=String(e.msg||e.message||e).slice(0,1500);}
  await backend('/api/platform/reconcile/receipt',{requestId:work.request_id,operationId:`${work.request_id}:${work.git_commit_sha}:${work.attempt}`,reconciler:NAME,succeeded,result,desiredRevision:work.desired_revision,appliedRevision:succeeded?work.git_commit_sha:null,evidence});lastResult={at:new Date().toISOString(),succeeded,result};
  }catch(e){lastClaimError=String(e.message).slice(0,300);lastResult={at:new Date().toISOString(),succeeded:false,result:lastClaimError};}finally{busy=false;}}
 if(require.main===module){http.createServer((req,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({ready:!enabled||Boolean(lastClaimAt&&!lastClaimError),enabled,busy,lastClaimAt,lastClaimError,lastResult}));}).listen(8080);setInterval(tick,5000);process.on('SIGTERM',()=>{stopping=true;setTimeout(()=>process.exit(0),20000).unref();});}
