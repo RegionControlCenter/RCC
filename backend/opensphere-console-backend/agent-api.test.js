@@ -47,10 +47,11 @@ function fakeRest() {
       if (k === 'select') select = v;
       else if (v.startsWith('eq.')) filters.push([k, v.slice(3), false]);
       else if (v.startsWith('neq.')) filters.push([k, v.slice(4), true]);
+      else if (v.startsWith('in.(') && v.endsWith(')')) filters.push([k, v.slice(4, -1).split(','), false]);
     }
     return { filters, select, params };
   };
-  const match = (row, filters) => filters.every(([k, v, not]) => not ? String(row[k]) !== v : String(row[k]) === v);
+  const match = (row, filters) => filters.every(([k, v, not]) => Array.isArray(v) ? v.includes(String(row[k])) : not ? String(row[k]) !== v : String(row[k]) === v);
   async function restRequest(table, { method = 'GET', query = '', body } = {}) {
     calls.push({ table, method, query, body });
     if (table === 'rpc/agent_route_mark_validated') {
@@ -526,6 +527,43 @@ test('approval of a proposal needs console.agent.approve and AAL2', async () => 
   const id = randomUUID();
   assert.equal((await call(api, ALICE, 'POST', `/api/agent/proposals/${id}/approve`, { reason: 'looks right to me' })).status, 403);
   assert.equal((await call(api, ADMIN_AAL1, 'POST', `/api/agent/proposals/${id}/approve`, { reason: 'looks right to me' })).status, 403);
+});
+
+test('proposal list observes the original committed or applied change without replay or metadata writes', async () => {
+  const { api, rest } = setup();
+  const committed = randomUUID(), applied = randomUUID(), other = randomUUID();
+  rest.tables.agent_proposal = [
+    { id: randomUUID(), user_id: ALICE.sub, status: 'proposed', change_request_id: committed },
+    { id: randomUUID(), user_id: ALICE.sub, status: 'proposed', change_request_id: applied },
+    { id: randomUUID(), user_id: BOB.sub, status: 'proposed', change_request_id: other },
+  ];
+  rest.tables.change_request = [{ request_id: committed, status: 'committed' }, { request_id: applied, status: 'applied' }, { request_id: other, status: 'applied' }];
+  const result = await call(api, ALICE, 'GET', '/api/agent/proposals');
+  assert.equal(result.status, 200, result.text);
+  assert.deepEqual(result.json.map(p => [p.status, p.change_status]), [['merged', 'committed'], ['merged', 'applied']]);
+  assert.ok(!rest.calls.find(c => c.table === 'change_request').query.includes(other), 'look up only proposals visible to this actor');
+  assert.ok(rest.calls.every(c => c.method === 'GET'), 'observing history must never approve, mutate metadata or dispatch work');
+  assert.ok(rest.tables.agent_proposal.every(p => p.status === 'proposed'), 'legacy metadata remains unmodified');
+});
+
+test('proposal list does not mistake approval or missing evidence for execution, and preserves failed changes', async () => {
+  const { api, rest } = setup();
+  const authorized = randomUUID(), failed = randomUUID(), missing = randomUUID();
+  rest.tables.agent_proposal = [authorized, failed, missing].map(id => ({ id: randomUUID(), user_id: ALICE.sub, status: 'proposed', change_request_id: id }));
+  rest.tables.change_request = [{ request_id: authorized, status: 'authorized' }, { request_id: failed, status: 'failed' }];
+  const result = await call(api, ALICE, 'GET', '/api/agent/proposals');
+  assert.equal(result.status, 200, result.text);
+  assert.deepEqual(result.json.map(p => [p.status, p.change_status]), [['proposed', 'authorized'], ['failed', 'failed'], ['proposed', null]]);
+  assert.equal((await call(api, ALICE, 'GET', '/api/agent/proposals?scope=all')).status, 403);
+});
+
+test('proposal list fails closed when lifecycle evidence is unavailable', async () => {
+  const rest = fakeRest();
+  rest.tables.agent_proposal = [{ id: randomUUID(), user_id: ALICE.sub, status: 'proposed', change_request_id: randomUUID() }];
+  const read = rest.restRequest;
+  rest.restRequest = async (table, options) => { if (table === 'change_request') throw { code: 503, msg: 'change ledger unavailable' }; return read(table, options); };
+  const { api } = setup({ sharedRest: rest });
+  assert.equal((await call(api, ALICE, 'GET', '/api/agent/proposals')).status, 503);
 });
 
 test('retention: user value bounded by admin max', async () => {

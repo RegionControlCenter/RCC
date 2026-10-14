@@ -1767,7 +1767,10 @@ async function approveGovernedChange(actor, requestIdValue, body = {}) {
     const merge = await giteaRequest(`/api/v1/repos/${encodeURIComponent(GITEA_ORGANIZATION)}/${encodeURIComponent(GITEA_REPOSITORY)}/pulls/${execution.pull_number}/merge`, {
       method: 'POST', body: { Do: 'merge', delete_branch_after_merge: false },
     });
-    return { requestId, approved: true, merged: Boolean(merge.body?.merged), mergeMessage: String(merge.body?.message || '') || null, pullNumber: execution.pull_number };
+    // Gitea can return an empty 204 after a successful merge. Observe the
+    // original pull request instead of treating an absent JSON body as false.
+    const observed = await giteaRequest(`/api/v1/repos/${encodeURIComponent(GITEA_ORGANIZATION)}/${encodeURIComponent(GITEA_REPOSITORY)}/pulls/${execution.pull_number}`);
+    return { requestId, approved: true, merged: observed.body?.number === execution.pull_number && observed.body?.merged === true, mergeMessage: String(merge.body?.message || '') || null, pullNumber: execution.pull_number };
   } catch (error) {
     await logAudit(actor, 'gitea-change-merge', requestId, 'failed', reason, { requestId, phase: 'approved-awaiting-merge', targetType: 'gitea-pull-request', payloadDigest: toHashHex(canonicalJson({ requestId, error: error?.msg || 'gitea-merge-failed' })) }).catch(() => undefined);
     throw { code: error?.code === 409 ? 409 : 502, msg: 'Gitea review succeeded but merge is pending or failed', detail: String(error?.msg || 'Gitea merge failed').slice(0, 180) };

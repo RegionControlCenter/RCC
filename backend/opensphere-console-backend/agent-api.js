@@ -1411,11 +1411,25 @@ function createAgentApi({
     need(actor, PERM_USE);
     const limit = limitParam(url);
     const fields = 'select=id,user_id,session_id,title,reason,operation,kind,namespace,name,status,change_request_id,pull_url,pull_number,error,created_at';
+    let rows;
     if (url.searchParams.get('scope') === 'all') {
       if (!can(actor, PERM_APPROVE) && !can(actor, PERM_ADMIN)) throw httpError(403, `requires ${PERM_APPROVE}`);
-      return restRequest('agent_proposal', { query: `${fields}&order=created_at.desc&limit=${limit}` });
+      rows = await restRequest('agent_proposal', { query: `${fields}&order=created_at.desc&limit=${limit}` });
+    } else {
+      rows = await restRequest('agent_proposal', { query: `${fields}&user_id=eq.${encodeURIComponent(actor.sub)}&order=created_at.desc&limit=${limit}` });
     }
-    return restRequest('agent_proposal', { query: `${fields}&user_id=eq.${encodeURIComponent(actor.sub)}&order=created_at.desc&limit=${limit}` });
+    // Proposal metadata predates asynchronous merge/receipt processing. Read the
+    // original change ledger so an already committed operation is not offered
+    // for approval again. This projection never updates or redispatches it.
+    const ids = [...new Set(rows.map(p => p.change_request_id).filter(id => UUID.test(String(id || ''))))];
+    if (!ids.length) return rows;
+    const changes = await restRequest('change_request', { query: `select=request_id,status&request_id=in.(${ids.join(',')})` });
+    const states = new Map(changes.map(change => [change.request_id, change.status]));
+    return rows.map(p => {
+      const state = states.get(p.change_request_id);
+      const status = ['committed', 'applied'].includes(state) ? 'merged' : state === 'failed' ? 'failed' : p.status;
+      return { ...p, status, change_status: state || null };
+    });
   }
 
   async function approveProposal(actor, id, body) {
