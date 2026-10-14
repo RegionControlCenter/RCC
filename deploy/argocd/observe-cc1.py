@@ -27,12 +27,14 @@ def observation_baseline():
                 'assets': ROOT / 'evidence/public-web-before.json', 'authorization': '47581'}
     value = json.loads(descriptor.read_text())
     authority = value.get('authorization', {}).get('sourceMessage')
-    if authority not in ['47598', '47612', '47623']:
+    if authority not in ['47598', '47612', '47623', '47645']:
         raise RuntimeError('Unrecognized observation baseline authority')
     if authority == '47612' and value.get('authorization', {}).get('scope') != 'RCC authenticated native Argo CD console access':
         raise RuntimeError('Observation checkpoint exceeds native-console authority')
     if authority == '47623' and value.get('authorization', {}).get('scope') != 'OpenClaw 2026.10.2 update via Argo CD':
         raise RuntimeError('Observation checkpoint exceeds OpenClaw update authority')
+    if authority == '47645' and value.get('authorization', {}).get('scope') != 'R2D2 own status and reviewed Ingress deletion capability update':
+        raise RuntimeError('Observation checkpoint exceeds capability update authority')
     result = {'authorization': authority}
     for name in ['workloads', 'assets']:
         candidate = (ROOT / value[name]['path']).resolve()
@@ -68,7 +70,7 @@ def observe():
     failures = []
     applications = kube('-n', 'argocd', 'get', 'applications', '-o', 'json')['items']
     expected_apps = ['rcc-cc1-pilot', 'rcc-cc1-web']
-    if baseline_paths['authorization'] == '47623':
+    if baseline_paths['authorization'] in ['47623', '47645']:
         expected_apps += ['rcc-cc1-openclaw-system', 'rcc-cc1-openclaw-personal']
     app_states = []
     for app in applications:
@@ -130,13 +132,14 @@ def observe():
         # RCC, not Argo, owns this existing personal runtime's 0/1 lifecycle.
         # A real conversation may start it after the engine update. Do not
         # rebaseline or ignore images, configuration, volumes or identity.
-        if (baseline_paths['authorization'] == '47623' and
+        if (baseline_paths['authorization'] in ['47623', '47645'] and
                 identity == ('Deployment', 'polyon-rcc-agent', 'oc-237297c36d952897c422') and
                 current and current['metadata']['uid'] == original['metadata']['uid'] and
                 all(item['metadata'].get('annotations', {}).get('rcc.polyon.io/engine-image-owner') == 'argocd'
                     and item['metadata'].get('labels', {}).get('app.kubernetes.io/managed-by') == 'polyon-rcc-backend'
                     for item in [original, current]) and
-                current['metadata'].get('labels', {}).get('polyon.io/agent-user') == original['metadata'].get('labels', {}).get('polyon.io/agent-user') and
+                original['metadata'].get('labels', {}).get('rcc.polyon.io/agent-user') and
+                current['metadata'].get('labels', {}).get('rcc.polyon.io/agent-user') == original['metadata'].get('labels', {}).get('rcc.polyon.io/agent-user') and
                 original['spec'].get('replicas') in [0, 1] and current['spec'].get('replicas') in [0, 1]):
             compared_spec = {**current['spec'], 'replicas': original['spec']['replicas']}
             runtime_lifecycle.append({'name': identity[2], 'baselineReplicas': original['spec']['replicas'],
