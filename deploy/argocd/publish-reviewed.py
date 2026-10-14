@@ -107,7 +107,7 @@ const fs = require('node:fs');
   });
   const reviews = await must('GET', repository + '/pulls/' + pull.number + '/reviews');
   if (!reviews.some(item => item.user?.login === 'polyon-review' && item.state === 'APPROVED' &&
-      item.commit_id === head.commit.id))
+      item.commit_id === head.commit.id && !item.dismissed && !item.stale))
     await must('POST', repository + '/pulls/' + pull.number + '/reviews', {
       event: 'APPROVED', body: 'Operator authorization: Telegram ' + input.authorization.sourceMessage + '. Reviewed payload ' +
         input.conformance.payloadDigest + '. ' + input.reviewBody,
@@ -121,7 +121,7 @@ const fs = require('node:fs');
     const status = await must('GET', repository + '/commits/' + head.commit.id + '/status');
     const approval = await must('GET', repository + '/pulls/' + pull.number + '/reviews');
     if (status.state === 'success' && current.mergeable && approval.some(item =>
-        item.user?.login === 'polyon-review' && item.state === 'APPROVED' && item.commit_id === head.commit.id)) {
+        item.user?.login === 'polyon-review' && item.state === 'APPROVED' && item.commit_id === head.commit.id && !item.dismissed && !item.stale)) {
       const merged = await request('POST', repository + '/pulls/' + pull.number + '/merge', {
         Do: 'merge', delete_branch_after_merge: false,
       }, process.env.GITEA_TOKEN);

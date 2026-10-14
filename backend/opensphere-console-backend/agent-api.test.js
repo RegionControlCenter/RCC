@@ -878,6 +878,11 @@ test('remote identity drift, stale review and unsupported executor fail before c
   const r=await call(api,ALICE,'POST','/api/os-shell/commands',{command:'polyon.changes.propose',requestId:randomUUID(),arguments:args});assert.notEqual(r.status,200);assert.equal(rest.tables.os_shell_request,undefined);
  }
 });
+test('central change requires real additional authentication before even claiming its request',async()=>{
+ const {api,rest}=setup({clusterRegistry:{configured:true}});
+ const r=await call(api,{...ALICE,assurance:'aal1'},'POST','/api/os-shell/commands',{command:'polyon.changes.propose',requestId:randomUUID(),arguments:{clusterId:'sp1',title:'scoped scale',reason:'explicit reviewed change',operation:'scale',kind:'Deployment',namespace:'polyon-rcc-change',name:'demo',replicas:2}});
+ assert.equal(r.status,403);assert.equal(r.json.reason,'mfa-required');assert.equal(rest.tables.os_shell_request,undefined);
+});
 
 const codingProfileBody = key => ({ label: '코딩 키', kind: 'language', provider: 'openai', api: 'openai-responses', baseUrl: 'https://api.openai.com/v1', model: 'coder-fixture', apiKey: key });
 async function addProfile(api, body = codingProfileBody(SECRET_KEY + '-coding')) {
