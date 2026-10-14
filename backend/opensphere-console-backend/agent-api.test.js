@@ -883,6 +883,11 @@ test('central change requires real additional authentication before even claimin
  const r=await call(api,{...ALICE,assurance:'aal1'},'POST','/api/os-shell/commands',{command:'polyon.changes.propose',requestId:randomUUID(),arguments:{clusterId:'sp1',title:'scoped scale',reason:'explicit reviewed change',operation:'scale',kind:'Deployment',namespace:'polyon-rcc-change',name:'demo',replicas:2}});
  assert.equal(r.status,403);assert.equal(r.json.reason,'mfa-required');assert.equal(rest.tables.os_shell_request,undefined);
 });
+test('remote Service verification never probes a coincidentally matching local cluster IP',async()=>{
+ const {api}=setup({clusterRegistry:{configured:true,controlCenterId:'cc1',identity:async id=>({clusterId:id,clusterUid:randomUUID()})},onGateway:()=>{throw Error('must not probe through local transport');}});
+ const r=await call(api,ALICE,'POST','/api/os-shell/commands',{command:'polyon.deployment.verify',requestId:randomUUID(),arguments:{clusterId:'sp1',namespace:'polyon-rcc-change',name:'demo',service:'demo'}});
+ assert.equal(r.status,501);assert.match(r.json.error,/never probe/);
+});
 
 const codingProfileBody = key => ({ label: '코딩 키', kind: 'language', provider: 'openai', api: 'openai-responses', baseUrl: 'https://api.openai.com/v1', model: 'coder-fixture', apiKey: key });
 async function addProfile(api, body = codingProfileBody(SECRET_KEY + '-coding')) {

@@ -770,6 +770,7 @@ function createAgentApi({
     if (!clusterRegistry?.configured) throw httpError(503, 'central cluster registry is not configured');
     const identity = await clusterRegistry.identity(args.clusterId);
     const clean = { ...args }; delete clean.clusterId; delete clean.expectedClusterUid;
+    if (tool === 'deployment_verify' && clean.service && identity.clusterId !== clusterRegistry.controlCenterId) throw httpError(501, 'remote Service endpoint probing is unavailable; never probe its overlapping cluster IP from CC1. Use the selected rollout observation or public Ingress verification.');
     const remote = createTools({ k8sGet: async (path, options = {}) => {
       const result = await clusterRegistry.fetch(identity.clusterId, path);
       if (!result.ok) throw httpError(result.status, 'selected cluster resource is unavailable');
