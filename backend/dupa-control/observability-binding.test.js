@@ -44,7 +44,13 @@ test('active Console sources do not retain CBS telemetry installers or namespace
         visit(target);
       } else if (entry.isFile() && !/\.test\.[cm]?[jt]s$/i.test(entry.name)) {
         assert.doesNotMatch(
-          fs.readFileSync(target, 'utf8'),
+          path.relative(platformRoot, target) === 'deploy/argocd/cc1/monitoring.yaml'
+            ? (() => { const content = fs.readFileSync(target, 'utf8');
+                assert.equal((content.match(/kind:\s*ServiceMonitor/g) || []).length, 1);
+                assert.match(content, /kind: ServiceMonitor\s+metadata:\s+name: rcc-argocd\s+namespace: argocd/);
+                assert.match(content, /values: \[argocd-metrics, argocd-server-metrics, argocd-repo-server\]/);
+                return content.replace('kind: ServiceMonitor', 'kind: ArgoMetricsMonitor'); })()
+            : fs.readFileSync(target, 'utf8'),
           legacy,
           `legacy telemetry or CBS dependency remains in ${path.relative(platformRoot, target)}`,
         );

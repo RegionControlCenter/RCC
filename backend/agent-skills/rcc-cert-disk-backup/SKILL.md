@@ -12,9 +12,17 @@ version: "1.1.0"
 - `domain_status`로 A/AAAA/CNAME을 관찰한다. 이 도구는 DNS 레코드를 변경하지 않는다.
 - `ingress_verify`에 namespace/name을 주면 기존 Ingress의 공개 IPv4 HTTPS 루트와 신뢰 인증서·만료일을 확인한다. 사설 주소·리다이렉트는 따라가지 않는다. 업무 기능의 정상 동작까지 확인한 것으로 과장하지 않는다.
 - 새 라우팅은 `ingress_plan`으로 기존 service/port/class를 검증한다. CC1 인증서는 `tlsResolver: letsencrypt`를 우선 사용한다. 이 옵션은 기존 Traefik resolver 설정을 확인하며 새 인증서 발급 시스템을 설치하지 않는다.
-- 계획의 manifest만 `propose_change`에 전달한다. 생성자는 자신의 변경을 승인할 수 없다. 병합 후 polyon-network-reconciler가 승인된 Ingress/Certificate만 적용하고 실제 spec을 재조회한다. 적용 상태, DNS 라우팅, 인증서 발급, HTTPS 검증은 각각 구분한다.
+- 계획의 manifest만 `propose_change`에 전달한다. 생성자도 승인 권한과 추가 인증이 있으면 자신의 변경을 승인할 수 있다. 병합 후 polyon-network-reconciler가 승인된 Ingress/Certificate만 적용하고 실제 spec을 재조회한다. 적용 상태, DNS 라우팅, 인증서 발급, HTTPS 검증은 각각 구분한다.
 - DNS 쓰기 도구는 아직 없다. 관리 서버·영역·권한이 확정되지 않으면 자동 연결을 약속하지 않는다.
 - `certificate_plan`은 cert-manager API와 Ready namespaced Issuer가 있을 때만 사용한다. CC1에 현재 없는 것을 설치됐다고 가정하지 않는다.
+
+## Ingress 삭제 제어
+- 삭제 가능 여부·실행기 상태는 `agent_status`의 실제 제공 기능으로 확인한다. 질문만으로 임의 대상을 선택하거나 삭제하지 않는다.
+- 정확한 namespace/name과 사유를 확인하고 `ingress_delete_plan`으로 경로 영향을 검토한다. 계획은 변경이 아니다.
+- `propose_change`에 operation=delete, kind=Ingress, title/reason, 검토한 expectedUid/expectedGeneration/expectedResourceDigest와 안정적인 requestId를 전달한다. 반환된 승인 요청을 사용자에게 안내한다.
+- 실제 승인 후 `request_status`(type=proposal, id=원래 proposal 식별자)에서 담당 실행기와 영수증을 확인한다. 삭제 승인 없이 완료라고 말하지 않는다.
+- 대상 식별자나 설정 변경, 실패·결과 불명은 원래 요청을 조사한다. 새 식별자를 만들어 재삭제하거나 finalizer를 제거하지 않는다.
+- RCC 관리 Ingress, 다른 관리자·Git 소유 자원, Certificate 삭제는 이 경로로 제어하지 않는다. 연결된 Service·비밀·인증서는 삭제하지 않는다.
 
 ## k3s 설정
 - `node_config_status`로 controlCenterId/hostId의 등록·최신 snapshot·k3sEnabled·설정 digest를 확인한다. 파일 내용·키를 읽지 않는다.

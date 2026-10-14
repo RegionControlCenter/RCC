@@ -1098,3 +1098,22 @@ test('derived routing controls cannot be enabled by generic tool switches',async
  const h=setup();const list=await call(h.api,ADMIN,'GET','/api/agent/tools');assert.ok(list.json.tools.every(t=>!t.id.startsWith('route_')));
  const denied=await call(h.api,ADMIN,'PUT','/api/agent/tools',{enabled:['route_dispatch']});assert.equal(denied.status,400);assert.match(denied.json.error,/routing policy/);
 });
+
+
+test('own status command chooses authenticated runtime, requires no admin and refuses selectors',async()=>{
+ const h=setup(),seen=[];const pin=require('./openclaw-release.json');
+ h.runtime.detail=async hash=>{seen.push(hash);return {name:'own',state:'ready',replicas:1,image:pin.approved.image,pods:[{phase:'Running',ready:true,imageID:pin.approved.image}],config:{agents:{defaults:{model:{primary:'rcc/deepseek-flash'}}},token:SECRET_KEY},allowedTools:['rccops__agent_status'],mcp:[{id:'rccops',enabled:true,include:['agent_status']}]};};
+ const r=await call(h.api,ALICE,'POST','/api/os-shell/commands',{command:'polyon.agent.status',arguments:{},requestId:randomUUID()});assert.equal(r.status,200,r.text);assert.deepEqual(seen,[userHash(ALICE.sub)]);assert.match(r.json.data.text,/2026\.10\.2/);assert.doesNotMatch(r.text,new RegExp(SECRET_KEY));
+ const forbidden=await call(h.api,ALICE,'POST','/api/os-shell/commands',{command:'polyon.agent.status',arguments:{userId:BOB.sub},requestId:randomUUID()});assert.equal(forbidden.status,400);assert.equal(seen.length,1);
+});
+test('reviewed Ingress deletion goes to network consumer, not restart consumer; drift precedes proposal',async()=>{
+ let writes=0,drift=false;const args={title:'Delete isolated ingress',reason:'Remove only isolated test route',operation:'delete',kind:'Ingress',namespace:'polyon-rcc-change',name:'isolated-test',expectedUid:'12345678-1234-4123-8123-123456789abc',expectedGeneration:1,expectedResourceDigest:'sha256:'+'a'.repeat(64)};
+ const h=setup({shellReadImpl:async tool=>{assert.equal(tool,'ingress_delete_plan');return {text:JSON.stringify({expectedUid:args.expectedUid,expectedGeneration:1,expectedResourceDigest:drift?'sha256:'+'b'.repeat(64):args.expectedResourceDigest})};},governed:async(actor,b)=>{writes++;assert.equal(b.consumerId,'rcc-agent-network');assert.equal(b.action,'delete');assert.equal(b.desiredState.preconditions.resourceDigest,args.expectedResourceDigest);return {requestId:randomUUID()};}});
+ const r=await call(h.api,ALICE,'POST','/api/os-shell/commands',{command:'polyon.changes.propose',arguments:args,requestId:randomUUID()});assert.equal(r.status,200,r.text);assert.equal(r.json.applied,false);assert.equal(writes,1);
+ drift=true;const before=(h.rest.tables.agent_proposal||[]).length;const conflict=await call(h.api,ALICE,'POST','/api/os-shell/commands',{command:'polyon.changes.propose',arguments:args,requestId:randomUUID()});assert.equal(conflict.status,409);assert.equal(writes,1);assert.equal(h.rest.tables.agent_proposal.length,before);
+});
+test('Ingress deletion requires reviewed preconditions and rejects management entry/Certificate deletion',()=>{
+ const b={title:'Delete test ingress',reason:'Remove reviewed isolated ingress',operation:'delete',kind:'Ingress',namespace:'polyon-rcc-change',name:'isolated-test',expectedUid:'12345678-1234-4123-8123-123456789abc',expectedGeneration:1,expectedResourceDigest:'sha256:'+'a'.repeat(64)};
+ assert.equal(validateProposal(b,[]).preconditions.generation,1);
+ assert.throws(()=>validateProposal({...b,namespace:'polyon-rcc',name:'polyon-rcc'},[]),msgMatches(/protected/));assert.throws(()=>validateProposal({...b,expectedResourceDigest:undefined},[]),msgMatches(/requires/));assert.throws(()=>validateProposal({...b,kind:'Certificate'},[]),msgMatches(/network proposals/));
+});

@@ -81,7 +81,8 @@
           "verbs": [
             "get",
             "patch",
-            "create"
+            "create",
+            "delete"
           ]
         },
         {
@@ -159,7 +160,8 @@
           "verbs": [
             "get",
             "patch",
-            "create"
+            "create",
+            "delete"
           ]
         },
         {
@@ -314,6 +316,9 @@
           "metadata": {
             "labels": {
               "app.kubernetes.io/name": "polyon-network-reconciler"
+            },
+            "annotations": {
+              "rcc.polyon.io/network-delete-contract": "reviewed-ingress-delete/v1"
             }
           },
           "spec": {

@@ -1855,14 +1855,17 @@ async function loadNetworkReconcileManifest(req, body, reconciler='polyon-networ
   const [changes,executions,outbox]=await Promise.all([
     restRequest('change_request',{query:`select=status,git_repo,git_commit_sha&request_id=eq.${requestId}`}),
     restRequest('change_execution',{query:`select=reconciler&request_id=eq.${requestId}`}),
-    restRequest('change_outbox',{query:`select=status&request_id=eq.${requestId}`})
+    restRequest('change_outbox',{query:`select=status,attempts,locked_at&request_id=eq.${requestId}`})
   ]);
   const change=changes?.[0];
   if(change?.status!=='committed'||executions?.[0]?.reconciler!==reconciler||!outbox?.some(x=>x.status==='dispatching')||change.git_repo!==giteaRepoName()||!/^[0-9a-f]{40,64}$/i.test(change.git_commit_sha||''))throw {code:403,msg:'network change is not claimed and committed'};
+  if(body.attempt!==undefined && (!Number.isSafeInteger(body.attempt)||body.attempt<1||!outbox.some(x=>x.status==='dispatching'&&x.attempts===body.attempt&&Number.isFinite(Date.parse(x.locked_at))&&Date.now()-Date.parse(x.locked_at)<300000)))throw {code:403,msg:'network claim attempt or lease changed'};
   const file=await giteaRequest(`/api/v1/repos/${giteaRepoName()}/contents/${consumer}/requests/${requestId}.json?ref=${change.git_commit_sha}`);
   const raw=Buffer.from(String(file.body?.content||'').replace(/\s/g,''),'base64');
   if(raw.length>65536)throw {code:413,msg:'approved network manifest too large'};
-  return JSON.parse(raw.toString('utf8'));
+  const manifest=JSON.parse(raw.toString('utf8'));
+  if(manifest?.spec?.desiredState?.operation==='delete' && body.attempt===undefined)throw {code:403,msg:'reviewed delete requires an active durable attempt'};
+  return manifest;
 }
 
 async function recordReconcileReceipt(req, body) {

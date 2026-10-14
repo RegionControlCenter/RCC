@@ -561,6 +561,14 @@ k -n "$app_namespace" rollout status deployment/polyon-rcc-backend --timeout=10m
 k -n "$app_namespace" rollout status deployment/polyon-rcc-web --timeout=10m
 sed -e "s#__POLYON_KNOWLEDGE_EMBEDDING_IMAGE__#${knowledge_image}#g" "$repo/deploy/agent/knowledge-embedding.json" | k apply -f -
 k -n "$app_namespace" rollout status deployment/polyon-knowledge-embedding --timeout=5m
+# Fail closed: install and type-check the DELETE guard before granting the verb.
+k apply -f - <"$repo/deploy/agent/network-delete-guard.json"
+for rcc_delete_guard_wait in $(seq 1 20); do
+  k get validatingadmissionpolicy polyon-reviewed-ingress-delete -o json >"$tmp/network-delete-guard.json"
+  if node -e 'const p=require(process.argv[1]);process.exit(p.status?.observedGeneration===p.metadata.generation&&p.status?.typeChecking&&!p.status.typeChecking.expressionWarnings?.length?0:1)' "$tmp/network-delete-guard.json"; then break; fi
+  if [ "$rcc_delete_guard_wait" = 20 ]; then echo 'Ingress DELETE guard is not type-checked; no new deletion permission granted' >&2; exit 1; fi
+  sleep 1
+done
 sed -e "s#__POLYON_NETWORK_RECONCILER_IMAGE__#${network_image}#g" "$repo/deploy/agent/network-reconciler.json" | k apply -f -
 k -n "$app_namespace" rollout status deployment/polyon-network-reconciler --timeout=5m
 sed -e "s#__POLYON_WORKLOAD_RECONCILER_IMAGE__#${network_image}#g" "$repo/deploy/agent/workload-reconciler.json" | k apply -f -

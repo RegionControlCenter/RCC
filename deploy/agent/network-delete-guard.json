@@ -1,0 +1,68 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicy",
+      "metadata": {
+        "name": "polyon-reviewed-ingress-delete"
+      },
+      "spec": {
+        "failurePolicy": "Fail",
+        "matchConstraints": {
+          "resourceRules": [
+            {
+              "apiGroups": [
+                "networking.k8s.io"
+              ],
+              "apiVersions": [
+                "v1"
+              ],
+              "operations": [
+                "DELETE"
+              ],
+              "resources": [
+                "ingresses"
+              ]
+            }
+          ]
+        },
+        "matchConditions": [
+          {
+            "name": "network-executor-only",
+            "expression": "request.userInfo.username == 'system:serviceaccount:polyon-rcc:polyon-network-reconciler'"
+          }
+        ],
+        "validations": [
+          {
+            "expression": "oldObject.metadata.namespace in ['polyon-rcc', 'polyon-rcc-change'] && !(oldObject.metadata.namespace == 'polyon-rcc' && oldObject.metadata.name == 'polyon-rcc')",
+            "message": "RCC management Ingress and namespaces outside network authority are protected."
+          },
+          {
+            "expression": "has(request.options.preconditions) && has(request.options.preconditions.uid) && has(request.options.preconditions.resourceVersion) && request.options.preconditions.uid == oldObject.metadata.uid && request.options.preconditions.resourceVersion == oldObject.metadata.resourceVersion",
+            "message": "Reviewed Ingress deletion requires exact UID and resourceVersion preconditions."
+          },
+          {
+            "expression": "(!has(oldObject.metadata.ownerReferences) || size(oldObject.metadata.ownerReferences) == 0) && (!has(oldObject.metadata.annotations) || (!('argocd.argoproj.io/tracking-id' in oldObject.metadata.annotations) && !('meta.helm.sh/release-name' in oldObject.metadata.annotations))) && (!has(oldObject.metadata.labels) || (!('argocd.argoproj.io/instance' in oldObject.metadata.labels) && (!('app.kubernetes.io/managed-by' in oldObject.metadata.labels) || oldObject.metadata.labels['app.kubernetes.io/managed-by'] != 'Helm')))",
+            "message": "Controller or Git-managed Ingress deletion must go through its owner."
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "admissionregistration.k8s.io/v1",
+      "kind": "ValidatingAdmissionPolicyBinding",
+      "metadata": {
+        "name": "polyon-reviewed-ingress-delete"
+      },
+      "spec": {
+        "policyName": "polyon-reviewed-ingress-delete",
+        "validationActions": [
+          "Deny",
+          "Audit"
+        ]
+      }
+    }
+  ]
+}

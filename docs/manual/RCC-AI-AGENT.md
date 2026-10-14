@@ -2,7 +2,7 @@
 
 > 대상: CC1 (k3s, arm64). 레거시 OAA(`/manage/oaa`, `/api/oaa/*`,
 > `opensphere-console-oaa-gateway`, `oaa-governed-adapter`)를 대체합니다.
-> OpenClaw 기준 버전: **2026.10.1**. 정확한 승인 이미지·실행 버전·공식 최신은 `/agent/version`에서 구분합니다.
+> OpenClaw 기준 버전: **2026.10.2**. 정확한 승인 이미지·실행 버전·공식 최신은 `/agent/version`에서 구분합니다.
 
 ## 1. 요약
 
@@ -10,7 +10,7 @@
 |---|---|
 | 격리 | **사용자마다 별도 OpenClaw 게이트웨이**(Deployment + Service + ConfigMap + Secret)를 백엔드가 필요할 때 생성하고, 유휴 시 0으로 축소합니다. |
 | LLM | 외부 API. 관리자가 **AI 에이전트 → LLM · API 키**(`/agent/llm`)에서 공급자·Base URL(https 허용 목록)·모델·API 키를 나중에 설정/교체합니다. 키가 없으면 모든 것이 배포되며 `LLM 키 미설정` 상태를 보여 줍니다. |
-| 쓰기 | **Kubernetes 변경 제안만** 가능합니다. 제안은 기존 Gitea 변경 통제(권한 있는 사용자의 명시적 승인, 기존 reconciler)로 PR이 됩니다. 직접 k8s 쓰기, 노드 에이전트 작업, exec/셸/브라우저/웹/cron 도구는 없습니다. |
+| 쓰기 | **승인형 Kubernetes 제어 요청**이 가능합니다. 제안은 기존 Gitea 변경 통제(권한 있는 사용자의 명시적 승인, 기존 reconciler)로 PR이 됩니다. 직접 k8s 쓰기, 노드 에이전트 작업, exec/셸/브라우저/웹/cron 도구는 없습니다. |
 | 저장 | 대화, 메시지, 도구 호출 근거, 제안, 사용량, 감사, 사용자 설정은 Supabase(`console.agent_*`, RLS)에 저장합니다. 보관 기간은 사용자별로 설정하며 관리자 기본값과 최대값을 따릅니다. 매시간 예약 정리가 실행됩니다. |
 | 권한 | `console.agent.use`(대화), `console.agent.admin`(설정, AAL2), `console.agent.approve`(제안 승인, AAL2, 본인 승인 가능) |
 
@@ -29,7 +29,7 @@ Browser ──(Supabase JWT, AAL)──▶ nginx /api/agent/* ──▶ Console 
                                                           │ read-only GET → kube-apiserver
                                                           │ evidence / propose_change → backend /internal/agent/* (HMAC)
                                                           ▼
-                                 Console Backend ── governedChange(consumer rcc-agent-k8s) ──▶ Gitea PR
+                                 Console Backend ── governedChange(consumer rcc-agent-network / rcc-agent-workload / rcc-agent-k8s) ──▶ Gitea PR
 ```
 
 ### 2.1 사용자별 격리 설계
@@ -63,9 +63,13 @@ Browser ──(Supabase JWT, AAL)──▶ nginx /api/agent/* ──▶ Console 
 | `describe_resource` | 읽기 | Pod/Service/PVC/Deployment/StatefulSet/DaemonSet/ReplicaSet/Job/CronJob/Ingress/HPA/Node. **Secret과 ConfigMap은 제외**하고 env·annotation을 마스킹합니다. |
 | `list_events` | 읽기 | 최대 100건 |
 | `pod_logs` | 읽기 | `AGENT_LOG_NAMESPACES`만, 최대 200줄, 3600초, 64KiB |
-| `propose_change` | 제안 | 백엔드 `/internal/agent/proposals`(HMAC) → `governedChange` → Gitea PR |
+| `propose_change` | 제안 | 서명된 OS Shell 명령 → `governedChange` → Gitea PR → 사용자 승인 → 담당 실행기 → 검증 영수증 |
 
 모든 결과는 비밀값 패턴(JWT, Bearer, sk-/ghp_/AKIA…, `password=`, 개인 키, 긴 불투명 문자열)을 마스킹한 뒤 `<untrusted-data>`로 감쌉니다. 데이터를 모델에 넘기기 **전에** 근거를 백엔드에 기록하며, 기록에 실패하면 결과를 보류합니다. MCP의 Kubernetes 클라이언트는 GET만 보내고, secrets/exec/attach/portforward/proxy 경로는 거부합니다. RBAC도 get/list만 허용합니다.
+
+자기 버전·기능 질문은 `agent_status`로 R2D2 빌드, 준비된 Pod에서 관측한 OpenClaw 버전, 설정 모델, 정책·게이트웨이·도구 필터의 교집합을 확인합니다. 정지한 게이트웨이의 설정 버전은 실행 버전으로 보고하지 않습니다. 다른 사용자의 실행 정보나 자격증명을 조회하지 않습니다.
+
+Ingress 생성·수정은 `ingress_plan` 후 변경 요청을 생성합니다. 삭제는 `ingress_delete_plan`으로 경로 영향을 검토하고, 반환된 `expectedUid`, `expectedGeneration`, `expectedResourceDigest`를 `propose_change`(operation=delete, kind=Ingress)에 전달합니다. `polyon-rcc`와 `polyon-rcc-change`만 지원하며 RCC 대표 Ingress와 다른 관리자·Git이 소유한 자원, Certificate 삭제는 제외합니다. 사용자가 승인하면 네트워크 실행기가 검토한 대상·설정을 다시 확인하고 원자적 삭제 조건으로 요청한 뒤, 대상 부재를 관측해 영수증을 남깁니다. Service·비밀·인증서를 함께 삭제하지 않으며 결과 불명은 자동 재삭제하지 않습니다. `request_status`로 원래 요청의 승인·실행·검증을 확인합니다. 실행 영수증과 현재 업무 정상 여부는 별개입니다.
 
 제안 검증: kind는 Deployment/StatefulSet/DaemonSet/Service/ConfigMap/PVC/Ingress/HPA/PDB/CronJob/Job만 허용합니다(Secret, RBAC, SA, Namespace, 클러스터 범위 객체는 불가). 작업은 apply/delete/scale/restart/set-image이고, 보호 네임스페이스(`kube-system`, `polyon-rcc-agent` 등 `AGENT_PROPOSAL_DENIED_NAMESPACES`)는 막습니다. 제안의 change creator는 **요청한 사람**입니다. 승인 권한과 추가 인증이 있는 사용자는 본인 제안을 명시적으로 승인할 수 있습니다. 판단·제안만으로 자동 실행하지 않습니다.
 

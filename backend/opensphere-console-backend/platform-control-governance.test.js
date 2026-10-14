@@ -86,7 +86,7 @@ test('legacy OAA backend surface is removed; the AI agent proposes through gover
   assert.match(server, /last active Console administrator cannot be disabled or demoted/);
   assert.match(server, /governedChange,\n\s+approveGovernedChange,/);
   const agentApi = read('opensphere-console-backend/agent-api.js');
-  assert.match(agentApi, /consumerId: proposal\.preconditions \? 'rcc-agent-workload' : \['Ingress','Certificate'\]\.includes\(proposal\.kind\) \? 'rcc-agent-network' : 'rcc-agent-k8s'/);
+  assert.match(agentApi, /consumerId: \['Ingress','Certificate'\]\.includes\(proposal\.kind\) \? 'rcc-agent-network' : proposal\.preconditions \? 'rcc-agent-workload' : 'rcc-agent-k8s'/);
   assert.match(agentApi, /await governedChange\(actor, \{/);
 });
 

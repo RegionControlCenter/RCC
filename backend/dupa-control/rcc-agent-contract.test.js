@@ -177,7 +177,7 @@ test('backend wiring: agent API mounted, keys from mounted secret, nginx streams
 test('the agent never writes Kubernetes outside its runtime namespace; proposals go through governed change', () => {
   const api = read('backend/opensphere-console-backend/agent-api.js');
   assert.doesNotMatch(api, /k8sRequest\(/, 'agent API has no direct Kubernetes client');
-  assert.match(api, /consumerId: proposal\.preconditions \? 'rcc-agent-workload' : \['Ingress','Certificate'\]\.includes\(proposal\.kind\) \? 'rcc-agent-network' : 'rcc-agent-k8s'/);
+  assert.match(api, /consumerId: \['Ingress','Certificate'\]\.includes\(proposal\.kind\) \? 'rcc-agent-network' : proposal\.preconditions \? 'rcc-agent-workload' : 'rcc-agent-k8s'/);
   const mcp = read('backend/rcc-ops-mcp/server.js') + read('backend/rcc-ops-mcp/tools.js');
   assert.doesNotMatch(mcp, /method: '(POST|PUT|PATCH|DELETE)',\s*headers: \{ authorization: `Bearer \$\{token\}`/);
   assert.doesNotMatch(mcp, /node-agent|nodeAgent/);

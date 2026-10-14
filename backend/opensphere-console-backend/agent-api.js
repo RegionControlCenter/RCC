@@ -23,7 +23,9 @@ const { randomUUID, createHash } = require('node:crypto');
 const { Readable } = require('node:stream');
 const agentOpenClaw = require('./agent-openclaw');
 const {createCommandControl,IDS}=require('../os-shell/commands');
-const {createTools,redact}=require('../rcc-ops-mcp/tools');
+const {createTools,redact,wrapUntrusted}=require('../rcc-ops-mcp/tools');
+const ingressDelete = require('../os-shell/domains/ingress-delete');
+const { selfStatus } = require('./agent-self-status');
 const {createK8sGet}=require('../os-shell/k8s-reader');
 const { loadSkillPack } = require('./agent-skills');
 const {
@@ -186,11 +188,15 @@ function validateProposal(body, deniedNamespaces) {
   const name = String(b.name || '').trim();
   if (!DNS_SUBDOMAIN.test(name)) throw httpError(400, 'name is invalid');
   if(['Ingress','Certificate'].includes(kind)){
-    if(operation!=='apply')throw httpError(400,'network proposals support typed create/update only');
+    if(operation!=='apply' && !(kind==='Ingress' && operation==='delete'))throw httpError(400,'network proposals support typed create/update and reviewed Ingress delete only');
     if(!['polyon-rcc','polyon-rcc-change'].includes(namespace))throw httpError(403,'namespace is outside the installed network execution authority');
   }
   const out = { title, reason, operation, kind, namespace, name, apiVersion: PROPOSAL_KINDS[kind] };
- if(b.expectedUid!==undefined||b.expectedGeneration!==undefined){if(operation!=='restart'||kind!=='Deployment'||namespace!=='polyon-rcc-change'||!UUID.test(b.expectedUid||'')||!Number.isSafeInteger(b.expectedGeneration)||b.expectedGeneration<1)throw httpError(400,'invalid bounded restart preconditions');out.preconditions={uid:b.expectedUid,generation:b.expectedGeneration};}
+  if(kind==='Ingress' && operation==='delete'){
+    ingressDelete.normalize({namespace,name});
+    if(['manifest','replicas','container','image'].some(k=>b[k]!==undefined))throw httpError(400,'Ingress delete cannot contain an apply or workload payload');
+    out.preconditions=ingressDelete.preconditions({uid:b.expectedUid,generation:b.expectedGeneration,resourceDigest:b.expectedResourceDigest});
+  }else if(b.expectedUid!==undefined||b.expectedGeneration!==undefined||b.expectedResourceDigest!==undefined){if(b.expectedResourceDigest!==undefined||operation!=='restart'||kind!=='Deployment'||namespace!=='polyon-rcc-change'||!UUID.test(b.expectedUid||'')||!Number.isSafeInteger(b.expectedGeneration)||b.expectedGeneration<1)throw httpError(400,'invalid bounded restart preconditions');out.preconditions={uid:b.expectedUid,generation:b.expectedGeneration};}
   if (operation === 'apply') {
     const manifest = b.manifest;
     if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw httpError(400, 'apply requires a manifest object');
@@ -754,10 +760,26 @@ function createAgentApi({
   }
 
   // OS Shell is part of this backend: no extra runtime, agent engine or service.
-  const shellTools=createTools({podMetrics,k8sGet:createK8sGet({fetchImpl}),
+  const shellK8sGet=createK8sGet({fetchImpl});
+  const shellTools=createTools({podMetrics,k8sGet:shellK8sGet,
     readNamespaces:String(env.RCC_SHELL_READ_NAMESPACES||'polyon-rcc,polyon-rcc-data,polyon-rcc-change').split(','),
     logNamespaces:String(env.RCC_SHELL_LOG_NAMESPACES||'polyon-rcc,polyon-rcc-change').split(','),
     deniedNamespaces:settings.deniedNamespaces});
+  async function ownStatus(context){
+    const hash=userHash(context.actor.sub); // chosen by authenticated caller; never model input
+    const [policy,info,network]=await Promise.all([loadPolicy(),runtime.detail(hash).catch(()=>({state:'unknown'})),shellK8sGet('/apis/apps/v1/namespaces/polyon-rcc/deployments/polyon-network-reconciler').catch(()=>null)]);
+    const value=selfStatus({info,policy,actor:{perms:can(context.actor,PERM_APPROVE)?[PERM_APPROVE]:[]},build:r2d2Build,pin:releasePin,catalog:AGENT_TOOL_CATALOG,network,checkedAt:new Date(now()).toISOString()});
+    const source='polyon:own-agent-status', text=JSON.stringify(value), wrapped=wrapUntrusted(source,text);
+    return {source,text,wrapped,digest:'sha256:'+sha256(wrapped),summary:redact(text).slice(0,1200)};
+  }
+  async function reviewIngressDelete(args){
+    const proposal=validateProposal(args,settings.deniedNamespaces);
+    if(proposal.kind!=='Ingress'||proposal.operation!=='delete')return proposal;
+    const result=await(shellReadImpl?shellReadImpl('ingress_delete_plan',{namespace:proposal.namespace,name:proposal.name}):shellTools.run('ingress_delete_plan',{namespace:proposal.namespace,name:proposal.name}));
+    const live=JSON.parse(result.text);
+    if(live.expectedUid!==proposal.preconditions.uid||live.expectedGeneration!==proposal.preconditions.generation||live.expectedResourceDigest!==proposal.preconditions.resourceDigest)throw httpError(409,'Ingress changed; review a fresh delete plan');
+    return proposal;
+  }
   async function restartBody(args){
  if(args.namespace!=='polyon-rcc-change')throw httpError(403,'restart execution scope is polyon-rcc-change');
  const p=await (shellReadImpl?shellReadImpl('deployment_restart_plan',{namespace:args.namespace,name:args.name}):shellTools.run('deployment_restart_plan',{namespace:args.namespace,name:args.name}));const live=JSON.parse(p.text);
@@ -774,8 +796,8 @@ function createAgentApi({
       need(fresh,PERM_USE);context.actor=fresh;
       if(context.turn)context.turn.actor=fresh;
     },
-    read:async(tool,args,context)=>{let result;if(['request_status','host_metrics','manual_search','manual_read'].includes(tool)){if(!productEvidence)throw httpError(503,'product evidence unavailable');result=await productEvidence.run(tool,args,context);}else if(tool==='node_config_status'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');result=await nodeControl.status(context,args);}else result=await(shellReadImpl?shellReadImpl(tool,args):shellTools.run(tool,args));if(context.routeOwned)context.routeRaw=result;return result;},
-    validateProposal:async(args,def,context)=>{if(def.tool==='deployment_restart_request')return restartBody(args);if(def.tool==='host_journal_request'){if(!nodeControl)throw httpError(503,'node control unavailable');return nodeControl.admitJournal(context,args);}if(def.tool==='node_config_request'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');return nodeControl.admit(context,args);}return validateProposal(args,settings.deniedNamespaces);},
+    read:async(tool,args,context)=>{let result;if(tool==='agent_status')result=await ownStatus(context);else if(['request_status','host_metrics','manual_search','manual_read'].includes(tool)){if(!productEvidence)throw httpError(503,'product evidence unavailable');result=await productEvidence.run(tool,args,context);}else if(tool==='node_config_status'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');result=await nodeControl.status(context,args);}else result=await(shellReadImpl?shellReadImpl(tool,args):shellTools.run(tool,args));if(context.routeOwned)context.routeRaw=result;return result;},
+    validateProposal:async(args,def,context)=>{if(def.tool==='deployment_restart_request')return restartBody(args);if(def.tool==='host_journal_request'){if(!nodeControl)throw httpError(503,'node control unavailable');return nodeControl.admitJournal(context,args);}if(def.tool==='node_config_request'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');return nodeControl.admit(context,args);}return reviewIngressDelete(args);},
     propose:async(context,args,requestId,def)=>{if(def.tool==='deployment_restart_request'){const body=await restartBody(args);return submitProposal(context.turn||{actor:context.actor,sessionId:null,messageId:null,proposals:0},body,requestId);}
  if(def.tool==='host_journal_request')return nodeControl.requestJournal(context,args);
  if(def.tool==='node_config_request')return nodeControl.request(context,args,requestId);
@@ -994,7 +1016,7 @@ function createAgentApi({
   async function submitProposal(turn, body, stableProposalId = null) {
     const actor = turn.actor;
     if (actor === SYSTEM_ACTOR) throw httpError(403, 'the RCC system agent cannot propose changes');
-    const proposal = validateProposal(body, settings.deniedNamespaces);
+    const proposal = await reviewIngressDelete(body);
     const proposalId = stableProposalId || randomUUID();
     await restRequest('agent_proposal', {
       method: 'POST', prefer: 'return=minimal',
@@ -1016,7 +1038,7 @@ function createAgentApi({
     };
     try {
       const result = await governedChange(actor, {
-        consumerId: proposal.preconditions ? 'rcc-agent-workload' : ['Ingress','Certificate'].includes(proposal.kind) ? 'rcc-agent-network' : 'rcc-agent-k8s',
+        consumerId: ['Ingress','Certificate'].includes(proposal.kind) ? 'rcc-agent-network' : proposal.preconditions ? 'rcc-agent-workload' : 'rcc-agent-k8s',
         action: proposal.operation === 'delete' ? 'delete' : 'apply',
         target: `${proposal.kind}/${proposal.namespace}/${proposal.name}`,
         reason: `[RCC AI 에이전트 제안] ${proposal.title} - ${proposal.reason}`.slice(0, 1000),

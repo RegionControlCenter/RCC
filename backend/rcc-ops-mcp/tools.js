@@ -31,6 +31,8 @@ const KINDS = Object.freeze({
 });
 
 const TOOL_DEFINITIONS = Object.freeze([
+  { name: 'agent_status', description: 'Read your own R2D2 build, observed OpenClaw engine version, configured model and effective tools/approved change capabilities. Use for version or capability questions. No arguments, other users, credentials or direct mutation.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'ingress_delete_plan', description: 'Read reviewed Ingress deletion identity and route impact in polyon-rcc or polyon-rcc-change. Returns expectedUid, expectedGeneration and expectedResourceDigest for propose_change delete. Protects RCC management and controller/Git-owned ingress. Plan only; authorised operator approval and verified executor receipt required.', inputSchema: { type: 'object', properties: { namespace: { type: 'string', maxLength: 63 }, name: { type: 'string', maxLength: 253 } }, required: ['namespace', 'name'], additionalProperties: false } },
   { name: 'route_catalog', description: 'Discover server-owned R2D2 workflow candidates and the active routing version. No execution or approval.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
   { name: 'route_evaluate', description: 'Judge a management workflow with server-owned criteria and fresh bounded evidence. Comparison and hold results cannot execute. Use only returned step IDs.', inputSchema: { type: 'object', properties: { policyId: { type: 'string', format: 'uuid' }, stage: { type: 'string', enum: ['triage'] }, intent: { type: 'object', properties: { goal: { type: 'string', enum: ['knowledge', 'diagnose', 'prepare_change'] }, query: { type: 'string', maxLength: 200 }, reason: { type: 'string', maxLength: 500 }, target: { type: 'object', properties: { kind: { type: 'string', enum: ['Pod', 'Deployment', 'StatefulSet', 'DaemonSet', 'Service', 'Job', 'CronJob'] }, namespace: { type: 'string', maxLength: 63 }, name: { type: 'string', maxLength: 253 } }, required: ['kind', 'namespace', 'name'], additionalProperties: false } }, required: ['goal'], additionalProperties: false }, evidenceRefs: { type: 'array', maxItems: 0, items: { type: 'string' } } }, required: ['intent'], additionalProperties: false } },
   { name: 'route_dispatch', description: 'Perform one admitted server-owned step. Inputs and target cannot be changed. Proposals are not approval or applied change. Never blindly retry authentication or uncertain results.', inputSchema: { type: 'object', properties: { decisionId: { type: 'string', format: 'uuid' }, stepId: { type: 'string', format: 'uuid' } }, required: ['decisionId', 'stepId'], additionalProperties: false } },
@@ -108,7 +110,7 @@ const TOOL_DEFINITIONS = Object.freeze([
   },
   {
     name: 'propose_change',
-    description: 'Submit a Kubernetes change PROPOSAL as a pull request in RCC change control. Nothing is applied: an authorised operator must explicitly approve, and the existing reconciler applies after merge. The proposer may approve their own request. operation: apply (full manifest), delete, scale (replicas), restart, set-image (container, image). Secrets/RBAC/Namespaces are not allowed.',
+    description: 'Submit a Kubernetes change PROPOSAL in RCC change control; not approval or completion. An authorised operator may approve their own request, and the assigned reconciler applies after merge. Ingress: typed apply or reviewed delete with expectedUid, expectedGeneration and expectedResourceDigest from ingress_delete_plan. Delete protects RCC management and controller-owned resources. Certificate: typed apply only. Other kinds/operations require a supported executor; a proposal alone never proves execution. Preserve stable requestId and inspect request_status for uncertain outcomes. Secrets/RBAC/Namespaces are not allowed.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -123,6 +125,9 @@ const TOOL_DEFINITIONS = Object.freeze([
         replicas: { type: 'integer', minimum: 0, maximum: 50 },
         container: { type: 'string' },
         image: { type: 'string' },
+        expectedUid: { type: 'string', maxLength: 36 },
+        expectedGeneration: { type: 'integer', minimum: 1, maximum: 2147483647 },
+        expectedResourceDigest: { type: 'string', format: 'sha256', maxLength: 71 },
       },
       required: ['requestId', 'title', 'reason', 'operation', 'kind', 'namespace', 'name'],
       additionalProperties: false,
@@ -228,6 +233,7 @@ function createTools({ podMetrics, k8sGet, readNamespaces = ['*'], logNamespaces
     async k3s_config_plan(args) {const r=require('../os-shell/domains/k3s-config').plan(args);return {source:'polyon:k3s-config-plan',text:JSON.stringify(r)};},
     async ingress_verify(args) {const r=await require('../os-shell/domains/endpoint').verify(args,{get:k8sGet,checkNamespace});return {source:'polyon:ingress-verification',text:JSON.stringify(r)};},
     async ingress_plan(args) { const r=await require('../os-shell/domains/ingress').plan(args,{get:k8sGet,checkNamespace});return {source:'polyon:ingress-plan',text:JSON.stringify(r)}; },
+    async ingress_delete_plan(args) { const r=await require('../os-shell/domains/ingress-delete').plan(args,{get:k8sGet,checkNamespace,now});return {source:'polyon:ingress-delete-plan',text:JSON.stringify(r)}; },
     async domain_status(args) { const r=await require('../os-shell/domains/ingress').resolve(args.hostname);return {source:'dns:'+args.hostname,text:JSON.stringify(r)}; },
     async cluster_summary() {
       const [nodes, pods] = await Promise.all([k8sGet('/api/v1/nodes'), k8sGet('/api/v1/pods?limit=2000')]);

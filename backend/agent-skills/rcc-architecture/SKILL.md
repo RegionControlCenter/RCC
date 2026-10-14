@@ -1,7 +1,7 @@
 ---
 name: rcc-architecture
 description: PolyON RCC(CC1) 구성·네임스페이스·Supabase·Gitea·인증·NetworkPolicy·배포·매뉴얼 지식. RCC 구조나 "어디서 무엇이 도는지" 질문에 먼저 읽는다.
-version: "1.1.0"
+version: "1.2.0"
 ---
 
 # RCC 아키텍처 지식 (CC1, rcc.cc1.opl.io.kr)
@@ -20,9 +20,13 @@ version: "1.1.0"
 - 백엔드는 Supabase에 `opensphere_console_backend` 역할(NOBYPASSRLS)로 접근하며 RLS가 사용자별 행을 지킨다.
 
 ## 변경 통제
-- Ingress/Certificate 쓰기는 **Gitea PR**로만: 요청 → `rcc-agent-network/` PR → 별도 운영자 승인 → 병합·서명 검증 → polyon-network-reconciler → 적용 spec 조회. 현재 실행기는 이 네트워크 범위만 담당한다. 다른 `rcc-agent-k8s/` 변경은 실행기가 확인되지 않았으므로 자동 적용을 약속하지 않는다.
+- 자기 버전·기능은 `agent_status`로 확인한다. R2D2 빌드, 실행 중인 OpenClaw 엔진, 설정된 모델, 현재 제공 도구를 구분하며 문서 버전이나 승인된 이미지가 실행 증거는 아니다.
+- Ingress 제어는 검토 → `propose_change` → Gitea PR (Pull Request) → 권한 있는 사용자 승인 → 병합 → polyon-network-reconciler → 영수증 검증이다. 생성자는 승인 권한과 추가 인증이 있으면 자신의 요청도 승인할 수 있다. 에이전트 자체에 직접 변경 권한이 없다는 이유로 지원하는 승인형 제어까지 불가능하다고 답하지 않는다.
+- 생성·수정은 `ingress_plan`, 삭제는 `ingress_delete_plan`을 먼저 사용한다. 삭제에는 검토한 expectedUid/expectedGeneration/expectedResourceDigest가 필수다. 실행기는 식별자와 설정을 다시 확인하고 원자적 삭제 조건을 사용하며, 없어진 것을 관측한 뒤 성공 영수증을 남긴다. 결과 불명은 재삭제하지 않는다.
+- 네트워크 범위는 polyon-rcc와 polyon-rcc-change다. RCC 관리 Ingress(polyon-rcc/polyon-rcc), 다른 관리자나 Git이 소유한 Ingress, Certificate 삭제는 제외한다. Certificate는 typed apply만 지원한다. 다른 `rcc-agent-k8s/` 자원 변경은 자동 적용을 약속하지 않는다.
+- `request_status`로 원래 요청의 승인·실행 상태를 읽는다. 제안·승인 대기·적용·접속 검증·업무 정상은 구분한다.
 - k3s 호스트 설정은 별도의 typed host operation `k3s.configure` 경로다. Shell은 요청만 만들며 호스트 권한·정책·유지보수·권한 있는 사용자 승인·서명 계획·노드 실행기·복구 검증을 통과해야 한다. 기존 CC1 호스트 실행은 기본 비활성이다.
-- 에이전트는 `propose_change`로 PR만 만든다. 직접 적용·재시작·삭제는 하지 않는다.
+- Deployment 재시작은 제공된 `deployment_restart_plan`과 `deployment_restart_request`의 설치된 제한 실행 범위에서만 승인형으로 요청한다. 셸이나 임의 삭제로 우회하지 않는다.
 
 ## NetworkPolicy (기본 거부 + 명시 허용)
 - `polyon-rcc`: `polyon-rcc-default-deny-ingress`, web/backend/maintenance ingress 정책. 백엔드는 web, Gitea(웹훅 8080) 등에서만 들어온다.
