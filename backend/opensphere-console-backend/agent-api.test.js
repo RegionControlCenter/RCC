@@ -371,6 +371,7 @@ test('chat goes to the caller own gateway with trusted-proxy identity and is sto
   assert.equal(init.headers.authorization, undefined, 'no shared gateway token on the user path');
   const sent = JSON.parse(init.body);
   assert.match(sent.instructions, /사용자가 쓴 언어로 답하고, 기본값과 판단이 어려운 경우는 한국어/, 'language rule rides on every turn');
+  assert.match(sent.instructions, /이번 사용자 요청의 기본 응답 언어는 한국어/, 'mixed technical names do not turn Korean requests into English narration');
   assert.equal(sent.model, 'openclaw/default');
   assert.equal(gatewayCalls.at(-1).init.headers['x-openclaw-agent-id'], 'default');
   const messages = rest.tables.agent_message;
@@ -1195,4 +1196,11 @@ test('central fleet and host snapshot commands use authenticated read boundaries
  const hosts=await call(api,actor,'POST','/api/os-shell/commands',{command:'polyon.host.status',arguments:{controlCenterId:'cc1'},requestId:randomUUID()});
  assert.equal(hosts.status,200,hosts.text);assert.equal(reads,1);assert.equal(rest.tables.agent_proposal,undefined);assert.equal(rest.tables.os_shell_request,undefined);
  const system=await call(api,ADMIN,'GET','/api/agent/admin/system');assert.ok(system.json.tools.includes('fleet_status'));assert.ok(!system.json.tools.includes('host_status'));
+});
+
+test('page-context metadata does not change an English request language and explicit language preferences remain authoritative',()=>{
+ const {responseInstructions}=require('./agent-openclaw');
+ assert.doesNotMatch(responseInstructions('[현재 화면] 스킬 · 도구 (/agent/skills)\nShow current cluster status.'),/이번 사용자 요청의 기본 응답 언어는 한국어/);
+ assert.match(responseInstructions('SP1 K3s 상태를 알려줘'),/이번 사용자 요청의 기본 응답 언어는 한국어/);
+ assert.match(responseInstructions('영어로 답해줘'),/특정 응답 언어를 명시했으면 그 요청을 따릅니다/);
 });

@@ -8,6 +8,7 @@ const HOST_ID=/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 function hostProjection(host, detail = false) {
  const fields=['hostId','displayName','controlCenterId','hostname','status','reportState','snapshotAgeSeconds','collectedAt','osName','kernelVersion','uptimeSeconds','cpuCount','load1','memTotalBytes','memAvailableBytes','failedUnitCount','degradedCount','degradedKeys'];
  const result=Object.fromEntries(fields.map(k=>[k,host[k] ?? null]));
+ result.collectionState=host.degradedCount>0 || host.degradedKeys?.length>0 ? 'partial' : host.reportState==='fresh' && Array.isArray(host.degradedKeys) && Number.isFinite(host.failedUnitCount) ? 'complete' : 'unknown';
  if(detail){
   const snapshot=host.snapshot;
   result.receivedAt=host.receivedAt ?? null;
@@ -21,13 +22,16 @@ function createEvidence({restRequest,metrics,manual,operations,hosts}){
  async function hostStatus(a,c){
   if(!HOST_ID.test(a.controlCenterId || '') || a.hostId !== undefined && !HOST_ID.test(a.hostId || ''))fail(400,'invalid host inventory target');
   const value=await reader(hosts,c,`/api/plugins/linux-host-manager/control-centers/${a.controlCenterId}/hosts${a.hostId ? '/'+a.hostId : ''}`);
-  const note='Signed host snapshot, not an interactive shell. Freshness, partial collectors and failed services must be reported separately. Snapshot access does not grant OS mutation.';
+  const note='Signed host snapshot, not an interactive shell. A fresh report can still have partial or failed collection. collectionState=partial means missing collection evidence, even when reportState=fresh. Never claim no missing collection across this inventory when any host is partial. Snapshot access does not grant OS mutation.';
   if(a.hostId){
    if(value.host?.controlCenterId!==a.controlCenterId || value.host?.hostId!==a.hostId)fail(502,'host snapshot identity mismatch');
    return observation('polyon:host-status',{generatedAt:value.generatedAt,controlCenterId:a.controlCenterId,hostControlMode:value.hostControlMode,host:hostProjection(value.host,true),note});
   }
   if(value.controlCenterId!==a.controlCenterId || !Array.isArray(value.items) || value.items.some(h=>h.controlCenterId!==a.controlCenterId))fail(502,'host inventory identity mismatch');
-  return observation('polyon:host-status',{generatedAt:value.generatedAt,controlCenterId:a.controlCenterId,hostControlMode:value.hostControlMode,truncated:value.truncated === true || value.items.length>20,limit:20,items:value.items.slice(0,20).map(h=>hostProjection(h)),note});
+  const items=value.items.slice(0,20).map(h=>hostProjection(h));
+  const truncated=value.truncated === true || value.items.length>20;
+  const coverage={returnedHosts:items.length,freshReports:items.filter(h=>h.reportState==='fresh').length,partialCollectionHosts:items.filter(h=>h.collectionState==='partial').length,unknownCollectionHosts:items.filter(h=>h.collectionState==='unknown').length,fullCollectionConfirmed:!truncated && items.length>0 && items.every(h=>h.collectionState==='complete')};
+  return observation('polyon:host-status',{generatedAt:value.generatedAt,controlCenterId:a.controlCenterId,hostControlMode:value.hostControlMode,truncated,limit:20,coverage,items,note});
  }
  async function status(c,a){if(c.system)fail(403,'system runtime cannot inspect personal work');if(!UUID.test(a.id||''))fail(400,'invalid work id');const id=a.id.toLowerCase();
  if(a.type==='host'){if(!/^[a-z0-9-]{1,63}$/.test(a.controlCenterId||''))fail(400,'controlCenterId required for host work');return observation('polyon:host-operation',await reader(operations,c,`/api/control-centers/${a.controlCenterId}/operations/${id}`));}

@@ -10,7 +10,7 @@ test('manual pagination binds exact source revision and does not lose later chun
 test('host inventory reuses live caller authentication, preserves partial/stale evidence and projects no keys',async()=>{
  const api=createEvidence({hosts:async(req,res)=>{assert.equal(req.headers.cookie,'retained');assert.equal(req.method,'GET');assert.equal(req.url,'/api/plugins/linux-host-manager/control-centers/cc1/hosts');res.writeHead(200);res.end(JSON.stringify({controlCenterId:'cc1',hostControlMode:'read-only',items:[{controlCenterId:'cc1',hostId:'sp1-sigmadrive',reportState:'stale',snapshotAgeSeconds:400,degradedKeys:['filesystemUsage'],failedUnitCount:null,password:'must-not-release'}]}));return true;}});
  const value=JSON.parse((await api.run('host_status',{controlCenterId:'cc1'},c)).text);
- assert.equal(value.items[0].reportState,'stale');assert.equal(value.items[0].failedUnitCount,null);assert.deepEqual(value.items[0].degradedKeys,['filesystemUsage']);assert.ok(!JSON.stringify(value).includes('must-not-release'));
+ assert.equal(value.coverage.partialCollectionHosts,1);assert.equal(value.coverage.fullCollectionConfirmed,false);assert.equal(value.items[0].reportState,'stale');assert.equal(value.items[0].failedUnitCount,null);assert.deepEqual(value.items[0].degradedKeys,['filesystemUsage']);assert.ok(!JSON.stringify(value).includes('must-not-release'));
  await assert.rejects(api.run('host_status',{controlCenterId:'cc1'},{...c,system:true}),e=>e.code===403);
  await assert.rejects(api.run('host_status',{controlCenterId:'../sp1'},c),e=>e.code===400);
 });
@@ -26,4 +26,10 @@ test('revoked host assignment returns no data and a bounded inventory never clai
  await assert.rejects(denied.run('host_status',{controlCenterId:'cc1'},c),e=>e.code===403);
  const api=createEvidence({hosts:async(req,res)=>{res.writeHead(200);res.end(JSON.stringify({controlCenterId:'cc1',items:Array.from({length:21},(_,i)=>({controlCenterId:'cc1',hostId:'node'+i}))}));return true;}});
  const value=JSON.parse((await api.run('host_status',{controlCenterId:'cc1'},c)).text);assert.equal(value.items.length,20);assert.equal(value.truncated,true);
+});
+
+test('fresh reports with degraded collectors are explicitly partial, not complete coverage',async()=>{
+ const api=createEvidence({hosts:async(req,res)=>{res.writeHead(200);res.end(JSON.stringify({controlCenterId:'cc1',items:[{controlCenterId:'cc1',hostId:'sigmadrive',reportState:'fresh',degradedKeys:['filesystemUsage'],degradedCount:1,failedUnitCount:1}]}));return true;}});
+ const value=JSON.parse((await api.run('host_status',{controlCenterId:'cc1'},c)).text);
+ assert.equal(value.coverage.freshReports,1);assert.equal(value.coverage.partialCollectionHosts,1);assert.equal(value.coverage.fullCollectionConfirmed,false);assert.equal(value.items[0].collectionState,'partial');
 });

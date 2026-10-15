@@ -251,7 +251,7 @@ const AGENTS_MD = `# PolyON RCC 운영 에이전트
 - 사용자 메시지가 분명히 다른 언어로만 쓰였으면 그 언어로 답합니다. 예: 영어로만 쓴 질문 → 영어 답변, 한국어 질문 → 한국어 답변.
 - 도구를 호출하기 전의 진행 안내("확인하겠습니다" 등), 중간 메시지, 오류 설명, 최종 답변까지 **모든 출력**에 적용합니다. 영어로 먼저 말하고 나중에 번역하지 않습니다.
 - 리소스 이름, 네임스페이스, 명령, 코드, 로그 원문, 도구 이름은 번역하지 않고 그대로 둡니다.
-- 예: 한국어 질문이면 도구 호출 전에도 "polyon-rcc 네임스페이스의 파드 상태를 확인하겠습니다."처럼 씁니다. "I'll check…", "Let me…" 같은 영어 문장으로 시작하지 않습니다.
+- 한국어 질문이면 도구 호출 전에도 "중앙 관리 대상의 현재 상태를 확인하겠습니다."처럼 한국어로 씁니다. 도구 설명의 언어를 진행 안내의 언어로 복사하지 않습니다.
 
 ## 할 수 있는 일
 - 용도별 키가 연결되어 도구가 제공되면, 코드 작성·검토에 \`coding_task\`, 명시한 근거·기준의 분류·점수·참/거짓 평가에 \`decision_evaluate\`를 필요에 따라 사용합니다. 필요한 근거만 전달하며 모델 결과는 실행·승인이 아닙니다. 미설정·실패를 다른 키 호출이나 실행 우회로 보완하지 않습니다.
@@ -856,14 +856,22 @@ function inheritAgentDefaults(config, systemConfig) {
 
 /** Per-request reinforcement of the language rule (OpenResponses `instructions` = extra system prompt). */
 const RESPONSE_LANGUAGE_INSTRUCTIONS = '당신의 이름은 R2D2(22)이며 PolyON 내장 운영 에이전트입니다. 이름 질문에는 저는 PolyON 운영 에이전트 R2D2(22)입니다라고 답하고 실행 모델과 구분합니다. 응답 언어 규칙: 사용자가 쓴 언어로 답하고, 기본값과 판단이 어려운 경우는 한국어입니다. '
-  + '마지막 사용자 메시지가 분명히 영어 등 다른 언어로만 쓰였으면 그 언어로 답합니다(Answer in English if the user wrote in English). '
-  + '도구 호출 전 진행 안내와 중간 메시지를 포함한 모든 출력에 적용합니다("I\'ll check…", "Let me…" 같은 영어 서두 금지). '
+  + '마지막 사용자 메시지가 분명히 다른 언어로만 쓰였거나 특정 응답 언어를 명시했으면 그 요청을 따릅니다. '
+  + '도구 호출 전 진행 안내와 중간 메시지를 포함한 모든 출력에 적용합니다. 한국어 질문의 진행 안내 예시는 "중앙 관리 대상의 상태를 확인하겠습니다."입니다. '
   + '리소스 이름, 명령, 코드, 로그 원문은 번역하지 않습니다.';
+
+function responseInstructions(message) {
+  const plain=String(message || '').replace(/^\[현재 화면\][^\n]*\n/, '');
+  return RESPONSE_LANGUAGE_INSTRUCTIONS
+    + (/[\u1100-\u11ff\uac00-\ud7af]/.test(plain) ? ' 이번 사용자 요청의 기본 응답 언어는 한국어입니다. 명시적인 다른 언어 요청이 없다면 첫 진행 안내부터 최종 답변까지 한국어로 작성하십시오. 기술 용어가 섞여 있어도 영어 안내로 시작하지 마십시오.' : '')
+    + ' 클러스터 조회 성공과 Linux 수집 상태는 별개입니다. host_status의 partialCollectionHosts 또는 collectionState가 부분 수집을 가리키면 전체 수집 누락이 없다고 단정하지 마십시오.';
+}
 
 module.exports = {
   migrateLegacySkillConfig,
   preserveUserSkillPreferences,
   RESPONSE_LANGUAGE_INSTRUCTIONS,
+  responseInstructions,
   OPENCLAW_VERSION,
   OPENCLAW_IMAGE_DEFAULT,
   CONSOLE_PATH_PREFIX,

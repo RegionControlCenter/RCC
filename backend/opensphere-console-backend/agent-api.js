@@ -698,7 +698,7 @@ function createAgentApi({
           'x-openclaw-scopes': 'operator.write',
           'x-openclaw-session-key': `agent:default:polyon:${session.id}`,
         },
-        body: JSON.stringify({ user: `polyon:${actor.sub}:${session.id}`, model: 'openclaw/default', stream: true, instructions: RESPONSE_LANGUAGE_INSTRUCTIONS, input }),
+        body: JSON.stringify({ user: `polyon:${actor.sub}:${session.id}`, model: 'openclaw/default', stream: true, instructions: agentOpenClaw.responseInstructions(message), input }),
       });
       if (!upstream.ok || !upstream.body) {
         if (!upstream.ok && !session.native_started) await restRequest('agent_session', { method: 'PATCH', query: `id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`, body: { native_started: false }, prefer: 'return=minimal' });
