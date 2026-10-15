@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {spawnSync} from 'node:child_process';
+
+// Exercise the actual local provenance gate without accessing Kubernetes,
+// credentials, Git hosting or the remainder of the publisher.
+const source=fs.readFileSync(new URL('./publish-reviewed.py',import.meta.url),'utf8');
+const gate=source.slice(source.indexOf('authorization = payload.get'),source.indexOf('validation_script ='));
+const baseline={authorization:{sourceMessage:'48039',requester:'7506104055',scope:'RCC complete original Argo CD UI in the RCC shell'},files:[{path:'apps/rcc-web/base/deployment.yaml'},{path:'ARGOCD-ORIGINAL-UI.md'}],conformance:{payloadDigest:'test-only'},policy:{baseline:{}}};
+function run(payload){return spawnSync('python3',['-c','import json,sys\npayload=json.load(sys.stdin)\n'+gate],{input:JSON.stringify(payload),encoding:'utf8'});}
+test('the current original-UI request is recognized only for its web image and documentation',()=>{
+  assert.equal(run(baseline).status,0);
+});
+test('the original-UI publication refuses another requester, scope, target or unknown request',()=>{
+  for(const change of [{authorization:{...baseline.authorization,requester:'another-user'}},{authorization:{...baseline.authorization,scope:'unrelated'}},{authorization:{...baseline.authorization,sourceMessage:'unknown'}},{files:[{path:'apps/production/database.yaml'}]}])assert.notEqual(run({...baseline,...change}).status,0);
+});
+test('the current request does not bypass content-bound conformance or frozen-baseline requirements',()=>{
+  for(const change of [{conformance:{}},{policy:null}])assert.notEqual(run({...baseline,...change}).status,0);
+});
