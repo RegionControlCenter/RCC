@@ -1204,3 +1204,19 @@ test('page-context metadata does not change an English request language and expl
  assert.match(responseInstructions('SP1 K3s 상태를 알려줘'),/이번 사용자 요청의 기본 응답 언어는 한국어/);
  assert.match(responseInstructions('영어로 답해줘'),/특정 응답 언어를 명시했으면 그 요청을 따릅니다/);
 });
+
+test('capability questions receive fresh own-runtime target capabilities through the authorised evidence path before model output',async()=>{
+ const registry={configured:true,controlCenterId:'cc1',publicProfiles:()=>[{id:'sp1',clusterUid:'88888888-8888-4888-8888-888888888888',displayName:'SP1',writerConfigured:true,writeNamespaces:['polyon-rcc-change']}]};
+ const h=setup({clusterRegistry:registry});let own=0;
+ h.runtime.detail=async hash=>{assert.equal(hash,userHash(ALICE.sub));own++;return {state:'ready',allowedTools:['rccops__agent_status'],mcp:[{id:'rccops',enabled:true,include:['agent_status']}],config:{}};};
+ await configureLlm(h.api);await call(h.api,ALICE,'POST','/api/agent/chat',{message:'SP1을 제어할 수 있는 범위를 확인해줘. 변경은 하지 마.'});
+ assert.equal(own,1);const sent=JSON.parse(h.gatewayCalls.find(c=>c.init.method==='POST'&&c.url.endsWith('/v1/responses')).init.body);
+ assert.match(sent.instructions,/polyon:effective-central-capabilities/);assert.match(sent.instructions,/"id":"sp1"/);assert.match(sent.instructions,/"writeNamespaces":\["polyon-rcc-change"\]/);
+ assert.ok(h.rest.tables.agent_tool_call.some(t=>t.tool==='agent_status'&&t.user_id===ALICE.sub));assert.equal(h.rest.tables.agent_proposal,undefined);
+});
+test('a disabled own-status tool is not silently re-enabled for capability discovery',async()=>{
+ const h=setup();await configureLlm(h.api);h.rest.tables.agent_policy[0].enabled_tools=['fleet_status'];
+ h.runtime.detail=async()=>{throw Error('disabled introspection was called');};
+ const result=await call(h.api,ALICE,'POST','/api/agent/chat',{message:'중앙에서 가능한 기능을 알려줘'});assert.equal(result.status,200);
+ assert.ok(!(h.rest.tables.agent_tool_call || []).some(t=>t.tool==='agent_status'));
+});

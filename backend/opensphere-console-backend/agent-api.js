@@ -672,6 +672,24 @@ function createAgentApi({
 
       const gateway = await ensureRuntime(actor, policy, (s) => emit('runtime', s));
       emit('runtime', { state: 'ready' });
+      // Capability answers must be based on this caller's current runtime and
+      // installed target/executor authority, not the model's recollection.
+      // This is an ordinary authorised read/evidence event, never an approval.
+      let capabilityContext = '';
+      const plainMessage = message.replace(/^\[현재 화면\][^\n]*\n/, '');
+      if (publicPolicy(policy).enabledTools.includes('agent_status') && /기능|권한|제어|할\s*수|가능|capabilit(?:y|ies)|what\s+can|\bcontrol\b/i.test(plainMessage)) {
+        try {
+          const context = { ...shellContext(actor, req, turn), captureRead:true };
+          await shell.execute(context, { command:IDS.agent_status, arguments:{}, requestId:randomUUID() });
+          const status = JSON.parse(context.capturedRead.text);
+          const facts = { checkedAt:status.checkedAt, managedClusters:status.managedClusters, changes:status.changes, central:status.central,
+            restrictions:status.restrictions, effectiveTools:status.tools.effective.map(t => t.id) };
+          capabilityContext = '\n이 요청의 현재 인증으로 조회한 기능 근거입니다. 대상별 managedClusters.capabilities를 사용하고, 확인된 승인형 제어를 미확인이나 단순 제안 기능으로 축소하지 마십시오. 실제 변경·승인·완료와는 구분하십시오.\n'
+            + wrapUntrusted('polyon:effective-central-capabilities', JSON.stringify(facts));
+        } catch {
+          capabilityContext = '\n현재 기능 사전 조회를 완료하지 못했습니다. 기능을 단정하지 말고 제공된 agent_status 도구로 필요한 근거를 확인하십시오.';
+        }
+      }
       // One-time legacy import; normal turns send only the new user message.
       const historyRows = !session.native_started ? await restRequest('agent_message', {
         query: `select=role,content&id=neq.${claim.user_message_id}&session_id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}&status=eq.complete&order=created_at.asc&limit=${LEGACY_HISTORY_MESSAGES}`,
@@ -698,7 +716,7 @@ function createAgentApi({
           'x-openclaw-scopes': 'operator.write',
           'x-openclaw-session-key': `agent:default:polyon:${session.id}`,
         },
-        body: JSON.stringify({ user: `polyon:${actor.sub}:${session.id}`, model: 'openclaw/default', stream: true, instructions: agentOpenClaw.responseInstructions(message), input }),
+        body: JSON.stringify({ user: `polyon:${actor.sub}:${session.id}`, model: 'openclaw/default', stream: true, instructions: agentOpenClaw.responseInstructions(message) + capabilityContext, input }),
       });
       if (!upstream.ok || !upstream.body) {
         if (!upstream.ok && !session.native_started) await restRequest('agent_session', { method: 'PATCH', query: `id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`, body: { native_started: false }, prefer: 'return=minimal' });
@@ -836,7 +854,7 @@ function createAgentApi({
       need(fresh,PERM_USE);context.actor=fresh;
       if(context.turn)context.turn.actor=fresh;
     },
-    read:async(tool,args,context)=>{let result;if(tool==='agent_status')result=await ownStatus(context);else if(tool==='fleet_status')result=await fleetStatus.run(args);else if(['request_status','host_status','host_metrics','manual_search','manual_read'].includes(tool)){if(!productEvidence)throw httpError(503,'product evidence unavailable');result=await productEvidence.run(tool,args,context);}else if(tool==='node_config_status'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');result=await nodeControl.status(context,args);}else result=await clusterTools(tool,args);if(context.routeOwned)context.routeRaw=result;return result;},
+    read:async(tool,args,context)=>{let result;if(tool==='agent_status')result=await ownStatus(context);else if(tool==='fleet_status')result=await fleetStatus.run(args);else if(['request_status','host_status','host_metrics','manual_search','manual_read'].includes(tool)){if(!productEvidence)throw httpError(503,'product evidence unavailable');result=await productEvidence.run(tool,args,context);}else if(tool==='node_config_status'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');result=await nodeControl.status(context,args);}else result=await clusterTools(tool,args);if(context.routeOwned)context.routeRaw=result;if(context.captureRead)context.capturedRead=result;return result;},
     validateProposal:async(args,def,context)=>{
       if(args.clusterId && ['propose_change','deployment_restart_request'].includes(def.tool) && settings.requireAal2 && context.actor.assurance !== 'aal2') throw httpError(403, 'central cluster change requires additional authentication', {reason:'mfa-required'});
       if(def.tool==='deployment_restart_request')return restartBody(args);if(def.tool==='host_journal_request'){if(!nodeControl)throw httpError(503,'node control unavailable');return nodeControl.admitJournal(context,args);}if(def.tool==='node_config_request'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');return nodeControl.admit(context,args);}return reviewIngressDelete(args);},

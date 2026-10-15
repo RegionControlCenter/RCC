@@ -709,7 +709,7 @@ test('agent answers default to Korean (AGENTS.md first rule + per-turn instructi
   assert.match(md, /## 응답 언어 \(최우선 규칙\)/);
   assert.match(md, /R2D2\(22\)/);
   assert.match(oc.RESPONSE_LANGUAGE_INSTRUCTIONS, /기본값과 판단이 어려운 경우는 한국어/);
-  assert.match(read('backend/opensphere-console-backend/agent-api.js'), /instructions: agentOpenClaw.responseInstructions\(message\), input/);
+  assert.match(read('backend/opensphere-console-backend/agent-api.js'), /instructions: agentOpenClaw.responseInstructions\(message\) \+ capabilityContext, input/);
   assert.match(md, /도구 설명의 언어를 진행 안내의 언어로 복사하지 않습니다/);
   assert.match(md, /영어로만 쓴 질문 → 영어 답변, 한국어 질문 → 한국어 답변/, "the user's language wins when it is unambiguous");
   assert.match(oc.RESPONSE_LANGUAGE_INSTRUCTIONS, /특정 응답 언어를 명시했으면 그 요청을 따릅니다/);
