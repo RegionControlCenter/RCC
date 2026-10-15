@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
@@ -15,6 +15,9 @@ import HybridNetworking16 from '@carbon/icons/es/hybrid-networking/16';
 import { ManageCapabilityService, ManageFeature } from '../core/manage-capability.service';
 import { K8sService } from '../features/kubernetes/core/k8s.service';
 import { NAV } from '../features/kubernetes/nav';
+import { ClusterContextService } from '../features/kubernetes/core/cluster-context.service';
+import { LinuxHostContextService, LINUX_HOST_SECTIONS } from '../core/linux-host-context.service';
+import { ManagedTargetSelector } from '../os/managed-target-selector';
 
 interface AdminItem {
   label: string;
@@ -25,6 +28,7 @@ interface AdminItem {
   requiresApiGroup?: string;
   /** 같은 기능을 공유하는 하위 항목은 상태 배지를 첫 항목에만 표시한다. */
   quietBadge?: boolean;
+  hostSection?: string;
 }
 
 interface AdminDirectItem extends AdminItem {
@@ -45,17 +49,28 @@ interface AdminGroup {
  */
 @Component({
   selector: 'os-admin-layout',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive, ClarityModule, CarbonIcon],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, ClarityModule, CarbonIcon, ManagedTargetSelector],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <div class="cc-frame" [class.cc-hosts-only]="managementArea() === 'linux-hosts'">
-      @if (managementArea() !== 'linux-hosts') {
+    <div class="cc-frame">
       <clr-vertical-nav
         class="cm-nav cm-admin-nav"
         [clrVerticalNavCollapsible]="false"
         [attr.aria-label]="navigationTitle() + ' 메뉴'"
       >
         <div class="cm-brand"><strong>{{ navigationTitle() }}</strong></div>
+        @if (managementArea() === 'kubernetes') {
+          <os-managed-target-selector controlId="managed-cluster" label="관리 클러스터"
+            [value]="clusters.selected()" [options]="clusterOptions()" [error]="clusters.error()"
+            [countLabel]="clusters.clusters().length + '개 클러스터'" detail="독립된 클러스터의 상태와 관리 기능"
+            (choose)="clusters.select($event)" (retry)="clusters.load()" />
+        }
+        @if (managementArea() === 'linux-hosts') {
+          <os-managed-target-selector controlId="managed-linux-host" label="관리 호스트" symbol="▤"
+            [value]="hosts.selected()" [options]="hostOptions()" [loading]="hosts.loading()" [error]="hosts.error()"
+            [countLabel]="hosts.hosts().length + (hosts.truncated() ? '대 · 일부 목록' : '대 호스트')"
+            [detail]="selectedHostDescription()" (choose)="hosts.select($event)" (retry)="hosts.load()" />
+        }
         @for (item of directItems(); track item.route) {
           @if (!item.feature || capabilities.isNavigable(item.feature)) {
             <a
@@ -63,8 +78,11 @@ interface AdminGroup {
               class="cm-direct-item"
               [routerLink]="item.route"
               [queryParamsHandling]="item.route.includes('kubernetes') ? 'preserve' : null"
-              routerLinkActive="active"
-              ariaCurrentWhenActive="page"
+              [routerLinkActive]="item.hostSection ? '' : 'active'"
+              [queryParams]="item.hostSection ? hostQuery(item.hostSection) : null"
+              [class.active]="item.hostSection ? hosts.section() === item.hostSection : false"
+              [ariaCurrentWhenActive]="item.hostSection ? false : 'page'"
+              [attr.aria-current]="item.hostSection && hosts.section() === item.hostSection ? 'page' : null"
               [routerLinkActiveOptions]="{
                 paths: 'exact',
                 queryParams: 'ignored',
@@ -107,8 +125,11 @@ interface AdminGroup {
                         clrVerticalNavLink
                         [routerLink]="item.route"
                         [queryParamsHandling]="item.route.includes('kubernetes') ? 'preserve' : null"
-                        routerLinkActive="active"
-                        ariaCurrentWhenActive="page"
+                        [routerLinkActive]="item.hostSection ? '' : 'active'"
+              [queryParams]="item.hostSection ? hostQuery(item.hostSection) : null"
+              [class.active]="item.hostSection ? hosts.section() === item.hostSection : false"
+                        [ariaCurrentWhenActive]="item.hostSection ? false : 'page'"
+              [attr.aria-current]="item.hostSection && hosts.section() === item.hostSection ? 'page' : null"
                         [routerLinkActiveOptions]="{
                           paths: 'exact',
                           queryParams: 'ignored',
@@ -132,7 +153,6 @@ interface AdminGroup {
           }
         }
       </clr-vertical-nav>
-      }
       <div class="cc-content"><router-outlet /></div>
     </div>
   `,
@@ -146,7 +166,7 @@ interface AdminGroup {
         min-height: calc(100% + 3rem);
         overflow-x: hidden;
       }
-      .cc-frame.cc-hosts-only { grid-template-columns: minmax(0, 1fr); }
+
       /* 콘텐츠 — 섹션 공통 배경 토큰 + 패딩. (.cm-nav 스타일은 전역 styles.scss) */
       .cc-content {
         min-width: 0;
@@ -232,16 +252,30 @@ export class AdminLayout {
   readonly capabilities = inject(ManageCapabilityService);
   readonly availableK8sGroups = signal<ReadonlySet<string>>(new Set());
   readonly managementArea = signal<'console' | 'kubernetes' | 'linux-hosts'>(this.areaFromRoute());
-  readonly navigationTitle = computed(() => this.managementArea() === 'kubernetes' ? 'Kubernetes' : '콘솔 관리');
+  readonly clusters = inject(ClusterContextService);
+  readonly hosts = inject(LinuxHostContextService);
+  readonly clusterOptions = computed(() => this.clusters.clusters().map(c => ({ id: c.id, label: c.displayName })));
+  readonly hostOptions = computed(() => this.hosts.hosts().map(h => ({ id: h.hostId, label: h.displayName || h.hostname || h.hostId })));
+  readonly selectedHostDescription = computed(() => {
+    const h = this.hosts.hosts().find(h => h.hostId === this.hosts.selected());
+    const states: Record<string,string> = { fresh: '정상 보고', reporting: '보고 중', stale: '보고 지연', offline: '연결 끊김', 'never-reported': '최초 보고 대기' };
+    return h ? (h.hostname || h.hostId) + ' · ' + (states[h.reportState || ''] || '상태 확인 중') : '선택한 호스트의 상태와 관리 기능';
+  });
+  readonly navigationTitle = computed(() => this.managementArea() === 'kubernetes' ? 'Kubernetes' : this.managementArea() === 'linux-hosts' ? 'Linux 호스트' : '콘솔 관리');
 
   readonly expandedGroups = signal<ReadonlySet<string>>(new Set());
   readonly expandedResourceSections = signal<ReadonlySet<string>>(new Set());
   readonly directItems = computed<readonly AdminDirectItem[]>(() => this.managementArea() === 'kubernetes'
     ? [{ label: '개요', route: '/cc/kubernetes', icon: Dashboard16 }]
-    : this.consoleDirectItems);
+    : this.managementArea() === 'linux-hosts' ? [{ label: '호스트 개요', route: '/cc/hosts', icon: Dashboard16, hostSection: 'overview' }] : this.consoleDirectItems);
   readonly groups = computed<readonly AdminGroup[]>(() => this.managementArea() === 'kubernetes'
     ? this.kubernetesGroups
-    : this.managementArea() === 'linux-hosts' ? [] : this.consoleGroups);
+    : this.managementArea() === 'linux-hosts' ? this.linuxGroups : this.consoleGroups);
+  private readonly linuxGroups: readonly AdminGroup[] = LINUX_HOST_SECTIONS.slice(1).map((g, index) => ({
+    id: 'linux-' + index, label: g.label, icon: Activity16,
+    items: g.items.map(item => ({ label: item.label, route: '/cc/hosts', hostSection: item.id })),
+  }));
+  hostQuery(section: string) { return { host: this.hosts.selected() || null, section: section === 'overview' ? null : section }; }
   private readonly consoleDirectItems: readonly AdminDirectItem[] = [
     { label: '개요', route: '/manage', icon: Dashboard16 },
     {
@@ -318,15 +352,29 @@ export class AdminLayout {
 
   constructor() {
     void this.capabilities.load();
-    this.k8s.get<{ items?: Array<{ spec?: { group?: string } }> }>(
-      '/apis/apiextensions.k8s.io/v1/customresourcedefinitions',
-    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: (result) => this.availableK8sGroups.set(new Set(
-        (result.items ?? []).map((item) => item.spec?.group).filter((group): group is string => !!group),
-      )),
-      error: () => this.availableK8sGroups.set(new Set()),
+    effect(() => {
+      const target = this.clusters.selected();
+      const area = this.managementArea();
+      this.availableK8sGroups.set(new Set());
+      if (area !== 'kubernetes') return;
+      this.k8s.get<{ items?: Array<{ spec?: { group?: string } }> }>(
+        '/apis/apiextensions.k8s.io/v1/customresourcedefinitions',
+      ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: result => {
+          if (this.managementArea() !== 'kubernetes' || this.clusters.selected() !== target) return;
+          this.availableK8sGroups.set(new Set((result.items ?? []).map(i => i.spec?.group).filter((g): g is string => !!g)));
+        },
+        error: () => { if (this.clusters.selected() === target) this.availableK8sGroups.set(new Set()); },
+      });
     });
-    const capabilityTimer = window.setInterval(() => void this.capabilities.load(), 60_000);
+    effect(() => {
+      if (this.managementArea() === 'linux-hosts') this.hosts.load();
+      if (this.managementArea() === 'kubernetes') this.clusters.load();
+    });
+    const capabilityTimer = window.setInterval(() => {
+      void this.capabilities.load();
+      if (this.managementArea() === 'linux-hosts') this.hosts.load();
+    }, 60_000);
     this.destroyRef.onDestroy(() => window.clearInterval(capabilityTimer));
     this.expandGroupForUrl(this.router.url);
     this.router.events
@@ -371,9 +419,10 @@ export class AdminLayout {
 
   private expandGroupForUrl(url: string): void {
     this.managementArea.set(this.areaFromRoute());
+    if (this.managementArea() === 'linux-hosts') this.hosts.syncFromUrl();
     const path = (url.split(/[?#]/, 1)[0] || '/').replace(/\/+$/, '') || '/';
     const activeGroup = this.groups().find((group) =>
-      group.items.some((item) => path === item.route || path.startsWith(`${item.route}/`)),
+      group.items.some((item) => item.hostSection ? this.hosts.section() === item.hostSection : path === item.route || path.startsWith(`${item.route}/`)),
     );
     if (activeGroup) {
       this.setGroupExpanded(activeGroup.id, true);

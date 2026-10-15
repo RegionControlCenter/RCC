@@ -61,7 +61,9 @@ test('Kubernetes and Linux hosts have separate main navigation with stable route
   assert.match(shell, /navigationForPlugin\(p, controlCenterId\)/);
   assert.match(shell, /@if \(psp\.isAdmin\(\)\) \{\s*<a clrVerticalNavLink routerLink="\/cc\/kubernetes" queryParamsHandling="preserve"/);
   assert.match(shell, /routerLink="\/cc\/hosts"[^>]*>[\s\S]*?>Linux 호스트/);
-  assert.match(admin, /managementArea\(\) !== 'linux-hosts'/);
+  assert.match(admin, /os-managed-target-selector[\s\S]*?managed-linux-host/);
+  assert.match(admin, /hostSection: item.id/);
+  assert.doesNotMatch(kubernetes, /id="managed-cluster"/);
   assert.match(admin, /private readonly kubernetesGroups[\s\S]*?NAV\.map/);
   assert.doesNotMatch(admin, /id: '(?:kubernetes|linux-hosts)',/);
   assert.doesNotMatch(kubernetes, /aria-label="Kubernetes 보조 메뉴"/);
@@ -130,8 +132,9 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     /\(clrVerticalNavGroupExpandedChange\)="setGroupExpanded\(group\.id, \$event\)"/,
   );
   assert.match(admin, /<os-cicon clrVerticalNavIcon \[icon\]="group\.icon"/);
-  assert.match(admin, /routerLinkActive="active"/);
-  assert.match(admin, /ariaCurrentWhenActive="page"/);
+  assert.match(admin, /\[routerLinkActive\]=/);
+  assert.match(admin, /\[ariaCurrentWhenActive\]=/);
+  assert.match(admin, /\[attr.aria-current\]=/);
   assert.match(admin, /paths: 'exact'/);
   assert.match(admin, /queryParams: 'ignored'/);
   assert.match(admin, /fragment: 'ignored'/);
@@ -247,7 +250,8 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   assert.doesNotMatch(agentLayout, /<iframe/, 'second-level navigation wraps native views');
   assert.match(shellNav, /agentAdmin = computed\(\(\) => !!this\.agent\.health\(\)\?\.permissions\?\.admin\)/);
 
-  const groupIds = [...admin.matchAll(/\bid: '([^']+)'/g)].map((match) => match[1]);
+  const consoleGroups = admin.slice(admin.indexOf('private readonly consoleGroups'), admin.indexOf('private readonly kubernetesGroups'));
+  const groupIds = [...consoleGroups.matchAll(/\bid: '([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual(groupIds, [
     'bbss',
     'developer-tools',

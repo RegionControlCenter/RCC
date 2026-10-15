@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, ViewEncapsulation, signal, computed, inject, OnDestroy, DestroyRef } from '@angular/core';
+import { Component, ViewEncapsulation, signal, computed, effect, inject, OnDestroy, DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
@@ -38,17 +38,6 @@ import { ClusterChangeComponent } from './core/cluster-change.component';
   template: `
     <div class="os-shell">
       <section class="os-content">
-        <div class="clr-form-control" style="margin: 0 0 1rem">
-          <label class="clr-control-label" for="managed-cluster">관리 대상</label>
-          <div class="clr-control-container">
-            <select id="managed-cluster" class="clr-select" [value]="clusters.selected()"
-                    (change)="chooseCluster($any($event.target).value)">
-              <option *ngIf="!selectedIsKnown()" [value]="clusters.selected()" [selected]="true">{{ clusters.selected() }} · 목록 확인 필요</option>
-              <option *ngFor="let cluster of clusters.clusters()" [value]="cluster.id" [selected]="cluster.id === clusters.selected()">{{ cluster.displayName }}</option>
-            </select>
-            <span class="clr-subtext" *ngIf="clusters.error()">{{ clusters.error() }}</span>
-          </div>
-        </div>
         <!-- 페이지 경로(breadcrumb) — 비-현재 크럼브는 링크(AI Hub 방식). -->
         <nav class="cc-crumbs" aria-label="페이지 경로">
           <ng-container *ngFor="let c of crumbs(); let last = last">
@@ -70,15 +59,6 @@ import { ClusterChangeComponent } from './core/cluster-change.component';
 export class KubernetesConsolePage implements OnDestroy {
   readonly clusters = inject(ClusterContextService);
   readonly trackCluster = (_: number, id: string) => id;
-  chooseCluster(id: string): void {
-    const before = this.clusters.selected();
-    this.clusters.select(id);
-    if (before !== this.clusters.selected()) {
-      this.availableGroups.set(new Set());
-      this.discoverCapabilities();
-    }
-  }
-  selectedIsKnown(): boolean { return this.clusters.clusters().some(c => c.id === this.clusters.selected()); }
   private k8s = inject(K8sService);
   private router = inject(Router);
   private destroyRef = inject(DestroyRef);
@@ -132,7 +112,11 @@ export class KubernetesConsolePage implements OnDestroy {
       filter((event): event is NavigationEnd => event instanceof NavigationEnd),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe(() => this.applyUrlState());
-    this.discoverCapabilities();
+    effect(() => {
+      this.clusters.selected();
+      this.availableGroups.set(new Set());
+      this.discoverCapabilities();
+    });
     this.applyUrlState();
     window.addEventListener('popstate', this.onPopState);
   }

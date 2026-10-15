@@ -1,4 +1,5 @@
 import { Injectable, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { HttpClient } from '@angular/common/http';
 import { AuthService } from '../../../core/auth.service';
 
@@ -15,6 +16,7 @@ export interface ManagedCluster {
 @Injectable({ providedIn: 'root' })
 export class ClusterContextService {
   private http = inject(HttpClient);
+  private router = inject(Router);
   private auth = inject(AuthService);
   readonly selected = signal(new URLSearchParams(window.location.search).get('cluster') || 'cc1');
   readonly clusters = signal<ManagedCluster[]>([]);
@@ -43,7 +45,7 @@ export class ClusterContextService {
     const url = new URL(window.location.href);
     if (id === 'cc1') url.searchParams.delete('cluster');
     else url.searchParams.set('cluster', id);
-    history.replaceState(null, '', url.pathname + url.search + url.hash);
+    void this.router.navigateByUrl(url.pathname + url.search + url.hash, { replaceUrl: true });
   }
 
   syncFromUrl(): boolean {

@@ -13,6 +13,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { combineLatest, map } from 'rxjs';
+import { LinuxHostContextService, validHostSection } from '../core/linux-host-context.service';
 import { ExtensionHostService } from '../core/extension-host.service';
 
 /**
@@ -28,6 +29,7 @@ import { ExtensionHostService } from '../core/extension-host.service';
  */
 @Component({
   selector: 'os-plugin-host',
+  host: { '[class.os-linux-shell-host]': "id() === 'linux-host-manager'" },
   imports: [ClarityModule],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
@@ -44,7 +46,7 @@ import { ExtensionHostService } from '../core/extension-host.service';
           </clr-alert-item>
         </clr-alert>
       }
-      <div #host [style.display]="runtimeError() ? 'none' : 'block'"></div>
+      <div #host (rcc-host-navigate)="onHostNavigate($event)" [style.display]="runtimeError() ? 'none' : 'block'"></div>
     } @else if (loading()) {
       <clr-alert [clrAlertType]="'info'" [clrAlertClosable]="false">
         <clr-alert-item>
@@ -78,12 +80,14 @@ import { ExtensionHostService } from '../core/extension-host.service';
         width: calc(100% + 3rem);
         min-height: calc(100% + 3rem);
       }
+      :host(.os-linux-shell-host) { margin:0; width:100%; min-height:100%; }
       .alert-actions { margin-top: 0.4rem; }
     `,
   ],
 })
 export class PluginHost {
   private ext = inject(ExtensionHostService);
+  private linuxHosts = inject(LinuxHostContextService);
   private route = inject(ActivatedRoute);
   private destroyRef = inject(DestroyRef);
 
@@ -129,13 +133,39 @@ export class PluginHost {
       if (h && p) {
         this.assertApiBase(p.id);
         try {
-          h.nativeElement.replaceChildren(document.createElement(p.elementTag));
+          const element = document.createElement(p.elementTag);
+          if (p.id === 'linux-host-manager' && /^\/cc\/hosts(?:\/|$)/.test(window.location.pathname)) {
+            element.setAttribute('shell-managed', 'true');
+          }
+          h.nativeElement.replaceChildren(element);
         } catch (err) {
           // mount 동기 오류 격리 — 셸은 무사, 이 pane만 복구 배너.
           this.runtimeError.set(String((err as Error)?.message || err));
         }
       }
     });
+    effect(() => {
+      const h = this.host();
+      const id = this.id();
+      const selected = this.linuxHosts.selected();
+      const section = this.linuxHosts.section();
+      const page = this.page();
+      if (id !== 'linux-host-manager' || !page || !h) return;
+      const element = h.nativeElement.firstElementChild;
+      if (element?.hasAttribute('shell-managed')) {
+        element.setAttribute('selected-host', selected);
+        element.setAttribute('active-section', section);
+      }
+    });
+  }
+
+  onHostNavigate(event: Event): void {
+    if (this.id() !== 'linux-host-manager') return;
+    const detail = (event as CustomEvent).detail;
+    if (!detail || typeof detail.hostId !== 'string' || typeof detail.section !== 'string') return;
+    if (!this.linuxHosts.hosts().some(h => h.hostId === detail.hostId)) return;
+    this.linuxHosts.selected.set(detail.hostId);
+    this.linuxHosts.navigate(validHostSection(detail.section));
   }
 
   /**
@@ -155,7 +185,13 @@ export class PluginHost {
     if (h && p) {
       this.assertApiBase(p.id);
       try {
-        h.nativeElement.replaceChildren(document.createElement(p.elementTag));
+        const element = document.createElement(p.elementTag);
+          if (p.id === 'linux-host-manager' && /^\/cc\/hosts(?:\/|$)/.test(window.location.pathname)) {
+            element.setAttribute('shell-managed', 'true');
+            element.setAttribute('selected-host', this.linuxHosts.selected());
+            element.setAttribute('active-section', this.linuxHosts.section());
+          }
+          h.nativeElement.replaceChildren(element);
       } catch (err) {
         this.runtimeError.set(String((err as Error)?.message || err));
       }

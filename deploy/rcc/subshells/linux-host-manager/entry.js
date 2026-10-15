@@ -138,7 +138,7 @@ const SECTION_GROUPS = [
     id: 'observe',
     label: '관측',
     sections: [
-      { id: 'metrics', label: '메트릭' },
+      { id: 'metrics', label: '자원 추이' },
       { id: 'services', label: '서비스' },
       { id: 'journal', label: '시스템 로그' },
     ],
@@ -206,11 +206,11 @@ const OPERATION_STATE_LABEL = {
 };
 
 const REPORT_STATE_LABEL = {
-  fresh: { text: 'Reporting', cls: 'label-success' },
-  stale: { text: 'Stale', cls: 'label-warning' },
-  offline: { text: 'Offline', cls: 'label-danger' },
-  'never-reported': { text: 'Never reported', cls: 'label-info' },
-  unknown: { text: 'Unknown', cls: 'label-warning' },
+  fresh: { text: '정상 보고', cls: 'label-success' },
+  stale: { text: '보고 지연', cls: 'label-warning' },
+  offline: { text: '연결 끊김', cls: 'label-danger' },
+  'never-reported': { text: '최초 보고 대기', cls: 'label-info' },
+  unknown: { text: '확인 불가', cls: 'label-warning' },
 };
 
 function text(value, fallback = '—') {
@@ -219,7 +219,8 @@ function text(value, fallback = '—') {
 }
 
 function bytes(value) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '—';
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—';
+  if (value === 0) return '0 B';
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
   let n = value;
   let i = 0;
@@ -238,8 +239,8 @@ function duration(seconds) {
 }
 
 function percentUsed(used, total) {
-  if (!total || total <= 0) return null;
-  return Math.min(100, Math.max(0, Math.round((used / total) * 100)));
+  if (!Number.isFinite(used) || !Number.isFinite(total) || used < 0 || total <= 0 || used > total) return null;
+  return Math.round((used / total) * 100);
 }
 
 function decimal(value, suffix = '', digits = 1) {
@@ -268,6 +269,83 @@ function svgElement(tag, attributes = {}) {
   return node;
 }
 
+function finiteMetric(value) { return typeof value === 'number' && Number.isFinite(value) ? value : null; }
+function usableNumber(value) { const n = finiteMetric(value); return n !== null && n >= 0 ? n : null; }
+
+// Missing values must remain missing: Number(null) would invent a zero sample.
+export function hostVisualState(host, metrics, now = Date.now()) {
+  const snapshot = host?.snapshot || {};
+  const raw = snapshot.resources || {};
+  const missing = new Set([...(host?.degradedKeys || []), ...(snapshot.degraded || [])]);
+  const resources = { ...raw, ...(missing.has('meminfo') ? { memTotalBytes: null, memAvailableBytes: null, swapTotalBytes: null, swapFreeBytes: null } : {}), ...(missing.has('loadavg') ? { load1: null, load5: null, load15: null } : {}), ...(missing.has('cpuinfo') ? { cpuCount: null } : {}) };
+  const fresh = host?.reportState === 'fresh';
+  const latest = metrics?.latest || metrics?.points?.at(-1);
+  const age = now - Date.parse(String(latest?.timestamp || ''));
+  const current = fresh && metrics?.schemaVersion === 'rcc.host.metrics/v1' && metrics?.system?.freshness === 'fresh' && Number.isFinite(age) && age >= -300_000 && age <= 180_000 ? latest : null;
+  const total = usableNumber(resources.memTotalBytes);
+  const available = usableNumber(resources.memAvailableBytes);
+  const memoryUsed = total !== null && available !== null && available <= total ? total - available : null;
+  const root = (snapshot.filesystems || []).find(f => f.mountPoint === '/');
+  return {
+    fresh, current,
+    cpuPercent: current && usableNumber(current.cpuPercent) !== null && current.cpuPercent <= 100 ? current.cpuPercent : null,
+    cpuCount: usableNumber(resources.cpuCount) > 0 ? resources.cpuCount : null,
+    loads: [resources.load1, resources.load5, resources.load15].map(usableNumber),
+    memory: { total, available, used: memoryUsed, percent: percentUsed(memoryUsed, total) },
+    disk: { used: usableNumber(root?.usedBytes), total: usableNumber(root?.totalBytes), percent: percentUsed(root?.usedBytes, root?.totalBytes) },
+    swap: { total: usableNumber(resources.swapTotalBytes), free: usableNumber(resources.swapFreeBytes) },
+    failedServices: !missing.has('systemd') && snapshot.systemd?.available === true ? usableNumber(snapshot.systemd.failedUnitCount) : null,
+  };
+}
+
+function ringCard(label, value, detail, percent, color = '#2563eb', note = '') {
+  const card = el('section', 'os-host-stat');
+  const copy = el('div', 'os-host-stat-copy');
+  copy.appendChild(el('span', 'os-host-stat-label', label));
+  copy.appendChild(el('strong', 'os-host-stat-value', value));
+  copy.appendChild(el('small', null, detail));
+  if (note) copy.appendChild(el('small', 'os-host-stat-note', note));
+  card.appendChild(copy);
+  const svg = svgElement('svg', { viewBox: '0 0 100 100', class: 'os-host-ring', role: 'img', 'aria-label': `${label}: ${value}, ${detail}` });
+  svg.appendChild(svgElement('circle', { cx: 50, cy: 50, r: 39, fill: 'none', stroke: 'var(--host-track, #e9eef5)', 'stroke-width': 9 }));
+  if (percent !== null && Number.isFinite(percent)) {
+    svg.appendChild(svgElement('circle', { cx: 50, cy: 50, r: 39, fill: 'none', stroke: color, 'stroke-width': 9, 'stroke-linecap': 'round', pathLength: 100, 'stroke-dasharray': `${Math.min(100, Math.max(0, percent))} 100`, transform: 'rotate(-90 50 50)' }));
+  }
+  const center = svgElement('text', { x: 50, y: 55, 'text-anchor': 'middle', class: 'os-host-ring-number' });
+  center.textContent = percent === null ? '—' : `${Math.round(percent)}%`;
+  svg.appendChild(center); card.appendChild(svg);
+  return card;
+}
+
+function visualPanel(title, description = '') {
+  const panel = el('section', 'os-host-visual-panel');
+  const head = el('header', 'os-host-visual-header');
+  head.appendChild(el('h3', null, title));
+  if (description) head.appendChild(el('small', null, description));
+  panel.appendChild(head);
+  return panel;
+}
+
+function capacityBar(label, used, total, detail = '', color = '#0d9488') {
+  const row = el('div', 'os-host-capacity');
+  const pct = percentUsed(used, total);
+  const head = el('div', 'os-host-capacity-label');
+  head.appendChild(el('strong', null, label));
+  head.appendChild(el('span', null, pct === null ? '수집값 없음' : `${pct}%`));
+  row.appendChild(head);
+  const bar = el('div', 'os-host-capacity-track');
+  bar.setAttribute('role', 'img');
+  bar.setAttribute('aria-label', `${label}: ${pct === null ? '수집값 없음' : pct + '%'}`);
+  if (pct !== null) {
+    const fill = el('div', 'os-host-capacity-fill');
+    fill.setAttribute('style', `width:${pct}%;background:${color}`);
+    bar.appendChild(fill);
+  }
+  row.appendChild(bar);
+  row.appendChild(el('small', null, detail || `${bytes(used)} / ${bytes(total)}`));
+  return row;
+}
+
 /**
  * Small dependency-free line chart for bounded, server-projected metrics.
  *
@@ -275,7 +353,8 @@ function svgElement(tag, attributes = {}) {
  * starts a new polyline instead of drawing a reassuring line across missing
  * telemetry.
  */
-function metricChart(title, points, series, options = {}) {
+export function metricChart(title, points, series, options = {}) {
+  points = Array.isArray(points) ? points.slice(-100) : [];
   const panel = el('section', 'os-metric-chart');
   const header = el('div', 'os-metric-chart-header');
   header.appendChild(el('strong', null, title));
@@ -292,7 +371,7 @@ function metricChart(title, points, series, options = {}) {
   panel.appendChild(header);
 
   if (!Array.isArray(points) || points.length < 2) {
-    panel.appendChild(el('p', 'os-host-empty', 'Not enough points to draw this range.'));
+    panel.appendChild(el('p', 'os-host-empty', '추이를 표시할 표본이 부족합니다. 수집이 이어지면 차트가 표시됩니다.'));
     return panel;
   }
 
@@ -301,8 +380,9 @@ function metricChart(title, points, series, options = {}) {
   const padding = { left: 42, right: 12, top: 14, bottom: 24 };
   const chartWidth = width - padding.left - padding.right;
   const chartHeight = height - padding.top - padding.bottom;
-  const values = points.flatMap((point) => series.map((item) => Number(point?.[item.key])))
-    .filter(Number.isFinite);
+  const values = points.flatMap((point) => series.map((item) => finiteMetric(point?.[item.key])))
+    .filter((v) => v !== null && Number.isFinite(v));
+  if (!values.length) { panel.appendChild(el('p', 'os-host-empty', '이 항목의 유효한 측정값이 없습니다.')); return panel; }
   const floor = Number.isFinite(options.min) ? options.min : Math.min(0, ...values);
   const ceilingCandidate = Number.isFinite(options.max) ? options.max : Math.max(...values, 1);
   const ceiling = ceilingCandidate > floor ? ceilingCandidate : floor + 1;
@@ -325,7 +405,11 @@ function metricChart(title, points, series, options = {}) {
 
   const yFor = (value) => padding.top
     + chartHeight - ((Math.min(ceiling, Math.max(floor, value)) - floor) / (ceiling - floor)) * chartHeight;
-  const xFor = (index) => padding.left + (chartWidth * index) / Math.max(1, points.length - 1);
+  const sampleTimes = points.map(p => Date.parse(String(p?.timestamp || '')));
+  const timed = sampleTimes.every((t, i) => Number.isFinite(t) && (i === 0 || t >= sampleTimes[i - 1])) && sampleTimes.at(-1) > sampleTimes[0];
+  const xFor = (index) => padding.left + chartWidth * (timed
+    ? (sampleTimes[index] - sampleTimes[0]) / (sampleTimes.at(-1) - sampleTimes[0])
+    : index / Math.max(1, points.length - 1));
   for (const item of series) {
     let segment = [];
     const flush = () => {
@@ -343,13 +427,18 @@ function metricChart(title, points, series, options = {}) {
       segment = [];
     };
     points.forEach((point, index) => {
-      const value = Number(point?.[item.key]);
+      const value = finiteMetric(point?.[item.key]);
       if (point?.gapBefore === true) flush();
-      if (!Number.isFinite(value)) {
+      if (value === null || !Number.isFinite(value)) {
         flush();
         return;
       }
       segment.push(`${xFor(index).toFixed(2)},${yFor(value).toFixed(2)}`);
+      const pointMark = svgElement('circle', { cx: xFor(index), cy: yFor(value), r: 3, fill: item.color, class: 'os-metric-point', tabindex: index === points.length - 1 ? 0 : -1, role: 'img', 'aria-label': `${item.label}: ${options.formatAxis ? options.formatAxis(value) : decimal(value)}, ${metricTimestamp(point.timestamp)}` });
+      const hint = svgElement('title', {});
+      hint.textContent = `${metricTimestamp(point.timestamp)} · ${item.label} ${options.formatAxis ? options.formatAxis(value) : decimal(value)}`;
+      pointMark.appendChild(hint);
+      svg.appendChild(pointMark);
     });
     flush();
   }
@@ -370,6 +459,12 @@ function metricChart(title, points, series, options = {}) {
   timeLabels.appendChild(el('span', null, metricTimestamp(points[0]?.timestamp)));
   timeLabels.appendChild(el('span', null, metricTimestamp(points.at(-1)?.timestamp)));
   panel.appendChild(timeLabels);
+  const data = el('details', 'os-metric-data');
+  data.appendChild(el('summary', null, '측정값 표로 보기'));
+  data.appendChild(table(['수집 시각', ...series.map(s => s.label)], points.map(p => [
+    metricTimestamp(p.timestamp), ...series.map(item => finiteMetric(p[item.key]) === null ? '미수집' : options.formatAxis ? options.formatAxis(p[item.key]) : decimal(p[item.key])),
+  ]), '수집 표본이 없습니다.'));
+  panel.appendChild(data);
   return panel;
 }
 
@@ -416,6 +511,10 @@ function gatedButton(label, className, allowed, reason, onClick) {
     button.setAttribute('aria-disabled', 'true');
   }
   return button;
+}
+
+function actionButton(label, className, onClick) {
+  return gatedButton(label, className, true, '', onClick);
 }
 
 function labelFor(map, key) {
@@ -481,7 +580,7 @@ function definitionList(pairs) {
 
 function table(headers, rows, emptyMessage) {
   if (!rows.length) return el('p', 'os-host-empty', emptyMessage);
-  const wrapper = el('div', 'table-wrapper');
+  const wrapper = el('div', 'table-wrapper os-host-table-wrap');
   const t = el('table', 'table table-compact');
   const thead = el('thead');
   const headRow = el('tr');
@@ -559,11 +658,130 @@ function styleText() {
       ${ELEMENT_TAG} .os-metric-summary { grid-template-columns: repeat(2, minmax(8rem, 1fr)); }
       ${ELEMENT_TAG} .os-metric-chart-grid { grid-template-columns: 1fr; }
     }
+
+    /* Host workspace: one target picker in the shell, a clear content canvas. */
+    ${ELEMENT_TAG} { --host-track:var(--os-hairline,#e9eef5); color:var(--os-ink,#243246); font-size:14px; line-height:1.55; }
+    ${ELEMENT_TAG} * { box-sizing:border-box; }
+    ${ELEMENT_TAG} .os-host-page-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:20px; margin:0 0 24px; }
+    ${ELEMENT_TAG} .os-host-eyebrow { color:var(--os-ink-subtle,#64748b); font-size:11px; letter-spacing:.08em; font-weight:650; margin:0 0 8px; }
+    ${ELEMENT_TAG} .os-host-page-header h1 { font-size:26px; line-height:1.3; letter-spacing:-.035em; font-weight:650; margin:0; color:inherit; overflow-wrap:anywhere; }
+    ${ELEMENT_TAG} .os-host-subtitle { margin:7px 0 0; color:var(--os-ink-subtle,#64748b); font-size:13px; }
+    ${ELEMENT_TAG} .os-host-header-tools { display:flex; align-items:center; gap:12px; }
+    ${ELEMENT_TAG} .os-host-header-tools small { color:var(--os-ink-subtle,#64748b); font-size:11px; }
+    ${ELEMENT_TAG} .os-host-header-tools .btn { margin:0; }
+    ${ELEMENT_TAG} .os-host-layout { display:block; min-width:0; }
+    ${ELEMENT_TAG} .os-host-card { padding:0; border:0; background:transparent; border-radius:0; min-width:0; }
+    ${ELEMENT_TAG} .os-host-section-title { font-size:17px; font-weight:650; margin:0 0 10px; color:inherit; }
+    ${ELEMENT_TAG} .os-host-status-strip { display:flex; flex-wrap:wrap; align-items:center; gap:10px; color:var(--os-ink-subtle,#64748b); font-size:12px; margin:0 0 20px; }
+    ${ELEMENT_TAG} .label { border-radius:5px; padding:4px 8px; font-size:11px; height:auto; line-height:1.3; }
+    ${ELEMENT_TAG} .os-host-empty { font-size:12px; color:var(--os-ink-subtle,#64748b); line-height:1.65; overflow-wrap:anywhere; }
+    ${ELEMENT_TAG} .os-host-stats-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin:0 0 22px; }
+    ${ELEMENT_TAG} .os-host-stat { display:flex; justify-content:space-between; gap:8px; align-items:center; min-width:0; min-height:154px; padding:22px 18px; border:1px solid var(--os-hairline,#dde5f0); border-radius:9px; background:var(--clr-color-neutral-0,#fff); box-shadow:0 2px 6px #18274705; }
+    ${ELEMENT_TAG} .os-host-stat-copy { min-width:0; }
+    ${ELEMENT_TAG} .os-host-stat-label { display:block; font-size:12px; color:var(--os-ink-subtle,#64748b); font-weight:550; margin-bottom:8px; }
+    ${ELEMENT_TAG} .os-host-stat-value { display:block; font-size:25px; line-height:1.2; font-weight:650; letter-spacing:-.04em; font-variant-numeric:tabular-nums; color:var(--os-ink,#243246); }
+    ${ELEMENT_TAG} .os-host-stat small { display:block; font-size:11px; color:var(--os-ink-subtle,#64748b); margin-top:8px; }
+    ${ELEMENT_TAG} .os-host-stat .os-host-stat-note { font-size:10px; }
+    ${ELEMENT_TAG} .os-host-ring { width:86px; height:86px; flex:0 0 86px; }
+    ${ELEMENT_TAG} .os-host-ring-number { fill:var(--os-ink,#243246); font-size:17px; font-weight:600; }
+    ${ELEMENT_TAG} .os-host-health-stat { display:block; }
+    ${ELEMENT_TAG} .os-host-health-ok { display:block; color:#087b65; font-size:11px; margin-top:10px; }
+    ${ELEMENT_TAG} .os-host-health-warn { display:block; color:#a85410; font-size:11px; margin-top:10px; }
+    ${ELEMENT_TAG} .os-host-visual-panel { min-width:0; margin-bottom:20px; padding:22px; border:1px solid var(--os-hairline,#dde5f0); border-radius:9px; background:var(--clr-color-neutral-0,#fff); }
+    ${ELEMENT_TAG} .os-host-visual-header { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; justify-content:space-between; margin:0 0 20px; }
+    ${ELEMENT_TAG} .os-host-visual-header h3 { margin:0; font-size:15px; line-height:1.4; font-weight:650; color:inherit; }
+    ${ELEMENT_TAG} .os-host-visual-header small, ${ELEMENT_TAG} .os-host-chart-source { color:var(--os-ink-subtle,#64748b); font-size:11px; }
+    ${ELEMENT_TAG} .os-host-overview-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 20px; }
+    ${ELEMENT_TAG} .os-host-chart-empty { min-height:130px; display:flex; align-items:center; justify-content:center; border:1px dashed var(--os-hairline,#d7dfeb); border-radius:6px; padding:24px; color:var(--os-ink-subtle,#64748b); font-size:13px; text-align:center; background:var(--os-overview-bg,#f7f9fc); }
+    ${ELEMENT_TAG} .os-host-capacity { margin:16px 0; }
+    ${ELEMENT_TAG} .os-host-capacity-label { display:flex; justify-content:space-between; gap:12px; font-size:12px; margin-bottom:7px; }
+    ${ELEMENT_TAG} .os-host-capacity-label strong { font-weight:550; }
+    ${ELEMENT_TAG} .os-host-capacity-label span { color:var(--os-ink-subtle,#64748b); font-variant-numeric:tabular-nums; }
+    ${ELEMENT_TAG} .os-host-capacity-track { height:7px; background:var(--host-track); border-radius:4px; overflow:hidden; }
+    ${ELEMENT_TAG} .os-host-capacity-fill { height:100%; border-radius:4px; }
+    ${ELEMENT_TAG} .os-host-capacity small { display:block; margin-top:5px; font-size:11px; color:var(--os-ink-subtle,#64748b); }
+    ${ELEMENT_TAG} .os-host-dl { grid-template-columns:minmax(110px,34%) minmax(0,1fr); gap:12px 20px; font-size:12px; }
+    ${ELEMENT_TAG} .os-host-dl dt { font-weight:500; color:var(--os-ink-subtle,#64748b); }
+    ${ELEMENT_TAG} .os-host-dl dd { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+    ${ELEMENT_TAG} .os-host-section-body > h4 { font-size:15px; margin:24px 0 14px; font-weight:650; }
+    ${ELEMENT_TAG} .os-host-section-body > .os-host-dl { padding:22px; border:1px solid var(--os-hairline,#dde5f0); border-radius:9px; background:var(--clr-color-neutral-0,#fff); margin:0 0 22px; }
+    ${ELEMENT_TAG} .os-metric-summary { grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:14px; margin:0 0 22px; }
+    ${ELEMENT_TAG} .os-metric-card, ${ELEMENT_TAG} .os-security-card { padding:20px; border-radius:8px; border-color:var(--os-hairline,#dde5f0); }
+    ${ELEMENT_TAG} .os-metric-card strong { font-size:24px; margin:10px 0 8px; line-height:1.3; }
+    ${ELEMENT_TAG} .os-metric-card small, ${ELEMENT_TAG} .os-metric-card span, ${ELEMENT_TAG} .os-security-card span, ${ELEMENT_TAG} .os-security-card small { font-size:12px; }
+    ${ELEMENT_TAG} .os-metric-chart-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+    ${ELEMENT_TAG} .os-metric-chart { padding:18px 16px; border-radius:8px; border-color:var(--os-hairline,#dde5f0); }
+    ${ELEMENT_TAG} .os-metric-chart-header { margin-bottom:14px; gap:10px; }
+    ${ELEMENT_TAG} .os-metric-chart-header > strong { font-size:13px; font-weight:600; }
+    ${ELEMENT_TAG} .os-metric-legend { font-size:11px; gap:12px; }
+    ${ELEMENT_TAG} .os-metric-svg { width:100%; min-height:140px; max-height:240px; display:block; overflow:visible; }
+    ${ELEMENT_TAG} .os-metric-grid-line { stroke:var(--os-hairline,#e7edf5); stroke-dasharray:3 4; }
+    ${ELEMENT_TAG} .os-metric-point { opacity:.15; cursor:crosshair; outline:none; }
+    ${ELEMENT_TAG} .os-metric-point:hover, ${ELEMENT_TAG} .os-metric-point:focus { opacity:1; stroke:var(--os-ink,#243246); stroke-width:2; }
+    ${ELEMENT_TAG} .os-metric-time-labels { font-size:10px; color:var(--os-ink-subtle,#64748b); }
+    ${ELEMENT_TAG} .os-metric-data { margin-top:14px; font-size:11px; color:var(--os-ink-subtle,#64748b); }
+    ${ELEMENT_TAG} .os-metric-data summary { cursor:pointer; }
+    ${ELEMENT_TAG} .os-metric-data[open] { max-height:320px; overflow:auto; }
+    ${ELEMENT_TAG} .os-metrics-toolbar { padding:18px 20px; border:1px solid var(--os-hairline,#dde5f0); border-radius:8px; background:var(--clr-color-neutral-0,#fff); margin-bottom:20px; }
+    ${ELEMENT_TAG} .os-metrics-source h4 { margin:0 8px 0 0; font-size:16px; }
+    ${ELEMENT_TAG} .os-security-summary { grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin:0 0 22px; }
+    ${ELEMENT_TAG} .os-security-card strong { font-size:22px; margin:10px 0; }
+    ${ELEMENT_TAG} .os-security-actions { gap:20px; }
+    ${ELEMENT_TAG} form, ${ELEMENT_TAG} .os-host-form { background:var(--clr-color-neutral-0,#fff); padding:22px; border:1px solid var(--os-hairline,#dde5f0); border-radius:8px; margin:0 0 20px; }
+    ${ELEMENT_TAG} .clr-form-control { margin:0 0 18px; }
+    ${ELEMENT_TAG} .clr-control-label { font-size:12px; margin-bottom:6px; }
+    ${ELEMENT_TAG} input:not([type='checkbox']), ${ELEMENT_TAG} select, ${ELEMENT_TAG} textarea { max-width:100%; min-height:34px; border-radius:4px; font-size:13px; }
+    ${ELEMENT_TAG} .os-host-table-wrap { border:1px solid var(--os-hairline,#dde5f0); border-radius:8px; background:var(--clr-color-neutral-0,#fff); overflow:auto; margin:0 0 20px; }
+    ${ELEMENT_TAG} table { margin:0; border:0; font-size:12px; }
+    ${ELEMENT_TAG} table th { color:var(--os-ink-subtle,#64748b); font-size:11px; padding:12px 16px; background:var(--os-overview-bg,#f6f8fc); }
+    ${ELEMENT_TAG} table td { padding:12px 16px; line-height:1.5; }
+    ${ELEMENT_TAG} .btn { font-size:12px; text-transform:none; letter-spacing:0; border-radius:5px; }
+    ${ELEMENT_TAG} .btn-link { padding-left:0; margin-bottom:0; font-size:12px; }
+    ${ELEMENT_TAG} button:focus-visible, ${ELEMENT_TAG} input:focus-visible, ${ELEMENT_TAG} select:focus-visible, ${ELEMENT_TAG} summary:focus-visible { outline:2px solid #2563eb; outline-offset:2px; }
+    ${ELEMENT_TAG} .os-host-fallback-picker { max-width:420px; margin-bottom:18px; }
+    @media(max-width:1200px) { ${ELEMENT_TAG} .os-host-stats-grid, ${ELEMENT_TAG} .os-security-summary { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media(max-width:720px) {
+      ${ELEMENT_TAG} .os-host-stats-grid, ${ELEMENT_TAG} .os-host-overview-grid, ${ELEMENT_TAG} .os-metric-chart-grid, ${ELEMENT_TAG} .os-security-summary, ${ELEMENT_TAG} .os-security-actions { grid-template-columns:minmax(0,1fr); }
+      ${ELEMENT_TAG} .os-host-visual-panel { padding:16px; }
+      ${ELEMENT_TAG} .os-host-page-header h1 { font-size:23px; }
+      ${ELEMENT_TAG} .os-host-header-tools { width:100%; justify-content:space-between; }
+    }
   `;
 }
 
 function createElementClass(ctx) {
   return class LinuxHostManagerElement extends HTMLElement {
+    static get observedAttributes() { return ['selected-host', 'active-section']; }
+    attributeChangedCallback(name, oldValue, value) {
+      if (oldValue === value || this._disposed) return;
+      if (name === 'active-section' && SECTIONS.some(s => s.id === value)) {
+        this._section = value;
+        if (this._controlCenterId) this.render();
+      }
+      if (name === 'selected-host' && this._controlCenterId && this._hosts.length && value !== this._selected) {
+        if (this._hosts.some(h => h.hostId === value)) void this.select(value);
+        else {
+          this._generation += 1;
+          this._metricsRequest += 1;
+          this._selected = null;
+          this._detail = null;
+          this._metrics = null;
+          this._operations = [];
+          this._operationDetail = null;
+          this._error = '선택한 호스트가 현재 목록에 없습니다. 다른 호스트로 자동 전환하지 않습니다.';
+          this.render();
+        }
+      }
+    }
+    _navigateSection(id) {
+      if (!SECTIONS.some(s => s.id === id)) return;
+      this._section = id;
+      if (this.getAttribute('shell-managed') === 'true' && typeof this.dispatchEvent === 'function') {
+        this.dispatchEvent(new CustomEvent('rcc-host-navigate', { bubbles: true, detail: { hostId: this._selected, section: id } }));
+      }
+      this.render();
+    }
+
     constructor() {
       super();
       this._hosts = [];
@@ -671,6 +889,8 @@ function createElementClass(ctx) {
       // clearing this the view would stay permanently frozen after remount.
       this._disposed = false;
       this._controlCenterId = this._resolveControlCenterId();
+      const section = this.getAttribute('active-section');
+      if (SECTIONS.some(s => s.id === section)) this._section = section;
       this.render();
       void this.refresh();
       this._startPolling();
@@ -766,6 +986,13 @@ function createElementClass(ctx) {
         this._fleetTruncated = payload.truncated === true;
         this._fleetLimit = Number.isFinite(payload.limit) ? payload.limit : this._hosts.length;
         if (this._selected && !this._hosts.some((h) => h.hostId === this._selected)) this._selected = null;
+        const requested = this.getAttribute('selected-host');
+        if (requested && !this._hosts.some(h => h.hostId === requested)) {
+          this._selected = null;
+          this._detail = null;
+          throw new Error('선택한 호스트가 현재 목록에 없습니다. 다른 호스트로 자동 전환하지 않습니다.');
+        }
+        if (requested) this._selected = requested;
         if (!this._selected && this._hosts.length) this._selected = this._hosts[0].hostId;
         if (this._selected) await this.loadDetail(this._selected, generation);
       } catch (error) {
@@ -825,6 +1052,7 @@ function createElementClass(ctx) {
         );
         if (this._isStale(generation) || request !== this._metricsRequest
             || hostId !== this._selected || range !== this._metricsRange) return;
+        if (payload?.hostId !== hostId || payload?.controlCenterId !== this._controlCenterId) throw new Error('관측 응답 대상이 선택한 호스트와 일치하지 않습니다.');
         this._metrics = payload;
         this._metricsError = '';
       } catch (error) {
@@ -913,11 +1141,14 @@ function createElementClass(ctx) {
     }
 
     async openOperation(operationId) {
+      const generation = this._generation;
+      const target = this._selected;
       try {
-        this._operationDetail = await this._get(
-          `control-centers/${this._controlCenterId}/operations/${operationId}`,
-        );
+        const detail = await this._get(`control-centers/${this._controlCenterId}/operations/${operationId}`);
+        if (this._isStale(generation) || target !== this._selected) return;
+        this._operationDetail = detail;
       } catch (error) {
+        if (this._isStale(generation) || target !== this._selected) return;
         this._operationDetail = null;
         this._operationError = error?.message || 'operation detail is unavailable';
       }
@@ -928,11 +1159,15 @@ function createElementClass(ctx) {
       try {
         const payload = await this._get(`control-centers/${this._controlCenterId}/hosts/${hostId}`);
         if (this._isStale(generation)) return;
+        if (payload.host && payload.host.hostId !== hostId) throw new Error('요청한 호스트와 응답 대상이 일치하지 않습니다.');
         this._detail = payload.host || null;
         // The host has just told us what it now offers. Re-bind the selection
         // to it here, once, rather than during render: a render must be able to
         // run twice without changing what would be submitted.
         this._reconcileSelection(this._eligibleUpdates(this._detail).eligible);
+        this._metricsLoading = true;
+        if (this._detail) this._loading = false;
+        this.render();
         await Promise.all([
           this.loadOperations(hostId, generation),
           this.loadMetrics(hostId, generation),
@@ -948,6 +1183,28 @@ function createElementClass(ctx) {
     }
 
     async select(hostId) {
+      if (!this._hosts.some(h => h.hostId === hostId)) return;
+      if (hostId !== this._selected) {
+        this._operations = [];
+        this._operationDetail = null;
+        this._operationError = '';
+        this._updateSelection.clear();
+        this._updateConfirmed = false;
+        this._kernelConfirmed = false;
+        this._sshProtectionConfirmed = false;
+        this._sshBanConfirmed = false;
+        this._sshUnbanConfirmed = false;
+        this._networkEmergency = this._filesystemGrowEmergency = this._mountEmergency = false;
+        this._imageStageEmergency = this._imageRollbackEmergency = false;
+        this._refreshReason = this._sshProtectionReason = this._sshBanReason = this._sshUnbanReason = '';
+        this._sshBanAddress = '';
+        this._sshUnbanAddress = '';
+        this._journalForm.reason = '';
+        this._restartForm.reason = '';
+        this._rebootForm.reason = '';
+        this._updateReason = '';
+        this._kernelReason = '';
+      }
       // Supersede any in-flight load so a slow earlier response cannot land on
       // top of the host the operator just picked.
       this._generation += 1;
@@ -969,16 +1226,19 @@ function createElementClass(ctx) {
       if (this._disposed) return;
       this.replaceChildren();
 
-      const header = el('div', 'clr-row');
-      const headerCol = el('div', 'clr-col-12');
-      headerCol.appendChild(el('h2', null, 'Linux 호스트'));
-      headerCol.appendChild(el('p', 'os-host-empty',
-        `Host state, Beszel time-series metrics and governed operations for control center ${
-          this._controlCenterId
-        }. `
-        + 'Observation is read-only; every change is a reviewed request carried out by the RCC host agent.'
-        + (this._generatedAt ? ` Generated ${this._generatedAt}.` : '')));
-      header.appendChild(headerCol);
+      const header = el('header', 'os-host-page-header');
+      const title = el('div');
+      title.appendChild(el('p', 'os-host-eyebrow', 'LINUX 호스트 · ' + (SECTIONS.find(s => s.id === this._section)?.label || '개요')));
+      title.appendChild(el('h1', null, text(this._detail?.displayName || this._detail?.hostname, 'Linux 호스트')));
+      const identity = this._detail?.snapshot?.identity;
+      title.appendChild(el('p', 'os-host-subtitle', [identity?.osName, identity?.architecture, this._detail?.hostname].filter(Boolean).join(' · ') || '호스트 상태와 운영 기능을 한곳에서 확인합니다.'));
+      header.appendChild(title);
+      const tools = el('div', 'os-host-header-tools');
+      const refresh = actionButton(this._refreshing ? '갱신 중…' : '새로 고침', 'btn btn-sm btn-outline', () => { if (!this._refreshing) void this.refresh({ silent: true }); });
+      refresh.disabled = this._refreshing;
+      tools.appendChild(refresh);
+      tools.appendChild(el('small', null, '60초마다 자동 갱신'));
+      header.appendChild(tools);
       this.appendChild(header);
 
       if (this._featureMissing) {
@@ -1009,76 +1269,45 @@ function createElementClass(ctx) {
         return;
       }
 
-      const showFleet = this._hosts.length !== 1 || this._fleetTruncated;
-      const layout = el('div', showFleet ? 'os-host-layout' : 'os-host-layout os-host-layout--single');
-      if (showFleet) layout.appendChild(this.renderFleet());
+      if (this.getAttribute('shell-managed') !== 'true' && (this._hosts.length !== 1 || this._fleetTruncated)) this.appendChild(this.renderFleet());
+      const layout = el('div', 'os-host-layout os-host-layout--single');
       layout.appendChild(this.renderDetail());
       this.appendChild(layout);
     }
 
     renderFleet() {
-      const card = el('div', 'os-host-card');
-      const shown = this._hosts.length;
-      // The heading is a count of what is on screen, and it must not be read as
-      // a count of the region. When the list stopped at the API's page bound it
-      // says "first N" and the notice below says the rest exist, because a bare
-      // "Fleet (200)" is indistinguishable from a region that has exactly 200.
-      card.appendChild(el('h3', null, this._fleetTruncated ? `Fleet (first ${shown})` : `Fleet (${shown})`));
-      if (this._fleetTruncated) {
-        const alert = el('div', 'alert alert-warning');
-        const item = el('div', 'alert-item static');
-        item.appendChild(el('span', 'alert-text',
-          `Only the first ${this._fleetLimit || shown} hosts are shown. This control center has more `
-          + 'enrolled than one page holds, so this list is cut off, not complete. A host you are '
-          + 'looking for may be enrolled and reporting without appearing here.'));
-        alert.appendChild(item);
-        card.appendChild(alert);
-      }
-      if (!shown) {
-        card.appendChild(el('p', 'os-host-empty', 'No hosts are enrolled in this control center.'));
-        return card;
-      }
-      for (const host of this._hosts) {
-        const row = el('div', 'os-host-row');
-        row.setAttribute('role', 'button');
-        row.setAttribute('tabindex', '0');
-        row.setAttribute('aria-selected', String(host.hostId === this._selected));
-        const left = el('div');
-        left.appendChild(el('div', null, text(host.displayName || host.hostId)));
-        left.appendChild(el('div', 'os-host-empty', text(host.hostname, host.hostId)));
-        row.appendChild(left);
-        const badge = REPORT_STATE_LABEL[host.reportState] || REPORT_STATE_LABEL.unknown;
-        row.appendChild(el('span', `label ${badge.cls}`, badge.text));
-        const activate = () => { void this.select(host.hostId); };
-        row.addEventListener('click', activate);
-        row.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); }
-        });
-        card.appendChild(row);
-      }
+      const card = el('div', 'os-host-fallback-picker');
+      const picker = select(this._hosts.map(h => ({ value: h.hostId, label: h.displayName || h.hostname || h.hostId })), this._selected || '');
+      picker.setAttribute('aria-label', '관리 호스트');
+      picker.addEventListener('change', () => { void this.select(picker.value); });
+      card.appendChild(field(`호스트 선택 (${this._hosts.length}대)`, picker));
+      if (!this._hosts.length) card.appendChild(el('p', 'os-host-empty', '등록된 호스트가 없습니다.'));
+      if (this._fleetTruncated) card.appendChild(el('p', 'os-host-empty', `처음 ${this._fleetLimit || this._hosts.length}대만 표시합니다. 전체 목록이 아닙니다.`));
       return card;
     }
 
     renderDetail() {
       const card = el('div', 'os-host-card');
       if (!this._detail) {
-        card.appendChild(el('p', 'os-host-empty', 'Select a host to inspect its reported state.'));
+        card.appendChild(el('p', 'os-host-empty', '왼쪽 메뉴에서 관리할 호스트를 선택해 주세요.'));
         return card;
       }
       const host = this._detail;
-      card.appendChild(el('h3', null, text(host.displayName || host.hostId)));
+      const sectionHeading = el('h2', 'os-host-section-title', SECTIONS.find(s => s.id === this._section)?.label || '호스트 개요');
+      sectionHeading.setAttribute('id', `os-host-heading-${this._section}`);
+      card.appendChild(sectionHeading);
 
       const badge = REPORT_STATE_LABEL[host.reportState] || REPORT_STATE_LABEL.unknown;
-      const status = el('p');
+      const status = el('div', 'os-host-status-strip');
       status.appendChild(el('span', `label ${badge.cls}`, badge.text));
       status.appendChild(el('span', null,
         host.snapshotAgeSeconds === null || host.snapshotAgeSeconds === undefined
-          ? ' No snapshot has ever been received from this host.'
-          : ` Last snapshot ${duration(host.snapshotAgeSeconds)} ago (${text(host.collectedAt)}).`));
+          ? ' 아직 보고된 상태가 없습니다.'
+          : ` 마지막 보고 ${duration(host.snapshotAgeSeconds)} 전 · ${metricTimestamp(host.collectedAt)}`));
       card.appendChild(status);
 
       if (Array.isArray(host.degradedKeys) && host.degradedKeys.length) {
-        card.appendChild(el('p', 'os-host-empty', `Collector degraded: ${host.degradedKeys.join(', ')}`));
+        card.appendChild(el('p', 'os-host-empty', `일부 항목 수집 지연: ${host.degradedKeys.join(', ')} · 해당 값은 확인 불가로 표시합니다.`));
       }
 
       // Two-level navigation keeps feature growth from becoming one horizontal
@@ -1093,12 +1322,11 @@ function createElementClass(ctx) {
         button.type = 'button';
         if (current) button.setAttribute('aria-current', 'page');
         button.addEventListener('click', () => {
-          this._section = group.sections[0].id;
-          this.render();
+          this._navigateSection(group.sections[0].id);
         });
         domains.appendChild(button);
       }
-      card.appendChild(domains);
+      if (this.getAttribute('shell-managed') !== 'true') card.appendChild(domains);
 
       const nav = el('div', 'os-host-sections');
       nav.setAttribute('role', 'tablist');
@@ -1113,7 +1341,7 @@ function createElementClass(ctx) {
         // Only the current tab is a tab stop; arrow keys move between them,
         // which is what a tablist is expected to do.
         button.setAttribute('tabindex', current ? '0' : '-1');
-        button.addEventListener('click', () => { this._section = section.id; this.render(); });
+        button.addEventListener('click', () => this._navigateSection(section.id));
         button.addEventListener('keydown', (event) => {
           const index = activeGroup.sections.findIndex((entry) => entry.id === this._section);
           let next = null;
@@ -1132,10 +1360,10 @@ function createElementClass(ctx) {
         });
         nav.appendChild(button);
       }
-      card.appendChild(nav);
+      if (this.getAttribute('shell-managed') !== 'true') card.appendChild(nav);
       const panel = this.renderSection(host);
       panel.setAttribute('role', 'tabpanel');
-      panel.setAttribute('aria-labelledby', `os-host-tab-${this._section}`);
+      panel.setAttribute('aria-labelledby', this.getAttribute('shell-managed') === 'true' ? `os-host-heading-${this._section}` : `os-host-tab-${this._section}`);
       card.appendChild(panel);
       return card;
     }
@@ -1738,7 +1966,7 @@ function createElementClass(ctx) {
       if (!operations.length) {
         return el('p', 'os-host-empty', emptyMessage);
       }
-      const wrapper = el('div', 'table-wrapper');
+      const wrapper = el('div', 'table-wrapper os-host-table-wrap');
       const t = el('table', 'table table-compact');
       const thead = el('thead');
       const headRow = el('tr');
@@ -2440,17 +2668,91 @@ function createElementClass(ctx) {
       return container;
     }
 
+    renderOverview(host) {
+      const wrap = el('div', 'os-host-overview');
+      const state = hostVisualState(host, this._metrics);
+      const snapshot = host.snapshot || {};
+      const resources = snapshot.resources || {};
+      const stats = el('div', 'os-host-stats-grid');
+      const stamp = state.fresh ? '현재 보고값' : '마지막 보고값 · 최신 상태 확인 필요';
+      stats.appendChild(ringCard(state.cpuPercent === null ? '프로세서 부하' : '프로세서 사용량',
+        state.cpuPercent === null ? decimal(state.loads[0]) : decimal(state.cpuPercent, '%'),
+        state.cpuPercent === null ? `1분 평균 부하 · ${text(state.cpuCount)}코어` : `${text(state.cpuCount)}코어 · 실측 사용률`,
+        state.cpuPercent, '#2563eb', stamp));
+      stats.appendChild(ringCard('메모리', bytes(state.memory.used), `${bytes(state.memory.available)} 가용 / ${bytes(state.memory.total)} 전체`, state.memory.percent, '#7c3aed', stamp));
+      stats.appendChild(ringCard('루트 디스크', bytes(state.disk.used), `${bytes(state.disk.total)} 전체 용량`, state.disk.percent, '#0d9488', stamp));
+      const health = el('section', 'os-host-stat os-host-health-stat');
+      health.appendChild(el('span', 'os-host-stat-label', '운영 상태'));
+      const fail = state.failedServices;
+      health.appendChild(el('strong', 'os-host-stat-value', fail === null ? '확인 필요' : fail === 0 ? '실패 없음' : `${fail}개 실패`));
+      health.appendChild(el('small', null, '실패한 시스템 서비스 기준'));
+      const protection = host.sshBan;
+      health.appendChild(el('span', protection?.active ? 'os-host-health-ok' : 'os-host-health-warn', protection?.active ? '접속 보호 활성' : '접속 보호 확인 필요'));
+      stats.appendChild(health); wrap.appendChild(stats);
+
+      const history = visualPanel('자원 사용 추이', '실제 시계열 · 선택한 호스트만 표시');
+      const points = this._metrics?.schemaVersion === 'rcc.host.metrics/v1' && Array.isArray(this._metrics.points) ? this._metrics.points.slice(-100) : [];
+      if (this._metricsLoading) history.appendChild(el('p', 'os-host-empty', '추이 데이터를 불러오고 있습니다…'));
+      if (points.length) {
+        const grid = el('div', 'os-metric-chart-grid');
+        grid.appendChild(metricChart('프로세서 사용률', points, [{ key: 'cpuPercent', label: '사용률', color: '#2563eb' }], { min: 0, max: 100, formatAxis: v => decimal(v, '%', 0) }));
+        grid.appendChild(metricChart('메모리 사용률', points, [{ key: 'memoryPercent', label: '사용률', color: '#7c3aed' }], { min: 0, max: 100, formatAxis: v => decimal(v, '%', 0) }));
+        history.appendChild(grid);
+        history.appendChild(el('small', 'os-host-chart-source', `최근 ${text(this._metricsRange)} · ${points.length}개 표본 · ${this._metrics.system?.freshness === 'fresh' ? '최근 수집 정상' : '최근 수집 지연 또는 확인 불가'}`));
+      } else if (!this._metricsLoading) {
+        history.appendChild(el('div', 'os-host-chart-empty', '이 호스트의 시계열이 연결되지 않았거나 현재 구간에 표본이 없습니다. 현재 자원 상태는 위의 보고값으로 확인할 수 있습니다.'));
+      }
+      history.appendChild(actionButton('전체 자원 추이 보기 →', 'btn btn-sm btn-link', () => this._navigateSection('metrics')));
+      wrap.appendChild(history);
+
+      const lower = el('div', 'os-host-overview-grid');
+      const load = visualPanel('프로세서 부하', '평균 실행 대기 수 · 사용률과 다릅니다');
+      ['1분', '5분', '15분'].forEach((label, i) => {
+        const row = capacityBar(label, state.loads[i] === null || state.cpuCount === null ? null : Math.min(state.loads[i], state.cpuCount), state.cpuCount, `평균 부하 ${decimal(state.loads[i])} / ${text(state.cpuCount)}코어 · 막대 상한은 코어 수`, '#2563eb');
+        row.children[0].children[1].textContent = decimal(state.loads[i]);
+        load.appendChild(row);
+      });
+      if (state.loads.some(v => v !== null && state.cpuCount > 0 && v > state.cpuCount)) load.appendChild(el('small', 'os-host-health-warn', '논리 코어 수보다 높은 부하가 보고됐습니다.'));
+      lower.appendChild(load);
+      const disk = visualPanel('파일시스템 사용량', '마운트 지점별 용량');
+      const filesystems = (snapshot.filesystems || []).slice(0, 8);
+      for (const fs of filesystems) disk.appendChild(capacityBar(text(fs.mountPoint), fs.usedBytes, fs.totalBytes));
+      if (!filesystems.length) disk.appendChild(el('p', 'os-host-empty', '파일시스템 사용량이 아직 수집되지 않았습니다.'));
+      disk.appendChild(actionButton('스토리지 상세 →', 'btn btn-sm btn-link', () => this._navigateSection('storage')));
+      lower.appendChild(disk);
+      const identity = visualPanel('시스템 정보', '호스트가 보고한 현재 구성');
+      identity.appendChild(definitionList([
+        ['호스트명', text(snapshot.identity?.hostname)], ['운영체제', text(snapshot.identity?.osName)], ['커널', text(snapshot.identity?.kernelVersion)],
+        ['가동 시간', duration(snapshot.identity?.uptimeSeconds)], ['실행 프로세스', text(resources.processCount)],
+        ['스왑 용량', state.swap.total === 0 ? '스왑 없음' : bytes(state.swap.total)], ['보고기 버전', text(host.agentVersion)],
+      ]));
+      lower.appendChild(identity);
+      const packages = host.packages || snapshot.packages;
+      const kernel = host.kernel || snapshot.kernel;
+      const posture = visualPanel('보안 및 유지보수', '관측 상태와 실행 권한은 별도입니다');
+      posture.appendChild(definitionList([
+        ['접속 보호', protection?.active ? '활성' : '확인 필요'],
+        ['현재 차단 주소', text(protection?.currentlyBanned)], ['업데이트 대기', packages?.supported ? text(packages.pendingTotal) + '개' : '확인 불가'],
+        ['보안 업데이트', packages?.supported ? text(packages.pendingSecurity) + '개' : '확인 불가'],
+        ['재부팅 필요', kernel ? kernel.rebootRequired ? '필요' : '불필요' : '확인 불가'],
+        ['변경 실행', snapshot.operations?.enabled === true ? '작업별 권한 확인' : '조회 전용'],
+      ]));
+      posture.appendChild(actionButton('접속 보호 상세 →', 'btn btn-sm btn-link', () => this._navigateSection('sshban')));
+      lower.appendChild(posture); wrap.appendChild(lower);
+      return wrap;
+    }
+
     renderMetrics() {
       const container = el('div');
       const toolbar = el('div', 'os-metrics-toolbar');
       const source = el('div', 'os-metrics-source');
-      source.appendChild(el('h4', null, 'Beszel host metrics'));
+      source.appendChild(el('h4', null, '자원 사용 추이'));
       const freshness = this._metrics?.system?.freshness;
       const sourceBadge = freshness === 'fresh'
-        ? { label: 'Fresh', cls: 'label-success' }
+        ? { label: '정상 수집', cls: 'label-success' }
         : (freshness === 'stale'
-          ? { label: 'Stale', cls: 'label-warning' }
-          : { label: freshness === 'offline' ? 'Offline' : 'Unavailable', cls: 'label-danger' });
+          ? { label: '수집 지연', cls: 'label-warning' }
+          : { label: freshness === 'offline' ? '연결 끊김' : '조회 불가', cls: 'label-danger' });
       source.appendChild(el('span', `label ${sourceBadge.cls}`, sourceBadge.label));
       if (this._metrics?.source?.agentVersion) {
         source.appendChild(el('span', 'os-host-empty',
@@ -2459,13 +2761,13 @@ function createElementClass(ctx) {
       toolbar.appendChild(source);
 
       const range = select([
-        { value: '1h', label: 'Last hour' },
-        { value: '12h', label: 'Last 12 hours' },
-        { value: '24h', label: 'Last 24 hours' },
-        { value: '1w', label: 'Last 7 days' },
-        { value: '30d', label: 'Last 30 days' },
+        { value: '1h', label: '최근 1시간' },
+        { value: '12h', label: '최근 12시간' },
+        { value: '24h', label: '최근 24시간' },
+        { value: '1w', label: '최근 7일' },
+        { value: '30d', label: '최근 30일' },
       ], this._metricsRange);
-      range.setAttribute('aria-label', 'Metrics time range');
+      range.setAttribute('aria-label', '추이 조회 구간');
       range.addEventListener('change', () => {
         if (range.value === this._metricsRange) return;
         this._metricsRange = range.value;
@@ -2476,9 +2778,9 @@ function createElementClass(ctx) {
         void this.loadMetrics(this._selected).then(() => this.render());
       });
       toolbar.appendChild(field(
-        'Range',
+        '조회 구간',
         range,
-        'RCC selects Beszel’s matching retained resolution; it does not resample in the browser.',
+        '선택한 기간에 맞는 보관 표본을 조회합니다.',
       ));
       container.appendChild(toolbar);
 
@@ -2494,7 +2796,7 @@ function createElementClass(ctx) {
         const loading = el('p', 'os-host-empty');
         loading.appendChild(el('span', 'spinner spinner-inline'));
         loading.appendChild(document.createTextNode(
-          this._metrics ? ' Refreshing Beszel metrics…' : ' Loading Beszel metrics…',
+          this._metrics ? ' 추이 데이터를 갱신하고 있습니다…' : ' 추이 데이터를 불러오고 있습니다…',
         ));
         container.appendChild(loading);
       }
@@ -2502,7 +2804,7 @@ function createElementClass(ctx) {
 
       if (this._metrics.schemaVersion !== 'rcc.host.metrics/v1') {
         container.appendChild(el('p', 'os-host-empty',
-          'The metrics adapter returned an unsupported schema, so RCC will not render it.'));
+          '지원하지 않는 지표 형식이어서 표시할 수 없습니다.'));
         return container;
       }
       const points = Array.isArray(this._metrics.points)
@@ -2511,7 +2813,7 @@ function createElementClass(ctx) {
         ? this._metrics.latest : points.at(-1);
       if (!latest) {
         container.appendChild(el('p', 'os-host-empty',
-          'Beszel has no metrics points for this host in the selected range.'));
+          '선택한 기간에 이 호스트의 수집 표본이 없습니다.'));
       } else {
         const summary = el('div', 'os-metric-summary');
         const card = (label, value, detail) => {
@@ -2527,12 +2829,12 @@ function createElementClass(ctx) {
           `load ${decimal(latest.load1)} / ${decimal(latest.load5)} / ${decimal(latest.load15)}`,
         );
         card(
-          'Memory',
+          '메모리',
           decimal(latest.memoryPercent, '%'),
           `${bytes(latest.memoryUsedBytes)} used of ${bytes(latest.memoryTotalBytes)}`,
         );
         card(
-          'Root disk',
+          '루트 디스크',
           decimal(latest.diskPercent, '%'),
           `${bytes(latest.diskUsedBytes)} used of ${bytes(latest.diskTotalBytes)}`,
         );
@@ -2542,7 +2844,7 @@ function createElementClass(ctx) {
           `↑ ${bytesPerSecond(latest.networkSendBytesPerSecond)}`,
         );
         card(
-          'Latest sample',
+          '최근 표본',
           metricTimestamp(latest.timestamp),
           `${points.length} point${points.length === 1 ? '' : 's'} · ${
             text(this._metrics.sourceResolution)
@@ -2560,24 +2862,24 @@ function createElementClass(ctx) {
       }
 
       const charts = el('div', 'os-metric-chart-grid');
-      charts.appendChild(metricChart('CPU utilization', points, [
+      charts.appendChild(metricChart('프로세서 사용률', points, [
         { key: 'cpuPercent', label: 'CPU', color: '#0072a3' },
       ], { min: 0, max: 100, formatAxis: (value) => decimal(value, '%', 0) }));
-      charts.appendChild(metricChart('Memory utilization', points, [
-        { key: 'memoryPercent', label: 'Memory', color: '#6b4fbb' },
+      charts.appendChild(metricChart('메모리 사용률', points, [
+        { key: 'memoryPercent', label: '메모리', color: '#6b4fbb' },
       ], { min: 0, max: 100, formatAxis: (value) => decimal(value, '%', 0) }));
-      charts.appendChild(metricChart('Root disk utilization', points, [
+      charts.appendChild(metricChart('루트 디스크 사용률', points, [
         { key: 'diskPercent', label: 'Disk', color: '#a65f00' },
       ], { min: 0, max: 100, formatAxis: (value) => decimal(value, '%', 0) }));
-      charts.appendChild(metricChart('Network throughput', points, [
-        { key: 'networkReceiveBytesPerSecond', label: 'Receive', color: '#00875a' },
-        { key: 'networkSendBytesPerSecond', label: 'Send', color: '#d1495b' },
+      charts.appendChild(metricChart('네트워크 전송량', points, [
+        { key: 'networkReceiveBytesPerSecond', label: '수신', color: '#00875a' },
+        { key: 'networkSendBytesPerSecond', label: '송신', color: '#d1495b' },
       ], { min: 0, formatAxis: bytesPerSecond }));
-      charts.appendChild(metricChart('Disk throughput', points, [
-        { key: 'diskReadBytesPerSecond', label: 'Read', color: '#146c94' },
-        { key: 'diskWriteBytesPerSecond', label: 'Write', color: '#c05a13' },
+      charts.appendChild(metricChart('디스크 처리량', points, [
+        { key: 'diskReadBytesPerSecond', label: '읽기', color: '#146c94' },
+        { key: 'diskWriteBytesPerSecond', label: '쓰기', color: '#c05a13' },
       ], { min: 0, formatAxis: bytesPerSecond }));
-      charts.appendChild(metricChart('Load average', points, [
+      charts.appendChild(metricChart('평균 부하', points, [
         { key: 'load1', label: '1 min', color: '#0072a3' },
         { key: 'load5', label: '5 min', color: '#6b4fbb' },
         { key: 'load15', label: '15 min', color: '#a65f00' },
@@ -2585,15 +2887,15 @@ function createElementClass(ctx) {
       container.appendChild(charts);
 
       container.appendChild(el('p', 'os-host-empty',
-        `Source: Beszel read-only API · system ${text(this._metrics.system?.name)} · `
-        + `latest age ${duration(this._metrics.system?.latestAgeSeconds)} · `
-        + 'credentials and PocketBase records remain server-side.'));
+        `수집 원천: ${text(this._metrics.source?.name, '관측 원천')} · ${text(this._metrics.system?.name)} · `
+        + `최근 표본 ${duration(this._metrics.system?.latestAgeSeconds)} 전 · `
+        + '선택한 호스트의 관측 표본만 표시합니다.'));
       return container;
     }
 
     renderSection(host) {
       const snapshot = host.snapshot;
-      const container = el('div');
+      const container = el('div', 'os-host-section-body');
 
       // Operations do not depend on the snapshot. What was requested, approved
       // and carried out is the record of what this platform did, and it is
@@ -2647,25 +2949,7 @@ function createElementClass(ctx) {
       }
 
       if (this._section === 'overview') {
-        container.appendChild(definitionList([
-          ['Hostname', text(snapshot.identity?.hostname)],
-          ['Operating system', text(snapshot.identity?.osName)],
-          ['Kernel', text(snapshot.identity?.kernelVersion)],
-          ['Architecture', text(snapshot.identity?.architecture)],
-          ['Boot identity', text(snapshot.identity?.bootIdHash)],
-          ['Uptime', duration(snapshot.identity?.uptimeSeconds)],
-          ['CPU count', text(snapshot.resources?.cpuCount)],
-          ['Load (1/5/15)', `${text(snapshot.resources?.load1)} / ${text(snapshot.resources?.load5)} / ${text(snapshot.resources?.load15)}`],
-          ['Memory total', bytes(snapshot.resources?.memTotalBytes)],
-          ['Memory available', bytes(snapshot.resources?.memAvailableBytes)],
-          ['Swap total', bytes(snapshot.resources?.swapTotalBytes)],
-          ['Agent version', text(host.agentVersion)],
-          ['Snapshot schema', text(host.schemaVersion)],
-        ]));
-        if (Array.isArray(snapshot.degraded) && snapshot.degraded.length) {
-          container.appendChild(el('p', 'os-host-empty',
-            `The agent could not collect: ${snapshot.degraded.join(', ')}. These values are reported as unknown, not as zero.`));
-        }
+        container.appendChild(this.renderOverview(host));
         return container;
       }
 
@@ -3105,6 +3389,15 @@ function createElementClass(ctx) {
      */
     renderNetwork(host) {
       const container = el('div');
+      const points = this._metrics?.schemaVersion === 'rcc.host.metrics/v1' && Array.isArray(this._metrics.points) ? this._metrics.points.slice(-100) : [];
+      if (points.some(p => finiteMetric(p.networkReceiveBytesPerSecond) !== null || finiteMetric(p.networkSendBytesPerSecond) !== null)) {
+        const traffic = visualPanel('네트워크 전송 추이', '초당 수신·송신량');
+        traffic.appendChild(metricChart('네트워크 전송량', points, [
+          { key: 'networkReceiveBytesPerSecond', label: '수신', color: '#0d9488' },
+          { key: 'networkSendBytesPerSecond', label: '송신', color: '#2563eb' },
+        ], { min: 0, formatAxis: bytesPerSecond }));
+        container.appendChild(traffic);
+      }
       container.appendChild(this.renderNetworkInventory(host));
       const operationsAvailable = this.renderDomainOperationError(
         container,
@@ -3292,7 +3585,11 @@ function createElementClass(ctx) {
       const snapshot = host.snapshot || {};
       const storage = host.storage;
 
-      container.appendChild(el('h4', null, 'Filesystems'));
+      const usage = visualPanel('스토리지 사용량', '마운트 지점별 보고 용량');
+      for (const fs of (snapshot.filesystems || []).slice(0, 12)) usage.appendChild(capacityBar(text(fs.mountPoint), fs.usedBytes, fs.totalBytes));
+      if (!snapshot.filesystems?.length) usage.appendChild(el('p', 'os-host-empty', '파일시스템 사용량이 수집되지 않았습니다.'));
+      container.appendChild(usage);
+      container.appendChild(el('h4', null, '파일시스템'));
       container.appendChild(table(
         ['Mount point', 'Device', 'Type', 'Used', 'Total', 'Use %', 'Mode'],
         (snapshot.filesystems || []).map((fs) => {
@@ -3688,7 +3985,7 @@ function createElementClass(ctx) {
      * against something the operator did not read.
      */
     _renderEligibleTable(eligible) {
-      const wrapper = el('div', 'table-wrapper');
+      const wrapper = el('div', 'table-wrapper os-host-table-wrap');
       const t = el('table', 'table table-compact');
       const thead = el('thead');
       const headRow = el('tr');
@@ -4032,7 +4329,7 @@ function createElementClass(ctx) {
         return container;
       }
 
-      const wrapper = el('div', 'table-wrapper');
+      const wrapper = el('div', 'table-wrapper os-host-table-wrap');
       const t = el('table', 'table table-compact');
       const thead = el('thead');
       const headRow = el('tr');

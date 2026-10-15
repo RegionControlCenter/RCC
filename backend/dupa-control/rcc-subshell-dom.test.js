@@ -70,7 +70,16 @@ class StubNode {
     this.parentNode?.removeChild(this);
   }
 
-  setAttribute(name, value) { this.attributes[name] = String(value); }
+  setAttribute(name, value) {
+    const old = this.getAttribute(name);
+    this.attributes[name] = String(value);
+    if (old !== String(value) && this.constructor.observedAttributes?.includes(name)) this.attributeChangedCallback?.(name, old, String(value));
+  }
+  dispatchEvent(event) {
+    this.dispatch(event.type, event);
+    if (event.bubbles) this.parentNode?.dispatchEvent(event);
+    return true;
+  }
 
   getAttribute(name) {
     return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null;
@@ -499,7 +508,7 @@ function fleetOf(count) {
 }
 
 async function renderFleetList(list) {
-  const { dom, node } = await mount({ responses: { hosts: list } });
+  const { dom, node } = await mount({ responses: { hosts: list }, host: { ...hostDetail(), hostId: list.items?.[0]?.hostId || 'node-a' } });
   try {
     node.connectedCallback();
     await node.refresh();
@@ -525,10 +534,10 @@ test('a fleet cut off at the page bound says so instead of counting up to it', a
   const rendered = await renderFleetList({
     items: fleetOf(200), truncated: true, limit: 200, generatedAt: '2026-08-01T12:00:00.000Z',
   });
-  assert.match(rendered, /Fleet \(first 200\)/, 'the heading must not read as a count of the region');
+  assert.match(rendered, /호스트 선택 \(200대\)/, 'the heading must not read as a count of the region');
   assert.doesNotMatch(rendered, /Fleet \(200\)/, 'the bare count is the claim being corrected');
-  assert.match(rendered, /Only the first 200 hosts are shown/);
-  assert.match(rendered, /cut off, not complete/);
+  assert.match(rendered, /처음 200대만 표시/);
+  assert.match(rendered, /전체 목록이 아닙니다/);
 });
 
 test('a fleet that exactly fills the page is shown as complete', async () => {
@@ -538,18 +547,18 @@ test('a fleet that exactly fills the page is shown as complete', async () => {
   const rendered = await renderFleetList({
     items: fleetOf(200), truncated: false, limit: 200, generatedAt: '2026-08-01T12:00:00.000Z',
   });
-  assert.match(rendered, /Fleet \(200\)/);
-  assert.doesNotMatch(rendered, /Only the first/);
-  assert.doesNotMatch(rendered, /cut off/);
+  assert.match(rendered, /호스트 선택 \(200대\)/);
+  assert.doesNotMatch(rendered, /처음 \d+대만 표시/);
+  assert.doesNotMatch(rendered, /전체 목록이 아닙니다/);
 });
 
 test('an empty fleet still says it is empty rather than cut off', async () => {
   const rendered = await renderFleetList({
     items: [], truncated: false, limit: 200, generatedAt: '2026-08-01T12:00:00.000Z',
   });
-  assert.match(rendered, /Fleet \(0\)/);
-  assert.match(rendered, /No hosts are enrolled in this control center/);
-  assert.doesNotMatch(rendered, /Only the first/);
+  assert.match(rendered, /호스트 선택 \(0대\)/);
+  assert.match(rendered, /등록된 호스트가 없습니다/);
+  assert.doesNotMatch(rendered, /처음 \d+대만 표시/);
 });
 
 test('a list response that omits the truncation fields is treated as complete', async () => {
@@ -558,8 +567,8 @@ test('a list response that omits the truncation fields is treated as complete', 
   const rendered = await renderFleetList({
     items: fleetOf(3), generatedAt: '2026-08-01T12:00:00.000Z',
   });
-  assert.match(rendered, /Fleet \(3\)/);
-  assert.doesNotMatch(rendered, /Only the first/);
+  assert.match(rendered, /호스트 선택 \(3대\)/);
+  assert.doesNotMatch(rendered, /처음 \d+대만 표시/);
 });
 
 test('the collectors that failed are named on the screen, through the real projection', async () => {
@@ -600,7 +609,7 @@ test('the collectors that failed are named on the screen, through the real proje
     await node.refresh();
     await node.select('node-a');
     const rendered = node.textContent;
-    assert.match(rendered, /Collector degraded/,
+    assert.match(rendered, /일부 항목 수집 지연/,
       'a host with failed collectors must say so where its status is shown');
     assert.match(rendered, /mountNamespace/);
     assert.match(rendered, /systemd/);
@@ -653,14 +662,14 @@ test('the Metrics tab renders Beszel summaries and bounded time-series charts', 
     node.render();
 
     const rendered = node.textContent;
-    assert.match(rendered, /Beszel host metrics/);
+    assert.match(rendered, /자원 사용 추이/);
     assert.match(rendered, /Beszel agent 0\.18\.7/);
     assert.match(rendered, /CPU.*20%/s);
-    assert.match(rendered, /Memory.*37\.5%/s);
-    assert.match(rendered, /Root disk.*25\.5%/s);
-    assert.match(rendered, /Network throughput/);
-    assert.match(rendered, /Disk throughput/);
-    assert.match(rendered, /Load average/);
+    assert.match(rendered, /메모리.*37\.5%/s);
+    assert.match(rendered, /루트 디스크.*25\.5%/s);
+    assert.match(rendered, /네트워크 전송량/);
+    assert.match(rendered, /디스크 처리량/);
+    assert.match(rendered, /평균 부하/);
     assert.ok(node.querySelectorAll('svg').length >= 6, 'each metric group should have a chart');
     assert.ok(node.querySelectorAll('polyline').length >= 8, 'charts must contain real time-series lines');
     assert.ok(calls.some((call) => call.route.endsWith('/hosts/node-a/metrics?range=1h')),
@@ -682,7 +691,7 @@ test('changing the Metrics range requests the reviewed Beszel resolution through
     node.render();
 
     const range = node.descendants().find((item) => item.tagName === 'SELECT'
-      && item.getAttribute('aria-label') === 'Metrics time range');
+      && item.getAttribute('aria-label') === '추이 조회 구간');
     assert.ok(range);
     range.value = '24h';
     range.dispatch('change');
@@ -710,7 +719,7 @@ test('a Beszel outage degrades only Metrics and does not erase RCC host state', 
 
     node._section = 'overview';
     node.render();
-    assert.match(node.textContent, /Hostname/);
+    assert.match(node.textContent, /호스트명/);
   } finally {
     dom.restore();
   }
@@ -1009,7 +1018,7 @@ test('domain navigation keeps one small, navigable tab strip current', async () 
     assert.equal(tabs.length, 3, 'the observation domain contains only its three related workflows');
     const selected = tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true');
     assert.equal(selected.length, 1, 'exactly one tab is current');
-    assert.equal(selected[0].textContent, '메트릭');
+    assert.equal(selected[0].textContent, '자원 추이');
   } finally {
     dom.restore();
   }
@@ -3347,4 +3356,125 @@ test('the region is taken from the URL and never guessed', () => {
     'the path match must be anchored so a /cc/ segment elsewhere cannot be read as the region');
   assert.match(entrySource, /Open this view from a region/,
     'an unknown region must be stated, not substituted');
+});
+
+
+// ── Host workspace: honest charts and shell-owned target state ──────────────
+
+test('host gauges keep missing/degraded values unknown and legitimate zero distinct', async () => {
+  const { dom, module } = await mount();
+  try {
+    const host = { reportState: 'fresh', snapshot: { resources: { memTotalBytes: 100, memAvailableBytes: 100, load1: 0, cpuCount: 4 }, systemd: { available: true, failedUnitCount: 0 } } };
+    let v = module.hostVisualState(host, null);
+    assert.equal(v.memory.percent, 0);
+    assert.equal(v.memory.used, 0);
+    assert.equal(v.disk.percent, null);
+    assert.equal(v.cpuPercent, null, 'load/core is not a CPU utilisation measurement');
+    assert.equal(v.failedServices, 0);
+    host.degradedKeys = ['meminfo', 'loadavg', 'systemd'];
+    v = module.hostVisualState(host, null);
+    assert.equal(v.memory.percent, null);
+    assert.deepEqual(v.loads, [null, null, null]);
+    assert.equal(v.failedServices, null);
+  } finally { dom.restore(); }
+});
+
+test('gauges never use an old, stale, invalid-schema or missing CPU sample as current', async () => {
+  const { dom, module } = await mount();
+  try {
+    const now = Date.parse('2026-10-15T15:00:00Z');
+    const host = { reportState: 'fresh', snapshot: {} };
+    const metrics = { schemaVersion: 'rcc.host.metrics/v1', system: { freshness: 'fresh' }, latest: { timestamp: '2026-10-15T14:59:30Z', cpuPercent: 0 } };
+    assert.equal(module.hostVisualState(host, metrics, now).cpuPercent, 0);
+    assert.equal(module.hostVisualState(host, { ...metrics, schemaVersion: 'other' }, now).cpuPercent, null);
+    assert.equal(module.hostVisualState({ ...host, reportState: 'stale' }, metrics, now).cpuPercent, null);
+    metrics.latest.timestamp = '2026-10-15T12:00:00Z';
+    assert.equal(module.hostVisualState(host, metrics, now).cpuPercent, null);
+    metrics.latest = { timestamp: '2026-10-15T14:59:30Z', cpuPercent: null };
+    assert.equal(module.hostVisualState(host, metrics, now).cpuPercent, null);
+  } finally { dom.restore(); }
+});
+
+test('charts break at null and collection gaps rather than drawing invented zeroes', async () => {
+  const { dom, module } = await mount();
+  try {
+    const chart = module.metricChart('표본', [
+      { timestamp: '2026-10-15T15:00:00Z', cpu: 0 },
+      { timestamp: '2026-10-15T15:01:00Z', cpu: null },
+      { timestamp: '2026-10-15T15:02:00Z', cpu: 10, gapBefore: true },
+    ], [{ key: 'cpu', label: '사용률', color: '#2563eb' }]);
+    assert.equal(chart.querySelectorAll('polyline').length, 0);
+    assert.equal(chart.querySelectorAll('circle').length, 2);
+    assert.match(chart.textContent, /미수집/);
+    assert.match(chart.textContent, /측정값 표로 보기/);
+    assert.ok(chart.querySelectorAll('svg')[0].getAttribute('aria-label').includes('표본'));
+  } finally { dom.restore(); }
+});
+
+test('charts bound point count and position samples by real elapsed time', async () => {
+  const { dom, module } = await mount();
+  try {
+    const chart = module.metricChart('시간', [
+      { timestamp: '2026-10-15T15:00:00Z', value: 1 },
+      { timestamp: '2026-10-15T15:01:00Z', value: 2 },
+      { timestamp: '2026-10-15T15:10:00Z', value: 3 },
+    ], [{ key: 'value', label: '값', color: '#2563eb' }]);
+    const circles = chart.querySelectorAll('circle');
+    const x = circles.map(c => Number(c.getAttribute('cx')));
+    assert.ok(Math.abs((x[1] - x[0]) / (x[2] - x[0]) - 0.1) < 0.001);
+    const many = module.metricChart('상한', Array.from({ length: 150 }, (_, n) => ({ timestamp: new Date(n * 60000).toISOString(), value: n })), [{ key: 'value', label: '값', color: '#2563eb' }]);
+    assert.equal(many.querySelectorAll('circle').length, 100);
+  } finally { dom.restore(); }
+});
+
+test('shell-managed workspace has no duplicate picker or horizontal domain menus', async () => {
+  const { dom, node, calls } = await mount();
+  try {
+    node.setAttribute('shell-managed', 'true');
+    node.setAttribute('selected-host', 'node-a');
+    node.setAttribute('active-section', 'network');
+    node.connectedCallback();
+    await node.refresh();
+    assert.equal(node._section, 'network');
+    assert.equal(node._selected, 'node-a');
+    assert.ok(!node.descendants().some(n => /os-host-domains|os-host-sections|os-host-fallback-picker/.test(n.className || '')));
+    assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+    node.setAttribute('active-section', 'overview');
+    assert.equal(node._section, 'overview');
+    assert.ok(node.descendants().some(n => /os-host-stats-grid/.test(n.className || '')));
+  } finally { dom.restore(); }
+});
+
+test('unknown shell target clears prior-host data without implicit fallback or a request', async () => {
+  const { dom, node, calls } = await mount();
+  try {
+    node.setAttribute('shell-managed', 'true');
+    node.connectedCallback();
+    await node.refresh();
+    const before = calls.length;
+    node.setAttribute('selected-host', 'not-registered');
+    assert.equal(node._selected, null);
+    assert.equal(node._detail, null);
+    assert.equal(node._metrics, null);
+    assert.equal(calls.length, before);
+    assert.match(node.textContent, /다른 호스트로 자동 전환하지 않습니다/);
+  } finally { dom.restore(); }
+});
+
+test('changing host withdraws previous confirmation and operation detail', async () => {
+  const { dom, node, responses } = await mount();
+  try {
+    node.connectedCallback();
+    await node.refresh();
+    node._hosts.push({ hostId: 'node-b', displayName: 'second host' });
+    node._updateConfirmed = node._kernelConfirmed = node._sshBanConfirmed = true;
+    node._operationDetail = { operation: { id: 'previous-host-operation' } };
+    responses.host = { ...hostDetail(), hostId: 'node-b' };
+    await node.select('node-b');
+    assert.equal(node._updateConfirmed, false);
+    assert.equal(node._kernelConfirmed, false);
+    assert.equal(node._sshBanConfirmed, false);
+    assert.equal(node._operationDetail, null);
+    assert.equal(node._detail.hostId, 'node-b');
+  } finally { dom.restore(); }
 });
