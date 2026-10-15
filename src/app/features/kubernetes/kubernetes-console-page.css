@@ -107,6 +107,28 @@ polyon-kubernetes-console .os-shell { display: block; min-height: 100%; }
 polyon-kubernetes-console .card .label { margin: 3px 4px 3px 0; }
 .os-ov-sech { font-size: 0.9rem; font-weight: 500; color: var(--os-text-sec); margin: 16px 0 8px; }
 
+/* Workload object status — six compact, theme-aware pie charts. */
+.os-workload-status { margin: 0 0 16px; }
+.os-wl-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.os-wl-toggle { display: inline-flex; align-items: center; gap: 10px; padding: 0; border: 0; background: transparent; color: var(--os-ink); font: inherit; cursor: pointer; }
+.os-wl-toggle:focus-visible, .os-wl-item:focus-visible { outline: 2px solid var(--os-brand-500); outline-offset: 4px; }
+.os-wl-scope, .os-wl-time { font-size: 0.72rem; }
+.os-wl-time { margin-left: auto; }
+.os-wl-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+.os-wl-item { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 16px 6px 10px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--os-ink); font: inherit; text-align: center; cursor: pointer; }
+.os-wl-item:hover { border-color: var(--os-border); background: var(--os-hover); }
+.os-wl-pie { display: block; flex: none; width: min(100%, 104px); aspect-ratio: 1; margin: 0 auto 12px; border-radius: 50%; }
+.os-wl-name { font-size: 0.8rem; overflow-wrap: anywhere; }
+.os-wl-count { margin-top: 6px; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.os-wl-count small { margin-left: 3px; font-size: 0.7rem; }
+.os-wl-detail { margin-top: 6px; color: var(--os-muted); font-size: 0.68rem; line-height: 1.4; overflow-wrap: anywhere; }
+.os-wl-error { color: var(--os-danger); }
+.os-wl-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; padding: 12px 4px 0; border-top: 1px solid var(--os-border); color: var(--os-text-sec); font-size: 0.7rem; }
+.os-wl-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.os-wl-legend i { width: 9px; height: 9px; border-radius: 50%; }
+@media (max-width: 1100px) { .os-wl-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .os-wl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .os-wl-time { margin-left: 0; } }
+
 /* 게이지 카드(도넛) */
 .os-ov-gcard { flex: 1 1 180px; min-width: 180px; background: var(--os-bg); border: 1px solid var(--os-border); border-radius: 4px; padding: 12px 16px 8px; cursor: pointer; transition: box-shadow 0.12s, border-color 0.12s; }
 .os-ov-gcard:hover { border-color: var(--os-brand-500); box-shadow: 0 2px 10px rgba(0,0,0,0.10); }

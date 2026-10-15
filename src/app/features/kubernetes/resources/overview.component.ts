@@ -1,10 +1,12 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, OnInit, Output, computed, inject, signal } from '@angular/core';
+import { Component, EventEmitter, OnDestroy, OnInit, Output, computed, inject, signal } from '@angular/core';
 import { ClarityModule } from '@clr/angular';
-import { forkJoin, of } from 'rxjs';
-import { catchError } from 'rxjs/operators';
+import { Subscription, forkJoin, of } from 'rxjs';
+import { catchError, map } from 'rxjs/operators';
 import { K8sService } from '../core/k8s.service';
 import { NAV_ICON } from '../nav-icons';
+import { WORKLOAD_STATES, workloadCards, workloadReadError } from './workload-status-model';
+import type { ResourceRead, WorkloadReads } from './workload-status-model';
 
 const isNodeReady = (o: any) => !!o.status?.conditions?.find((c: any) => c.type === 'Ready' && c.status === 'True');
 const nodeRoles = (o: any) => Object.keys(o.metadata?.labels || {}).filter(k => k.startsWith('node-role.kubernetes.io/')).map(k => k.split('/')[1]).filter(Boolean);
@@ -89,6 +91,32 @@ interface Bar { label: string; value: number; sub?: string; pct: number; color: 
         <svg viewBox="0 0 120 120" class="os-gauge"><circle class="os-gtrack" cx="60" cy="60" r="52" pathLength="100"/><circle class="os-gval os-gval-nodes" cx="60" cy="60" r="52" pathLength="100" [attr.stroke-dasharray]="gd(nodeReadyPct())" transform="rotate(-90 60 60)"/><text x="60" y="66" class="os-gtxt">{{ nodeReadyPct() }}%</text></svg>
       </div>
     </div>
+
+    <section class="card os-workload-status" aria-label="워크로드 상태">
+      <div class="card-header os-wl-header">
+        <button type="button" class="os-wl-toggle" (click)="toggleWorkloads()"
+                [attr.aria-expanded]="workloadExpanded()" aria-controls="workload-status-body">
+          워크로드 상태 <span aria-hidden="true">{{ workloadExpanded() ? '▴' : '▾' }}</span>
+        </button>
+        <span class="os-muted os-wl-scope">자원 개수 기준 · 전체 네임스페이스</span>
+        <span class="os-muted os-wl-time" *ngIf="workloadReadAt()">조회 {{ workloadReadAt() | date:'HH:mm:ss' }}</span>
+      </div>
+      <div id="workload-status-body" class="card-block" *ngIf="workloadExpanded()">
+        <div class="os-wl-grid">
+          <button type="button" class="os-wl-item" *ngFor="let w of workloadStatus()"
+                  (click)="go(w.id)" [title]="w.summary"
+                  [attr.aria-label]="w.label + ': ' + (w.total === null ? '개수 확인 불가' : w.total + '개') + ', ' + w.summary + ', 상세 보기'">
+            <span class="os-wl-pie" [style.background]="w.background" aria-hidden="true"></span>
+            <strong class="os-wl-name">{{ w.label }}</strong>
+            <span class="os-wl-count">{{ w.total === null ? '—' : w.total }}<small *ngIf="w.total !== null">개</small></span>
+            <span class="os-wl-detail" [class.os-wl-error]="w.state === 'error'">{{ w.summary }}</span>
+          </button>
+        </div>
+        <div class="os-wl-legend" aria-label="워크로드 상태 범례">
+          <span *ngFor="let s of workloadLegend"><i [style.background]="s.color" aria-hidden="true"></i>{{ s.label }}</span>
+        </div>
+      </div>
+    </section>
 
     <h3 class="os-ov-sech">클러스터 상세</h3>
 
@@ -182,7 +210,7 @@ interface Bar { label: string; value: number; sub?: string; pct: number; color: 
     </div>
   `,
 })
-export class OverviewComponent implements OnInit {
+export class OverviewComponent implements OnInit, OnDestroy {
   @Output() open = new EventEmitter<string>();
 
   private k8s = inject(K8sService);
@@ -197,30 +225,66 @@ export class OverviewComponent implements OnInit {
   readonly metrics = signal<any[] | null>(null);
   readonly loaded = signal(false);
   readonly error = signal<string | null>(null);
+  readonly workloadExpanded = signal(true);
+  readonly workloadReadAt = signal<string | null>(null);
+  readonly workloadReads = signal<WorkloadReads>({});
+  readonly workloadStatus = computed(() => workloadCards(this.workloadReads()));
+  readonly workloadLegend = WORKLOAD_STATES;
+  private loadSubscription?: Subscription;
 
   ngOnInit(): void { this.loadAll(); }
+  ngOnDestroy(): void { this.loadSubscription?.unsubscribe(); }
+  toggleWorkloads(): void { this.workloadExpanded.update(value => !value); }
 
   loadAll(): void {
+    this.loadSubscription?.unsubscribe();
     this.loaded.set(false);
     this.error.set(null);
-    forkJoin({
-      nodes: this.k8s.list('/api/v1/nodes'),
-      namespaces: this.k8s.list('/api/v1/namespaces'),
-      pods: this.k8s.list('/api/v1/pods'),
-      deploys: this.k8s.list('/apis/apps/v1/deployments'),
-      statefulsets: this.k8s.list('/apis/apps/v1/statefulsets'),
-      daemonsets: this.k8s.list('/apis/apps/v1/daemonsets'),
-      services: this.k8s.list('/api/v1/services'),
-      events: this.k8s.list('/api/v1/events'),
-      metrics: this.k8s.list('/apis/metrics.k8s.io/v1beta1/nodes').pipe(catchError(() => of(null))),
+    this.workloadReads.set({});
+    this.workloadReadAt.set(null);
+    const read = (path: string) => this.k8s.list(path).pipe(
+      map(value => ({ value, error: null }) as ResourceRead),
+      catchError(error => of({ value: null, error: workloadReadError(error) } as ResourceRead)),
+    );
+    this.loadSubscription = forkJoin({
+      nodes: read('/api/v1/nodes'),
+      namespaces: read('/api/v1/namespaces'),
+      pods: read('/api/v1/pods'),
+      deploys: read('/apis/apps/v1/deployments'),
+      statefulsets: read('/apis/apps/v1/statefulsets'),
+      daemonsets: read('/apis/apps/v1/daemonsets'),
+      services: read('/api/v1/services'),
+      events: read('/api/v1/events'),
+      metrics: read('/apis/metrics.k8s.io/v1beta1/nodes'),
+      cronjobs: read('/apis/batch/v1/cronjobs'),
+      jobs: read('/apis/batch/v1/jobs'),
+      replicasets: read('/apis/apps/v1/replicasets'),
     }).subscribe({
       next: r => {
-        this.nodes.set(r.nodes.items || []); this.namespaces.set(r.namespaces.items || []); this.pods.set(r.pods.items || []);
-        this.deploys.set(r.deploys.items || []); this.statefulsets.set(r.statefulsets.items || []); this.daemonsets.set(r.daemonsets.items || []);
-        this.services.set(r.services.items || []); this.events.set(r.events.items || []);
-        this.metrics.set(r.metrics ? (r.metrics.items || []) : null); this.loaded.set(true);
+        // One forbidden or unavailable resource must not turn the other five
+        // charts into zeroes. Existing reads are reused, never fetched twice.
+        this.workloadReads.set({ cronjobs: r.cronjobs, deployments: r.deploys, jobs: r.jobs,
+          pods: r.pods, replicasets: r.replicasets, statefulsets: r.statefulsets });
+        this.workloadReadAt.set(new Date().toISOString());
+        const required = ['nodes', 'namespaces', 'pods', 'deploys', 'statefulsets', 'daemonsets', 'services', 'events'] as const;
+        const unavailable = required.filter(key => r[key].error);
+        const items = (value: ResourceRead): any[] => (value.value as any)?.items || [];
+        if (unavailable.length) {
+          this.error.set(`일부 클러스터 정보를 조회하지 못했습니다: ${unavailable.join(', ')}. 워크로드별 조회 결과는 아래에 구분합니다.`);
+        } else {
+          this.nodes.set(items(r.nodes)); this.namespaces.set(items(r.namespaces)); this.pods.set(items(r.pods));
+          this.deploys.set(items(r.deploys)); this.statefulsets.set(items(r.statefulsets)); this.daemonsets.set(items(r.daemonsets));
+          this.services.set(items(r.services)); this.events.set(items(r.events));
+        }
+        this.metrics.set(r.metrics.error ? null : items(r.metrics)); this.loaded.set(true);
       },
-      error: e => { this.error.set(e?.error?.error || e?.message || String(e)); this.loaded.set(true); },
+      error: e => {
+        this.error.set(e?.error?.error || e?.message || String(e));
+        const failed: ResourceRead = { value: null, error: '조회 실패' };
+        this.workloadReads.set({ cronjobs: failed, deployments: failed, jobs: failed,
+          pods: failed, replicasets: failed, statefulsets: failed });
+        this.loaded.set(true);
+      },
     });
   }
 
