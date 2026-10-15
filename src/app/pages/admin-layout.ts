@@ -10,7 +10,6 @@ import Layers16 from '@carbon/icons/es/layers/16';
 import Activity16 from '@carbon/icons/es/activity/16';
 import Application16 from '@carbon/icons/es/application/16';
 import Dashboard16 from '@carbon/icons/es/dashboard/16';
-import Kubernetes16 from '@carbon/icons/es/kubernetes/16';
 import HybridNetworking16 from '@carbon/icons/es/hybrid-networking/16';
 import { ManageCapabilityService, ManageFeature } from '../core/manage-capability.service';
 import { K8sService } from '../features/kubernetes/core/k8s.service';
@@ -18,6 +17,7 @@ import { NAV } from '../features/kubernetes/nav';
 import { ClusterContextService } from '../features/kubernetes/core/cluster-context.service';
 import { LinuxHostContextService, LINUX_HOST_SECTIONS } from '../core/linux-host-context.service';
 import { ManagedTargetSelector } from '../os/managed-target-selector';
+import { MANAGEMENT_CARBON_ICONS, LINUX_GROUP_ICON_NAMES, LINUX_SECTION_ICON_NAMES, KUBERNETES_GROUP_ICON_NAMES, KUBERNETES_RESOURCE_ICON_NAMES } from '../os/management-carbon-icons';
 
 interface AdminItem {
   label: string;
@@ -29,6 +29,7 @@ interface AdminItem {
   /** 같은 기능을 공유하는 하위 항목은 상태 배지를 첫 항목에만 표시한다. */
   quietBadge?: boolean;
   hostSection?: string;
+  icon?: any;
 }
 
 interface AdminDirectItem extends AdminItem {
@@ -60,13 +61,13 @@ interface AdminGroup {
       >
         <div class="cm-brand"><strong>{{ navigationTitle() }}</strong></div>
         @if (managementArea() === 'kubernetes') {
-          <os-managed-target-selector controlId="managed-cluster" label="관리 클러스터"
+          <os-managed-target-selector controlId="managed-cluster" label="관리 클러스터" [icon]="managementIcons.kubernetes"
             [value]="clusters.selected()" [options]="clusterOptions()" [error]="clusters.error()"
             [countLabel]="clusters.clusters().length + '개 클러스터'" detail="독립된 클러스터의 상태와 관리 기능"
             (choose)="clusters.select($event)" (retry)="clusters.load()" />
         }
         @if (managementArea() === 'linux-hosts') {
-          <os-managed-target-selector controlId="managed-linux-host" label="관리 호스트" symbol="▤"
+          <os-managed-target-selector controlId="managed-linux-host" label="관리 호스트" [icon]="managementIcons['bare-metal-server']"
             [value]="hosts.selected()" [options]="hostOptions()" [loading]="hosts.loading()" [error]="hosts.error()"
             [countLabel]="hosts.hosts().length + (hosts.truncated() ? '대 · 일부 목록' : '대 호스트')"
             [detail]="selectedHostDescription()" (choose)="hosts.select($event)" (retry)="hosts.load()" />
@@ -110,7 +111,7 @@ interface AdminGroup {
             <os-cicon clrVerticalNavIcon [icon]="group.icon" [size]="16" />
             {{ group.label }}
             <clr-vertical-nav-group-children>
-              @for (item of group.items; track item.route) {
+              @for (item of group.items; track item.hostSection || item.route) {
                 @if (item.requiresApiGroup && !availableK8sGroups().has(item.requiresApiGroup)) {
                   <!-- Hide resources whose API group is absent from this cluster. -->
                 } @else {
@@ -137,6 +138,7 @@ interface AdminGroup {
                           fragment: 'ignored',
                         }"
                       >
+                        @if (item.icon) { <os-cicon clrVerticalNavIcon [icon]="item.icon" [size]="16" /> }
                         {{ item.label }}
                         @if (item.feature && !item.quietBadge && capabilities.state(item.feature).phase !== 'available') {
                           <span class="cm-capability-badge">{{
@@ -250,6 +252,7 @@ export class AdminLayout {
   private readonly destroyRef = inject(DestroyRef);
   private readonly k8s = inject(K8sService);
   readonly capabilities = inject(ManageCapabilityService);
+  readonly managementIcons = MANAGEMENT_CARBON_ICONS;
   readonly availableK8sGroups = signal<ReadonlySet<string>>(new Set());
   readonly managementArea = signal<'console' | 'kubernetes' | 'linux-hosts'>(this.areaFromRoute());
   readonly clusters = inject(ClusterContextService);
@@ -266,14 +269,14 @@ export class AdminLayout {
   readonly expandedGroups = signal<ReadonlySet<string>>(new Set());
   readonly expandedResourceSections = signal<ReadonlySet<string>>(new Set());
   readonly directItems = computed<readonly AdminDirectItem[]>(() => this.managementArea() === 'kubernetes'
-    ? [{ label: '개요', route: '/cc/kubernetes', icon: Dashboard16 }]
-    : this.managementArea() === 'linux-hosts' ? [{ label: '호스트 개요', route: '/cc/hosts', icon: Dashboard16, hostSection: 'overview' }] : this.consoleDirectItems);
+    ? [{ label: '개요', route: '/cc/kubernetes', icon: MANAGEMENT_CARBON_ICONS.dashboard }]
+    : this.managementArea() === 'linux-hosts' ? [{ label: '호스트 개요', route: '/cc/hosts', icon: MANAGEMENT_CARBON_ICONS.dashboard, hostSection: 'overview' }] : this.consoleDirectItems);
   readonly groups = computed<readonly AdminGroup[]>(() => this.managementArea() === 'kubernetes'
     ? this.kubernetesGroups
     : this.managementArea() === 'linux-hosts' ? this.linuxGroups : this.consoleGroups);
   private readonly linuxGroups: readonly AdminGroup[] = LINUX_HOST_SECTIONS.slice(1).map((g, index) => ({
-    id: 'linux-' + index, label: g.label, icon: Activity16,
-    items: g.items.map(item => ({ label: item.label, route: '/cc/hosts', hostSection: item.id })),
+    id: 'linux-' + index, label: g.label, icon: MANAGEMENT_CARBON_ICONS[LINUX_GROUP_ICON_NAMES[g.label]],
+    items: g.items.map(item => ({ label: item.label, route: '/cc/hosts', hostSection: item.id, icon: MANAGEMENT_CARBON_ICONS[LINUX_SECTION_ICON_NAMES[item.id]] })),
   }));
   hostQuery(section: string) { return { host: this.hosts.selected() || null, section: section === 'overview' ? null : section }; }
   private readonly consoleDirectItems: readonly AdminDirectItem[] = [
@@ -342,10 +345,11 @@ export class AdminLayout {
   private readonly kubernetesGroups: readonly AdminGroup[] = NAV.map((group, index) => ({
     id: `kubernetes-${index}`,
     label: group.group,
-    icon: Kubernetes16,
+    icon: MANAGEMENT_CARBON_ICONS[KUBERNETES_GROUP_ICON_NAMES[group.group]],
     items: group.items.map((item) => ({
       label: item.label,
       route: `/cc/kubernetes/${item.id}`,
+      icon: MANAGEMENT_CARBON_ICONS[KUBERNETES_RESOURCE_ICON_NAMES[item.id]],
       ...(item.requires ? { requiresApiGroup: item.requires } : {}),
     })),
   }));

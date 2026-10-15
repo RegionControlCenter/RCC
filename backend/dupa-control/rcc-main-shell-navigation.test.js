@@ -111,7 +111,7 @@ test('operator-facing navigation labels use one language and hide implementation
   for (const label of ['개발 도구', '콘솔 및 접근', '플랫폼 제어', '운영 및 증거']) {
     assert.ok(admin.includes(label), `${label} admin group is required`);
   }
-  assert.match(admin, /\{ label: '개요', route: '\/cc\/kubernetes', icon: Dashboard16 \}/);
+  assert.match(admin, /\{ label: '개요', route: '\/cc\/kubernetes', icon: MANAGEMENT_CARBON_ICONS.dashboard \}/);
   assert.doesNotMatch(kubernetes, /Kubernetes 보조 메뉴/);
   for (const label of ['워크로드', '네트워크', '구성 및 스토리지', '클러스터', '접근 제어']) {
     assert.ok(kubernetesNav.includes(`group: '${label}'`), `${label} Kubernetes group is required`);

@@ -1,16 +1,18 @@
 import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { CarbonIcon } from './carbon-icon';
 
 export interface ManagedTargetOption { id: string; label: string; detail?: string }
 
 /** One keyboard-native target control, in the secondary navigation only. */
 @Component({
   selector: 'os-managed-target-selector',
+  imports: [CarbonIcon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="target-picker" aria-label="관리 대상 선택">
       <div class="target-kicker"><label [for]="controlId()">{{ label() }}</label><span>{{ countLabel() }}</span></div>
       <div class="target-input">
-        <span class="target-symbol" aria-hidden="true">{{ symbol() }}</span>
+        <os-cicon class="target-symbol" [icon]="icon()" [size]="16" aria-hidden="true" />
         <select [id]="controlId()" [value]="value()" [disabled]="loading() && !options().length"
                 [attr.aria-describedby]="controlId() + '-status'" (change)="choose.emit($any($event.target).value)">
           @if (!options().some(isSelected)) { <option [value]="value()">{{ loading() ? '목록 확인 중…' : value() || '대상을 선택하세요' }}</option> }
@@ -48,7 +50,7 @@ export class ManagedTargetSelector {
   readonly error = input('');
   readonly countLabel = input('');
   readonly detail = input('');
-  readonly symbol = input('◈');
+  readonly icon = input.required<any>();
   readonly choose = output<string>();
   readonly retry = output<void>();
   readonly isSelected = (option: ManagedTargetOption) => option.id === this.value();

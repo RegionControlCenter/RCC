@@ -1,0 +1,337 @@
+{
+  "catalog": "https://icons.opl.io.kr/?source=carbon",
+  "upstreamCommit": "9b2aa77ea977ac028fa626169bacedfdda71a2c8",
+  "license": "Apache-2.0",
+  "icons": {
+    "application": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-application",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/application.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/application.svg",
+      "sha256": "6f81456b9848598165a3af01155d31710d4781063a45c3135f7ea0d8c8629eb2"
+    },
+    "arrows-horizontal": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-arrows-horizontal",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/arrows-horizontal.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/arrows-horizontal.svg",
+      "sha256": "1f786e885f9fb1797edcb16d3ebbfbe1496e2be28b388bc9bae70ea80429243f"
+    },
+    "arrows-vertical": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-arrows-vertical",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/arrows-vertical.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/arrows-vertical.svg",
+      "sha256": "6e312a668170ae18d122079cf29945b4cfaf73fcec7166198b17c14c1ffb5925"
+    },
+    "assembly-cluster": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-assembly-cluster",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/assembly-cluster.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/assembly-cluster.svg",
+      "sha256": "5d35b23165562d4b101615a8eb534c5fa9a377b4529b34ed5d027eb9c7fdd61f"
+    },
+    "bare-metal-server": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-bare-metal-server",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/bare-metal-server.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/bare-metal-server.svg",
+      "sha256": "52aad312659f8e41bec5c4ba145166e7255c81376267294780cb848e6cb684f2"
+    },
+    "block-storage": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-block-storage",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/block-storage.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/block-storage.svg",
+      "sha256": "bb2a0aafcdec25fbdcb15aa565aabe89f281e6936391b4638f12fba6e1159cda"
+    },
+    "chart-combo": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-chart-combo",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/chart-combo.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/chart-combo.svg",
+      "sha256": "23e9f552690ea0e8696e3acebaf21138e6632f173c2f259ee6f789b383ff1e33"
+    },
+    "chart-line": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-chart-line",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/chart-line.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/chart-line.svg",
+      "sha256": "95f82945b74f446764b17b4d1395e9a338647385c7e9d05b7e97898f74cb26b9"
+    },
+    "connect": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-connect",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/connect.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/connect.svg",
+      "sha256": "35d62ba66524815166c4ce06a42bb2cb3843d5ee56a730d1357679fbe6036139"
+    },
+    "connection": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-connection",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/connection.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/connection.svg",
+      "sha256": "e504c018af2dbdbe9ce3c1917238a1e37e22d6c813aecb693d8f8671ea1a90ee"
+    },
+    "connection-receive": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-connection-receive",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/connection-receive.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/connection-receive.svg",
+      "sha256": "70bcc6f6a9f32197c7257a4f28414376ed269cf9853c6d10bb39abd4d7f0ddb4"
+    },
+    "container-runtime": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-container-runtime",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/container-runtime.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/container-runtime.svg",
+      "sha256": "a29cd4789056ede50a38a211efb2974d28d4e7ae8b183b05b386ba73910da55a"
+    },
+    "container-software": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-container-software",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/container-software.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/container-software.svg",
+      "sha256": "336dda756337295130f77477f2b8f1dc868a3a125de2ea4e18f54d130bbfb373"
+    },
+    "dashboard": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-dashboard",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/dashboard.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/dashboard.svg",
+      "sha256": "4472b9c9aa661f6a0f4525611ba3a05c0067bd8c108a24bcb1e1fa27a52483ac"
+    },
+    "data-base": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-data-base",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/data-base.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/data-base.svg",
+      "sha256": "579c1ec1aa4ab7ee1d2813252addc45c8ffe8938ccf93e42cb96fe51ffc14d67"
+    },
+    "data-definition": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-data-definition",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/data-definition.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/data-definition.svg",
+      "sha256": "76204cafde92870a69531f8c38673e9e1e0a540eb0ced0eeee45c95dcf37e167"
+    },
+    "data-share": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-data-share",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/data-share.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/data-share.svg",
+      "sha256": "f463fe715fe8793330e6859097ef9d9264659d676c72d2ec5bbb3afb8c86ecae"
+    },
+    "datastore": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-datastore",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/datastore.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/datastore.svg",
+      "sha256": "a4d480d7f4889d4f19aae700ddf41e217fb47e303cfbc160eb70a600bd547b4e"
+    },
+    "deploy": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-deploy",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/deploy.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/deploy.svg",
+      "sha256": "500594804dd4d85b9d1556849dd139e18dd6e98ea01b85eb08224139ecd0103a"
+    },
+    "deployment-pattern": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-deployment-pattern",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/deployment-pattern.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/deployment-pattern.svg",
+      "sha256": "5f3c4139760872d9ec0c8201a71ce57e13a6a8db42b945cd82acb725593b2423"
+    },
+    "document": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-document",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/document.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/document.svg",
+      "sha256": "15339a06f6593c495042659b80b1d9ed2f49b9712ecdf3a35cdcd668a9a81e8d"
+    },
+    "document-configuration": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-document-configuration",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/document-configuration.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/document-configuration.svg",
+      "sha256": "59788eda6e071071191d48ef0b934c00a7af980dd961514a40bf91e31ddbad05"
+    },
+    "download": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-download",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/download.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/download.svg",
+      "sha256": "2b995965a3237bde3b9e1cd839cb1c268027a00410d96346f805df6a847b8f16"
+    },
+    "execution-history": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-execution-history",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/execution-history.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/execution-history.svg",
+      "sha256": "194c9fb12d51dcb7e0c30a5fc370f892b51e969eed4c3b9493fec6b8b8147c2c"
+    },
+    "flag": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-flag",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/flag.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/flag.svg",
+      "sha256": "72731d97d7751c30711b6982ef6200cfd872c5aec9230db44f9ec4d677ca22d6"
+    },
+    "gateway": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-gateway",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/gateway.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/gateway.svg",
+      "sha256": "bacd1f43e92088393ba50f71cb5464f63da1f2932896f4fc4c7bf49ec10dd011"
+    },
+    "gateway-user-access": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-gateway-user-access",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/gateway-user-access.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/gateway-user-access.svg",
+      "sha256": "5a7e27475a4d100b07cdd5bbe95c82b4a9e9ea958fb3ddf3100b4547a58ffc44"
+    },
+    "group-security": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-group-security",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/group-security.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/group-security.svg",
+      "sha256": "052d42cb1bb43c74d37200c3bb60303c805df405397be97e579f3badbf684865"
+    },
+    "history": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-history",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/history.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/history.svg",
+      "sha256": "1f713561a95bf228b14451bbc26343088d276ef7158bdf212a279bcaf987fa35"
+    },
+    "iso-outline": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-iso-outline",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/iso-outline.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/iso-outline.svg",
+      "sha256": "c886b8e51c8517c44f87ecb824eedc7a1201c7f6f1ab1e0234d73a979cdde968"
+    },
+    "kubernetes": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-kubernetes",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/kubernetes.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/kubernetes.svg",
+      "sha256": "72d5f9206d16450f82b92e392431f68ac72918c725e1b6fcb8e54f2eeae62d4e"
+    },
+    "kubernetes-pod": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-kubernetes-pod",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/kubernetes-pod.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/kubernetes-pod.svg",
+      "sha256": "c3d88a5b20207fac3ff72f9dd76bca20f065b15c0b64d1a4afbc3541d54a54e7"
+    },
+    "kubernetes-worker-node": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-kubernetes-worker-node",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/kubernetes-worker-node.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/kubernetes-worker-node.svg",
+      "sha256": "e011dbfc244fa62740d6453d015dced82f372dae25bf35220ad415b9838d26d8"
+    },
+    "license": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-license",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/license.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/license.svg",
+      "sha256": "69656b34d0817761ea5ab42b1e87e1021cc9e37a2e178584ba196fd644940d5d"
+    },
+    "linux-namespace": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-linux-namespace",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/linux-namespace.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/linux-namespace.svg",
+      "sha256": "31e63f12ca132c176f9858eeab083a39dc60a429825a04c71c6d921654a9b05a"
+    },
+    "manage-protection": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-manage-protection",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/manage-protection.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/manage-protection.svg",
+      "sha256": "8ff6ecdb0e217c4eb7d1d77445ae78414b0bdee07a7307321a45c4079c2d64d3"
+    },
+    "meter": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-meter",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/meter.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/meter.svg",
+      "sha256": "8a443bb8249bb132cddc77f6531104a2a62f751f344c6681ec97e04db3a4fdb4"
+    },
+    "network-3": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-network-3",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/network-3.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/network-3.svg",
+      "sha256": "ac7375c9237cdd34c40fa6b5a746e1ed180192594f3f139c1d2baa6904c09577"
+    },
+    "network-interface": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-network-interface",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/network-interface.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/network-interface.svg",
+      "sha256": "23846c2052f45ff0916a69be0d618c2dc856170b596fff434c9132c01d45eb9a"
+    },
+    "notification": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-notification",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/notification.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/notification.svg",
+      "sha256": "272496609b330f84fe1be8c3d2efc761a1402cd6d3a0f677ec7f66d6830d6424"
+    },
+    "policy": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-policy",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/policy.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/policy.svg",
+      "sha256": "fcca614cc969ccb792eadc494be780490b7ca759671db86c373c0cc54da91342"
+    },
+    "replicate": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-replicate",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/replicate.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/replicate.svg",
+      "sha256": "79662ec8e7b60d05609ef99f04845e21a36763a912626e4f01debe20f2e93f7d"
+    },
+    "restart": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-restart",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/restart.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/restart.svg",
+      "sha256": "b9430a26820f0839b80c380ad962e145787ce651babe0195cfc27274ea3b60f6"
+    },
+    "security": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-security",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/security.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/security.svg",
+      "sha256": "5a8bcca54c1800172166d085eb2697229060c64cd23e1c778413e291598962f3"
+    },
+    "security-services": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-security-services",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/security-services.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/security-services.svg",
+      "sha256": "dceb274aac9a7eb649775301569e628f4981e80770b227cf26f98a56458bf127"
+    },
+    "settings-adjust": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-settings-adjust",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/settings-adjust.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/settings-adjust.svg",
+      "sha256": "cd123aecde6b8b523a6571f1771557b3551ba137c7db780f9a477e450e3fab91"
+    },
+    "storage-pool": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-storage-pool",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/storage-pool.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/storage-pool.svg",
+      "sha256": "b7808b247c4508030aa04d1a3e4ca7cdd51c8ecce15f0951705690f93141da85"
+    },
+    "storage-request": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-storage-request",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/storage-request.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/storage-request.svg",
+      "sha256": "931915ad6aad1f1e07dadd868bd473f8a6695a1e14a2fd9e7c57a541686f4faa"
+    },
+    "task": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-task",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/task.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/task.svg",
+      "sha256": "db645cc2a2ac9b7bf469ff3a388278d864fe83ea735ee7d1022ca0b6083c25a0"
+    },
+    "task-complete": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-task-complete",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/task-complete.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/task-complete.svg",
+      "sha256": "4d5adaa6317b5dd60af714f531fb8281d8d029be092e7f7422e1e55a26958d70"
+    },
+    "time": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-time",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/time.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/time.svg",
+      "sha256": "bb29c2f0d3f68c550684da4840799eab35a26d01b116a317c082f87f45779317"
+    },
+    "tools": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-tools",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/tools.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/tools.svg",
+      "sha256": "cccd835074d361594da1123b4ad3f807799f4a0e444f218f6ecc0a6a6455743c"
+    },
+    "user-access": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-user-access",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/user-access.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/user-access.svg",
+      "sha256": "ce8a841633433e485923e3c862bfe604cd61d596f10eff27f145e42ed38853f1"
+    },
+    "user-identification": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-user-identification",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/user-identification.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/user-identification.svg",
+      "sha256": "4f5fc874ef096fa2eaa7800f43794d3b38bb252e8484ee89e68569dca5a2e811"
+    },
+    "user-role": {
+      "catalogUrl": "https://icons.opl.io.kr/icon/carbon-user-role",
+      "cdnUrl": "https://cdn.statically.io/gh/openplatform-labs/icons@main/icons/carbon/user-role.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/openplatform-labs/icons/9b2aa77ea977ac028fa626169bacedfdda71a2c8/icons/carbon/user-role.svg",
+      "sha256": "04455feb925ef7cf614560e7eece55dc695302f3b181e9b29ec5157bb52fe52a"
+    }
+  }
+}

@@ -695,8 +695,8 @@ function styleText() {
     ${ELEMENT_TAG} .os-host-chart-empty { min-height:130px; display:flex; align-items:center; justify-content:center; border:1px dashed var(--os-hairline,#d7dfeb); border-radius:6px; padding:24px; color:var(--os-ink-subtle,#64748b); font-size:13px; text-align:center; background:var(--os-overview-bg,#f7f9fc); }
     ${ELEMENT_TAG} .os-host-capacity { margin:16px 0; }
     ${ELEMENT_TAG} .os-host-capacity-label { display:flex; justify-content:space-between; gap:12px; font-size:12px; margin-bottom:7px; }
-    ${ELEMENT_TAG} .os-host-capacity-label strong { font-weight:550; }
-    ${ELEMENT_TAG} .os-host-capacity-label span { color:var(--os-ink-subtle,#64748b); font-variant-numeric:tabular-nums; }
+    ${ELEMENT_TAG} .os-host-capacity-label strong { min-width:0; overflow-wrap:anywhere; font-weight:550; }
+    ${ELEMENT_TAG} .os-host-capacity-label span { flex-shrink:0; color:var(--os-ink-subtle,#64748b); font-variant-numeric:tabular-nums; }
     ${ELEMENT_TAG} .os-host-capacity-track { height:7px; background:var(--host-track); border-radius:4px; overflow:hidden; }
     ${ELEMENT_TAG} .os-host-capacity-fill { height:100%; border-radius:4px; }
     ${ELEMENT_TAG} .os-host-capacity small { display:block; margin-top:5px; font-size:11px; color:var(--os-ink-subtle,#64748b); }

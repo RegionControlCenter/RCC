@@ -59,7 +59,7 @@
   },
   "manifest": {
     "path": "/plugins/ui-shell.manifest.json",
-    "sha256": "3be613b778ca8797182ce095d0ed2b5028af3e3353e935fa28a6fa9e62d0b5c8",
+    "sha256": "ecc5810eea48d5b84c09298ada5920ae4312c41a5a35f070bd69913bae3f2106",
     "signaturePath": "/plugins/ui-shell.manifest.json.sig"
   },
   "trust": {
