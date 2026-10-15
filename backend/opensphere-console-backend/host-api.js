@@ -391,6 +391,8 @@ function projectNetworkState(raw) {
     managed: link?.managed === true,
     connection: boundedString(link?.connection, 128),
     method: boundedString(link?.method, 32),
+    profileMtu: boundedInt(link?.profileMtu, { max: 65536 }),
+    unsupportedReason: boundedString(link?.unsupportedReason, 255),
     // Derived here, never trusted: a link cannot claim not to carry the
     // control path in order to become reconfigurable.
     carriesRcc: defaultRoute.present && boundedString(link?.name, 32) === defaultRoute.interface,
@@ -398,6 +400,7 @@ function projectNetworkState(raw) {
   })).filter((link) => link.name);
   return {
     manager: boundedString(state.manager, 32) || 'unknown',
+    configurationDigest: /^sha256:[0-9a-f]{64}$/.test(state.configurationDigest || '') ? state.configurationDigest : '',
     supported,
     unsupportedReason: boundedString(state.unsupportedReason, 255),
     links,

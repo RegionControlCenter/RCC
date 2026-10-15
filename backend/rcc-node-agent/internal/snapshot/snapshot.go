@@ -171,9 +171,8 @@ type Kernel struct {
 	CollectedAt            string   `json:"collectedAt"`
 }
 
-// Network managers this build knows about. Only NetworkManager can be driven;
-// the others are named so the console can say "unsupported" rather than
-// "unknown", which are different statements to an operator.
+// NetworkManager profiles and the networkd-rendered Netplan Ethernet subset
+// can be driven. Native networkd configuration remains inventory-only.
 const (
 	NetManagerNM        = "NetworkManager"
 	NetManagerNetworkd  = "systemd-networkd"
@@ -202,6 +201,11 @@ type NetworkLink struct {
 	Managed    bool   `json:"managed"`
 	Connection string `json:"connection"`
 	Method     string `json:"method"`
+	// ProfileMTU is the persistent setting (zero means unspecified), not the
+	// kernel's current MTU. ConfigurationDigest binds every effective Netplan
+	// source file to the reviewed request without exposing its YAML contents.
+	ProfileMTU        int    `json:"profileMtu,omitempty"`
+	UnsupportedReason string `json:"unsupportedReason,omitempty"`
 	// StaticAddresses and Gateway are the profile's own ipv4 settings, which is
 	// a different thing from the addresses currently on the link: a DHCP lease
 	// appears in Addresses and not here. The distinction matters because these
@@ -232,12 +236,13 @@ type DNSState struct {
 
 // NetworkState is the Stage 4 read-only network inventory.
 type NetworkState struct {
-	Manager           string        `json:"manager"`
-	Supported         bool          `json:"supported"`
-	UnsupportedReason string        `json:"unsupportedReason"`
-	Links             []NetworkLink `json:"links"`
-	DefaultRoute      DefaultRoute  `json:"defaultRoute"`
-	DNS               DNSState      `json:"dns"`
+	Manager             string        `json:"manager"`
+	Supported           bool          `json:"supported"`
+	UnsupportedReason   string        `json:"unsupportedReason"`
+	ConfigurationDigest string        `json:"configurationDigest,omitempty"`
+	Links               []NetworkLink `json:"links"`
+	DefaultRoute        DefaultRoute  `json:"defaultRoute"`
+	DNS                 DNSState      `json:"dns"`
 	// ManagementLink is the link the default route leaves by. It is the one
 	// interface this platform will never reconfigure, so it is reported
 	// explicitly rather than left for the console to infer.

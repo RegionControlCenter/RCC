@@ -70,6 +70,8 @@ const FS_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const PINNED_IMAGE_RE = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?(:[0-9]{1,5})?(\/[a-z0-9]([a-z0-9._-]*[a-z0-9])?){1,6}@sha256:[0-9a-f]{64}$/;
 
 const NETWORK_ADAPTER = 'NetworkManager';
+const NETPLAN_ADAPTER = 'netplan';
+const NETWORK_ADAPTERS = new Set([NETWORK_ADAPTER, NETPLAN_ADAPTER]);
 const STORAGE_ADAPTER = 'systemd-mount';
 const IMAGE_ADAPTERS = new Set(['rpm-ostree', 'bootc']);
 const SSH_PROTECTION_PROFILE = 'rcc-ssh-baseline-v1';
@@ -582,10 +584,22 @@ function normalizeNetworkConfigure(input, context) {
         || 'this host does not report a network stack this platform can reconfigure',
     };
   }
+  // The adapter is derived from the authenticated host snapshot, never from
+  // browser input. An NM-only agent must never receive a Netplan operation.
+  const adapter = String(state.manager || '');
+  if (!NETWORK_ADAPTERS.has(adapter)) {
+    throw { code: 409, msg: 'the reported network adapter is not supported' };
+  }
+  if (adapter === NETPLAN_ADAPTER && !SHA256_DIGEST_RE.test(state.configurationDigest || '')) {
+    throw { code: 409, msg: 'this netplan agent did not report a configuration digest; update the agent first' };
+  }
 
   const connection = String(input.connection ?? '');
   if (!CONNECTION_NAME_RE.test(connection)) {
-    throw { code: 400, msg: 'connection must be a NetworkManager profile name' };
+    throw { code: 400, msg: 'connection must be a supported network profile name' };
+  }
+  if (adapter === NETPLAN_ADAPTER && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(connection)) {
+    throw { code: 400, msg: 'connection must be a literal Netplan definition ID' };
   }
   refuseUnlessAgentAllows(
     agentAllowlist(snapshot, 'networkAllowlist').includes(connection),
@@ -597,7 +611,7 @@ function normalizeNetworkConfigure(input, context) {
   const link = links.find((entry) => entry.name === iface);
   if (!link) throw { code: 409, msg: `this host does not report an interface named ${iface}` };
   if (link.managed !== true) {
-    throw { code: 409, msg: `NetworkManager does not manage ${iface} on this host` };
+    throw { code: 409, msg: link.unsupportedReason || `${adapter} does not manage ${iface} on this host` };
   }
   if (link.connection && link.connection !== connection) {
     throw { code: 409, msg: `${iface} is carried by connection "${link.connection}", not "${connection}"` };
@@ -640,6 +654,9 @@ function normalizeNetworkConfigure(input, context) {
     // another, and the receipt could not be read against the request.
     throw { code: 400, msg: 'an automatic configuration must not also carry static addresses or a gateway' };
   }
+  if (adapter === NETPLAN_ADAPTER && gateway !== '') {
+    throw { code: 400, msg: 'a secondary Netplan interface must not introduce a default gateway' };
+  }
 
   const dns = boundedList(input.dns, MAX_LINK_DNS);
   for (const server of dns) {
@@ -679,7 +696,7 @@ function normalizeNetworkConfigure(input, context) {
   }
 
   return {
-    adapter: NETWORK_ADAPTER,
+    adapter,
     connection,
     interface: iface,
     method,
@@ -696,8 +713,11 @@ function normalizeNetworkConfigure(input, context) {
       method: String(link.method || ''),
       addresses: staticAddresses,
       gateway: String(link.gateway || ''),
-      mtu: Number.isInteger(link.mtu) ? link.mtu : 0,
+      mtu: adapter === NETPLAN_ADAPTER
+        ? (Number.isInteger(link.profileMtu) ? link.profileMtu : 0)
+        : (Number.isInteger(link.mtu) ? link.mtu : 0),
       defaultRouteInterface: managementLink,
+      ...(adapter === NETPLAN_ADAPTER ? { configurationDigest: state.configurationDigest } : {}),
     },
   };
 }

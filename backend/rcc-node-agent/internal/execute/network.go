@@ -68,6 +68,16 @@ type NetworkExecutor struct {
 	// ConfirmInterval is how long to wait between reachability attempts.
 	// Production leaves it zero and the declared interval is used.
 	ConfirmInterval time.Duration
+	// Netplan uses the existing private operation state directory for durable
+	// file backups. The root and binary overrides below are test seams only.
+	StateDir       string
+	NetplanRoot    string
+	NetplanPath    string
+	NetworkctlPath string
+	IPPath         string
+	// Existing protected management peers are never shadowed by a new
+	// connected route on a secondary interface.
+	ProtectedAddresses []string
 }
 
 func (e *NetworkExecutor) confirmInterval() time.Duration {
@@ -291,11 +301,15 @@ type PreparedChange struct {
 	// store by the caller and read back by RestoreFromEvidence after a crash.
 	Rollback map[string]string
 	Evidence map[string]string
+	Netplan  *netplanTransaction
 }
 
 // Preflight proves the host is in the state that was reviewed, and works out
 // how to undo the change. It writes nothing and changes nothing.
 func (e *NetworkExecutor) Preflight(ctx context.Context, args *plan.NetworkConfigureArgs) (*PreparedChange, map[string]string, error) {
+	if args.Adapter == plan.AdapterNetplan {
+		return e.preflightNetplan(ctx, args)
+	}
 	evidence := map[string]string{
 		"adapter":       plan.SupportedNetworkAdapter,
 		"connection":    args.Connection,
@@ -387,6 +401,9 @@ func (e *NetworkExecutor) Preflight(ctx context.Context, args *plan.NetworkConfi
 // Apply makes the change, proves the control center is still reachable, and
 // puts everything back if it is not.
 func (e *NetworkExecutor) Apply(ctx context.Context, prepared *PreparedChange, args *plan.NetworkConfigureArgs) (Result, map[string]string, error) {
+	if prepared != nil && prepared.Netplan != nil {
+		return e.applyNetplan(ctx, prepared, args)
+	}
 	if prepared == nil {
 		return Result{ExitCode: -1}, map[string]string{}, errors.New("no preflight result; the change was not made")
 	}
@@ -516,6 +533,9 @@ func (e *NetworkExecutor) restore(ctx context.Context, binary, connection string
 // between applying and confirming puts the network back on its next start
 // rather than leaving a host on settings nobody ever confirmed.
 func (e *NetworkExecutor) RestoreFromEvidence(ctx context.Context, evidence map[string]string) (string, error) {
+	if evidence["rollbackAdapter"] == plan.AdapterNetplan {
+		return e.restoreNetplanEvidence(ctx, evidence)
+	}
 	connection := evidence["rollbackConnection"]
 	if connection == "" {
 		return "", errors.New("no rollback record was written, so nothing can be restored")

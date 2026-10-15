@@ -1350,6 +1350,7 @@ function createElementClass(ctx) {
       form.appendChild(el('h4', null, 'Reconfigure a network interface'));
 
       const state = host.networkState || {};
+      const netplan = state.manager === 'netplan';
       const granted = Array.isArray(host?.snapshot?.operations?.networkAllowlist)
         ? host.snapshot.operations.networkAllowlist : [];
       // Both sides must permit the profile: the host's own allowlist, and the
@@ -1358,15 +1359,16 @@ function createElementClass(ctx) {
         && link.connection && granted.includes(link.connection));
 
       if (!gate.allowed || candidates.length === 0) {
-        form.appendChild(el('p', 'os-host-empty', gate.allowed
+        form.appendChild(el('p', 'os-host-empty', gate.allowed && !netplan
           ? 'No interface on this host is both allowlisted by its agent and safe to reconfigure. '
             + 'The interface carrying the default route to this control center is never offered.'
-          : `Network changes are unavailable on this host: ${gate.reason}`));
+          : this._networkChangeReason(host, gate.reason)));
         return form;
       }
 
       form.appendChild(el('p', 'os-host-empty',
-        'Changes one NetworkManager profile. The agent proves this control center is still reachable '
+        (netplan ? 'Changes one netplan/networkd Ethernet definition. The existing source is backed up and validated before the secondary interface is reconfigured. No default gateway is introduced. '
+          : 'Changes one NetworkManager profile. ') + 'The agent proves this control center is still reachable '
         + 'afterwards and puts the previous settings back if it is not — including after a crash, '
         + 'because the undo record is written before the change. ' + this._windowNote(host)));
       form.appendChild(this._secondPersonNotice());
@@ -1380,6 +1382,7 @@ function createElementClass(ctx) {
       ], 'manual');
       const addresses = input('text', '', { placeholder: '10.20.0.5/24', maxlength: '64' });
       const gateway = input('text', '', { placeholder: '10.20.0.1', maxlength: '32' });
+      if (netplan) gateway.disabled = true;
       const dns = input('text', '', { placeholder: '10.20.0.1', maxlength: '32' });
       const mtu = input('number', '0', { min: '0', max: '9216', step: '1' });
       const rollback = input('number', '120', { min: '30', max: '600', step: '10' });
@@ -1388,7 +1391,9 @@ function createElementClass(ctx) {
       form.appendChild(field('Interface', target, 'Only allowlisted, managed links that do not carry the control path.'));
       form.appendChild(field('Method', method, 'A manual configuration needs at least one address.'));
       form.appendChild(field('Address (CIDR)', addresses, 'One IPv4 address with a prefix length, for example 10.20.0.5/24.'));
-      form.appendChild(field('Gateway', gateway, 'Optional. Leave empty to keep the interface off-route.'));
+      form.appendChild(field('Gateway', gateway, netplan
+        ? 'Netplan secondary links never introduce a default gateway. This field stays empty.'
+        : 'Optional. Leave empty to keep the interface off-route.'));
       form.appendChild(field('DNS server', dns, 'Optional. One IPv4 address.'));
       form.appendChild(field('MTU', mtu, '0 leaves the MTU unchanged. Otherwise 1280 to 9216.'));
       form.appendChild(field('Automatic rollback after', rollback,
@@ -1480,6 +1485,19 @@ function createElementClass(ctx) {
       form.appendChild(actions);
       form.addEventListener('submit', (event) => event.preventDefault());
       return form;
+    }
+
+    _networkChangeReason(host, reason) {
+      const state = host.networkState || {};
+      if (state.manager !== 'netplan') return `Network changes are unavailable on this host: ${reason}`;
+      if (state.supported && !(state.links || []).some(link => link.managed && link.connection && !link.carriesRcc)
+          && (state.links || []).some(link => link.carriesRcc)) {
+        return '네트워크 설정 방식은 지원합니다. 현재 관리 접속 경로 외에 변경 가능한 보조 인터페이스가 없어 조회 전용으로 유지합니다. 관리 접속 인터페이스는 변경하지 않습니다.';
+      }
+      if (state.supported && host?.snapshot?.operations?.networkEnabled !== true) {
+        return '네트워크 설정 방식은 지원합니다. 현재 이 호스트에는 변경 실행 권한이 부여되지 않아 조회 전용으로 유지합니다.';
+      }
+      return `네트워크 변경을 사용할 수 없습니다: ${reason || '지원 상태 또는 변경 권한을 확인하십시오.'}`;
     }
 
     renderStorageForms(host) {
@@ -3215,6 +3233,7 @@ function createElementClass(ctx) {
         const route = state.defaultRoute || {};
         container.appendChild(definitionList([
           ['Network manager', text(state.manager)],
+          ['설정 방식 지원', state.supported ? '지원됨' : '미지원 · 조회 전용'],
           ['Default route', route.present
             ? `via ${text(route.gateway, 'unknown')} on ${text(route.interface, 'unknown')}`
             : 'none reported'],
@@ -3237,8 +3256,9 @@ function createElementClass(ctx) {
             (link.addresses || []).join(', ') || '—',
             text(link.method, link.managed ? 'unknown' : 'unmanaged'),
             text(link.connection),
-            link.carriesRcc ? 'no — carries the control path'
-              : (link.managed ? (link.connection ? 'yes' : 'no — no profile') : 'no — unmanaged'),
+            link.carriesRcc ? '관리 접속 경로 · 변경 금지'
+              : (link.managed ? (link.connection ? '지원됨 · 승인·호스트 권한 필요' : '정의 없음')
+                : (link.unsupportedReason || '관리 대상 정의 없음')),
           ]),
           'No links were reported.',
         ));

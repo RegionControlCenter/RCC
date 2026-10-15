@@ -2835,7 +2835,38 @@ test('the network tab names the management interface as never changeable', async
   // Both links are listed, and the one carrying the control path says so.
   assert.match(text, /eth0/);
   assert.match(text, /eth1/);
-  assert.match(text, /carries the control path/);
+  assert.match(text, /관리 접속 경로 · 변경 금지/);
+});
+
+test('netplan support is distinct from authority and a protected management-only host', async () => {
+  const node = await stage4Section('network', {
+    networkState: {
+      supported: true, manager: 'netplan', configurationDigest: `sha256:${'a'.repeat(64)}`,
+      links: [{ name: 'ens3', managed: true, connection: 'ens3', method: 'auto', carriesRcc: true, addresses: ['192.0.2.10/24'] }],
+      defaultRoute: { present: true, interface: 'ens3', gateway: '192.0.2.1' }, dns: { servers: [], search: [] },
+    },
+  });
+  assert.match(node.textContent, /설정 방식 지원지원됨/);
+  assert.match(node.textContent, /변경 가능한 보조 인터페이스가 없어 조회 전용/);
+  assert.doesNotMatch(node.textContent, /NetworkManager only|reported read-only|미지원 · 조회 전용/);
+});
+
+test('netplan secondary form uses the existing reviewed workflow without a gateway field', async () => {
+  const node = await stage4Section('network', {
+    networkState: {
+      supported: true, manager: 'netplan', configurationDigest: `sha256:${'a'.repeat(64)}`,
+      links: [
+        { name: 'eth0', managed: true, connection: 'primary', carriesRcc: true },
+        { name: 'eth1', managed: true, connection: 'lab-data', method: 'manual', carriesRcc: false, staticAddresses: ['192.0.2.10/24'], mtu: 1500 },
+      ], defaultRoute: { present: true, interface: 'eth0' }, dns: { servers: [], search: [] },
+    },
+  });
+  assert.match(node.textContent, /netplan\/networkd Ethernet definition/);
+  assert.match(node.textContent, /No default gateway is introduced/);
+  const form = node.querySelectorAll('form').find(f => /Reconfigure a network interface/.test(f.textContent));
+  const gateway = form.querySelectorAll('input').find(e => e.getAttribute('placeholder') === '10.20.0.1');
+  assert.equal(gateway.disabled, true);
+  assert.match(form.textContent, /Request network change/);
 });
 
 test('an unsupported network stack is read-only, not blank', async () => {

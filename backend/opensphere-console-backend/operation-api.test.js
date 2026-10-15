@@ -1923,6 +1923,45 @@ async function requestStage4(operation, parameters, fixtures = {}, options = {})
   return { res, writes };
 }
 
+test('netplan adapter and complete configuration digest come only from the host report', async () => {
+  const snapshot = structuredClone(STAGE4_SNAPSHOT);
+  snapshot.networkState.manager = 'netplan';
+  snapshot.networkState.configurationDigest = `sha256:${'a'.repeat(64)}`;
+  snapshot.networkState.links[1].profileMtu = 0;
+  const { res, writes } = await requestStage4('network.configure', {
+    connection: 'lab-data', interface: 'eth1', method: 'manual', addresses: ['192.0.2.10/24'],
+    adapter: 'NetworkManager', preState: { configurationDigest: `sha256:${'b'.repeat(64)}` },
+  }, { snapshot });
+  assert.equal(res.statusCode, 201, JSON.stringify(res.body));
+  const row = writes.find(w => w.resource === 'host_operation' && w.method === 'POST').body[0];
+  assert.equal(row.adapter, 'netplan');
+  assert.equal(row.parameters.adapter, 'netplan');
+  assert.equal(row.parameters.preState.configurationDigest, snapshot.networkState.configurationDigest);
+  assert.equal(row.parameters.preState.mtu, 0, 'persistent MTU, not live link MTU, is reviewed');
+  const moved = structuredClone(row.parameters);
+  moved.preState.configurationDigest = `sha256:${'c'.repeat(64)}`;
+  assert.notEqual(contentDigest('network.configure', row.parameters), contentDigest('network.configure', moved));
+});
+
+test('netplan cannot acquire a default gateway, target the control path or omit its source digest', async () => {
+  const base = structuredClone(STAGE4_SNAPSHOT);
+  base.networkState.manager = 'netplan';
+  base.networkState.configurationDigest = `sha256:${'a'.repeat(64)}`;
+  for (const [parameters, mutate, status] of [
+    [{ method: 'manual', addresses: ['192.0.2.10/24'], gateway: '192.0.2.1' }, () => {}, 400],
+    [{ connection: 'primary', interface: 'eth0' }, () => {}, 409],
+    [{}, s => { delete s.networkState.configurationDigest; }, 409],
+    [{}, s => { s.networkState.manager = 'unrecognized'; }, 409],
+  ]) {
+    const snapshot = structuredClone(base); mutate(snapshot);
+    const { res, writes } = await requestStage4('network.configure', {
+      connection: 'lab-data', interface: 'eth1', method: 'auto', ...parameters,
+    }, { snapshot });
+    assert.equal(res.statusCode, status, JSON.stringify(res.body));
+    assert.equal(writes.some(w => w.resource === 'host_operation' && w.method === 'POST'), false);
+  }
+});
+
 test('a Stage 4 operation on a host that never reported is refused, not guessed', async () => {
   // The pre-state comes from the host's own report. A host that has not
   // reported one cannot have a reviewable request built for it.

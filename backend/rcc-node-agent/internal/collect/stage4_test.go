@@ -3,14 +3,41 @@ package collect
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"opensphere.io/rcc/node-agent/internal/netplan"
 	"opensphere.io/rcc/node-agent/internal/snapshot"
 )
 
 // ── network parsing ─────────────────────────────────────────────────────────
+
+func TestNetplanInventorySeparatesPersistentStaticAndLiveDHCPAddresses(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "etc/netplan"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	value := []byte("network:\n  version: 2\n  ethernets:\n    enp0s6:\n      dhcp4: true\n      mtu: 9000\n")
+	if err := os.WriteFile(filepath.Join(root, "etc/netplan/50-cloud-init.yaml"), value, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := netplan.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := snapshot.NetworkState{Links: []snapshot.NetworkLink{{Name: "enp0s6", MTU: 9000, Addresses: []string{"10.0.0.182/24"}}}, DefaultRoute: snapshot.DefaultRoute{Present: true, Interface: "enp0s6"}}
+	annotateFromNetplan(&state, cfg)
+	link := state.Links[0]
+	if !link.Managed || !link.CarriesRCC || link.Method != "auto" || len(link.StaticAddresses) != 0 || link.Connection != "enp0s6" || state.ConfigurationDigest != cfg.Digest {
+		t.Fatalf("wrong Netplan inventory: %+v", state)
+	}
+	if link.ProfileMTU != 9000 || state.ManagementLink != "enp0s6" {
+		t.Fatal("persistent MTU and protected control path must be explicit")
+	}
+}
 
 const ipAddrJSON = `[
  {"ifindex":1,"ifname":"lo","mtu":65536,"operstate":"UNKNOWN","link_type":"loopback",

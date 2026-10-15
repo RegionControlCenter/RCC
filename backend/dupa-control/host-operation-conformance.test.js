@@ -252,6 +252,19 @@ test('every plan the backend emits parses in the Go agent', { skip: !goAvailable
       }),
     };
 
+    const netplanSnapshot = structuredClone(STAGE4_SNAPSHOT);
+    netplanSnapshot.networkState.manager = 'netplan';
+    netplanSnapshot.networkState.configurationDigest = `sha256:${'d'.repeat(64)}`;
+    netplanSnapshot.networkState.links[0].profileMtu = 0;
+    const netplanParameters = normalizeParameters('network.configure', {
+      connection: 'lab-data', interface: 'eth1', method: 'manual', addresses: ['192.0.2.10/24'],
+      dns: ['192.0.2.53'], mtu: 1400, rollbackSeconds: 120,
+    }, { snapshot: netplanSnapshot });
+    plans['network.configure (netplan)'] = {
+      ...base, operation: 'network.configure', parameters: netplanParameters,
+      content_digest: contentDigest('network.configure', netplanParameters),
+    };
+
     // The same three operations under a maintenance policy. A governed plan
     // hashes differently, so this proves both sides agree on that too.
     const governed = {
@@ -262,6 +275,7 @@ test('every plan the backend emits parses in the Go agent', { skip: !goAvailable
     };
     for (const name of [
       'package.refresh', 'package.update', 'kernel.update', 'ssh.protection.enable',
+      'network.configure (netplan)',
     ]) {
       const row = { ...plans[name], ...governed };
       plans[`${name} (governed)`] = {

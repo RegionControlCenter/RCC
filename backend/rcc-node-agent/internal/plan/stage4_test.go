@@ -66,7 +66,7 @@ func TestNetworkRefusesEverythingAnInjectionNeeds(t *testing.T) {
 		"a gateway that is a hostname":         func(a *NetworkConfigureArgs) { a.Gateway = "gateway.internal" },
 		"a DNS entry with a port":              func(a *NetworkConfigureArgs) { a.DNS = []string{"10.0.0.1:53"} },
 		"a search domain with a slash":         func(a *NetworkConfigureArgs) { a.SearchDomains = []string{"lab/internal"} },
-		"an unsupported adapter":               func(a *NetworkConfigureArgs) { a.Adapter = "netplan" },
+		"an unsupported adapter":               func(a *NetworkConfigureArgs) { a.Adapter = "unknown-backend" },
 		"an empty adapter":                     func(a *NetworkConfigureArgs) { a.Adapter = "" },
 	}
 	for name, mutate := range cases {

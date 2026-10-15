@@ -1165,6 +1165,27 @@ test('ingestion refuses to let an unsupported subsystem look actionable', () => 
   assert.equal(stored.operations.osImageEnabled, false);
 });
 
+test('netplan ingestion retains only the opaque reviewed digest and bounded profile metadata', () => {
+  const payload = {
+    schemaVersion: 'rcc.host.snapshot/v1', controlCenterId: 'cc2', hostId: 'node-a', agentVersion: '0.5.1',
+    collectedAt: new Date(NOW_MS).toISOString(), identity: {}, resources: {}, filesystems: [], network: [], systemd: {}, degraded: [],
+    networkState: {
+      supported: true, manager: 'netplan', configurationDigest: `sha256:${'a'.repeat(64)}`,
+      yaml: 'must-not-leave-the-host',
+      links: [{ name: 'eth0', managed: true, profileMtu: 9000, sourceYaml: 'must-not-be-projected', unsupportedReason: '' }],
+      defaultRoute: { present: true, interface: 'eth0' },
+    },
+  };
+  const stored = validateSnapshot(payload, { controlCenterId: 'cc2', hostId: 'node-a' }, NOW_MS);
+  assert.equal(stored.networkState.configurationDigest, payload.networkState.configurationDigest);
+  assert.equal(stored.networkState.links[0].profileMtu, 9000);
+  assert.equal(stored.networkState.links[0].carriesRcc, true);
+  assert.equal(stored.networkState.yaml, undefined);
+  assert.equal(stored.networkState.links[0].sourceYaml, undefined);
+  payload.networkState.configurationDigest = 'not-a-source-digest';
+  assert.equal(validateSnapshot(payload, { controlCenterId: 'cc2', hostId: 'node-a' }, NOW_MS).networkState.configurationDigest, '');
+});
+
 test('read-only link state survives an unsupported network manager', () => {
   // A systemd-networkd host is perfectly readable and simply not changeable;
   // discarding its links would hide true information.

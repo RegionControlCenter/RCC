@@ -161,9 +161,11 @@ func buildOperationRunner(cfg *config.Config, client *http.Client, logger *slog.
 			Now:              time.Now,
 		},
 		Network: &execute.NetworkExecutor{
-			Runner:    execute.ExecRunner{},
-			Enabled:   cfg.NetworkEnabled,
-			Allowlist: cfg.NetworkAllowlist,
+			Runner:             execute.ExecRunner{},
+			Enabled:            cfg.NetworkEnabled,
+			Allowlist:          cfg.NetworkAllowlist,
+			StateDir:           cfg.StateDir,
+			ProtectedAddresses: cfg.SSHBanProtectedAddresses,
 			// The confirmation that decides whether a network change is kept is
 			// a real request to this host's own control center. Anything weaker
 			// — a ping to a gateway, a local interface check — would confirm

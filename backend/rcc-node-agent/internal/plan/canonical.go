@@ -247,13 +247,17 @@ func canonicalNetworkPreState(state *NetworkPreState) any {
 	if state == nil {
 		return nil
 	}
-	return map[string]any{
+	result := map[string]any{
 		"method":                state.Method,
 		"addresses":             orEmpty(state.Addresses),
 		"gateway":               state.Gateway,
 		"mtu":                   state.MTU,
 		"defaultRouteInterface": state.DefaultRouteInterface,
 	}
+	if state.ConfigurationDigest != "" {
+		result["configurationDigest"] = state.ConfigurationDigest
+	}
+	return result
 }
 
 func canonicalMountPreState(state *MountPreState) any {

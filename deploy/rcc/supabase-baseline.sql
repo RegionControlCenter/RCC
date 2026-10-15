@@ -1931,7 +1931,7 @@ ALTER TABLE console.host_operation ADD CONSTRAINT host_operation_rollback_state_
 
 ALTER TABLE console.host_operation DROP CONSTRAINT IF EXISTS host_operation_adapter_check;
 ALTER TABLE console.host_operation ADD CONSTRAINT host_operation_adapter_check
-  CHECK (adapter IS NULL OR adapter IN ('NetworkManager', 'systemd-mount', 'rpm-ostree', 'bootc'));
+  CHECK (adapter IS NULL OR adapter IN ('NetworkManager', 'netplan', 'systemd-mount', 'rpm-ostree', 'bootc'));
 
 -- An operation that must be revertable cannot be dispatched without a deadline.
 --

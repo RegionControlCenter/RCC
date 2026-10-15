@@ -262,6 +262,7 @@ type NetworkPreState struct {
 	// through. The agent refuses if the plan targets it, and refuses again if it
 	// has moved since the request was reviewed.
 	DefaultRouteInterface string `json:"defaultRouteInterface"`
+	ConfigurationDigest   string `json:"configurationDigest,omitempty"`
 }
 
 // NetworkConfigureArgs reconfigures exactly one NetworkManager profile.
@@ -1062,8 +1063,9 @@ func (b *PolicyBinding) validate(now time.Time) error {
 
 // ── Stage 4 argument validation ─────────────────────────────────────────────
 
-// SupportedNetworkAdapter is the only network stack this build drives.
+// SupportedNetworkAdapter retains the original NetworkManager contract.
 const SupportedNetworkAdapter = "NetworkManager"
+const AdapterNetplan = "netplan"
 
 // SupportedStorageAdapter names how storage changes are made: a generated
 // systemd mount unit, never /etc/fstab. A bad fstab line keeps a host from
@@ -1080,11 +1082,14 @@ const (
 )
 
 func (a *NetworkConfigureArgs) validate() error {
-	if a.Adapter != SupportedNetworkAdapter {
+	if a.Adapter != SupportedNetworkAdapter && a.Adapter != AdapterNetplan {
 		return fmt.Errorf("network adapter %q is not supported by this agent", boundText(a.Adapter, 32))
 	}
 	if !connectionNameRe.MatchString(a.Connection) {
 		return fmt.Errorf("connection %q is not a valid NetworkManager profile name", boundText(a.Connection, 64))
+	}
+	if a.Adapter == AdapterNetplan && !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`).MatchString(a.Connection) {
+		return errors.New("connection must be a literal Netplan definition ID")
 	}
 	if !interfaceNameRe.MatchString(a.Interface) {
 		return fmt.Errorf("interface %q is not a valid interface name", boundText(a.Interface, 32))
@@ -1124,6 +1129,9 @@ func (a *NetworkConfigureArgs) validate() error {
 	if a.Method == "auto" && a.Gateway != "" {
 		return errors.New("an automatic configuration must not also carry a static gateway")
 	}
+	if a.Adapter == AdapterNetplan && a.Gateway != "" {
+		return errors.New("a secondary Netplan interface must not introduce a default gateway")
+	}
 
 	if len(a.DNS) > MaxLinkDNS {
 		return fmt.Errorf("at most %d DNS servers may be set", MaxLinkDNS)
@@ -1153,6 +1161,9 @@ func (a *NetworkConfigureArgs) validate() error {
 
 	if a.PreState == nil {
 		return errors.New("network.configure must carry the state it was reviewed against")
+	}
+	if a.Adapter == AdapterNetplan && !digestRe.MatchString(a.PreState.ConfigurationDigest) {
+		return errors.New("netplan changes require the reviewed configuration digest")
 	}
 	if a.PreState.DefaultRouteInterface != "" && a.PreState.DefaultRouteInterface == a.Interface {
 		// The interface carrying the default route is the one this control

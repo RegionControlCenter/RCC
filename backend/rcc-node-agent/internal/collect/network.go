@@ -3,6 +3,7 @@ package collect
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"opensphere.io/rcc/node-agent/internal/netplan"
 	"opensphere.io/rcc/node-agent/internal/snapshot"
 )
 
@@ -17,8 +19,9 @@ import (
 // taken from configuration or from a plan: a PATH lookup is an execution
 // surface handed to whoever controls the environment.
 var (
-	ipPaths    = []string{"/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip"}
-	nmcliPaths = []string{"/usr/bin/nmcli", "/bin/nmcli"}
+	ipPaths      = []string{"/usr/sbin/ip", "/sbin/ip", "/usr/bin/ip"}
+	nmcliPaths   = []string{"/usr/bin/nmcli", "/bin/nmcli"}
+	netplanPaths = []string{"/usr/sbin/netplan", "/usr/bin/netplan"}
 )
 
 // Markers for network managers this build reports but does not drive.
@@ -96,7 +99,15 @@ func probeNetwork(ctx context.Context, now time.Time) (snapshot.NetworkState, er
 		state.Links[i].Driver = linkDriver(state.Links[i].Name)
 	}
 
-	if state.Supported {
+	if state.Manager == snapshot.NetManagerNetplan && state.Supported {
+		cfg, err := netplan.Load("/")
+		if err != nil {
+			state.Supported = false
+			state.UnsupportedReason = "netplan configuration cannot be safely read: " + err.Error()
+		} else {
+			annotateFromNetplan(&state, cfg)
+		}
+	} else if state.Supported {
 		annotateFromNetworkManager(ctx, &state)
 	}
 	state.DNS = readResolverState()
@@ -120,18 +131,59 @@ func (e *collectError) Error() string { return e.message }
 // reconfigure it" rather than leaving an operator to guess why the controls are
 // off.
 func detectNetworkManager() (manager string, supported bool, reason string) {
+	// Netplan is the persistent source of truth when it renders networkd.
+	// Merely installing nmcli must not make those files disappear from view.
+	if firstExisting(netplanPaths) != "" {
+		cfg, err := netplan.Load("/")
+		if err == nil {
+			for _, profile := range cfg.Profiles {
+				if !strings.Contains(profile.ReadOnlyReason, "renderer") {
+					return snapshot.NetManagerNetplan, true, ""
+				}
+			}
+			if firstExisting(nmcliPaths) == "" {
+				return snapshot.NetManagerNetplan, false, "the netplan renderer is not supported by this agent"
+			}
+		} else if !errors.Is(err, netplan.ErrNotConfigured) {
+			return snapshot.NetManagerNetplan, false, "netplan configuration cannot be safely read: " + err.Error()
+		}
+	}
 	if firstExisting(nmcliPaths) != "" {
 		return snapshot.NetManagerNM, true, ""
 	}
 	for _, foreign := range foreignNetworkManagers {
 		if firstExisting([]string{foreign.marker}) != "" {
 			return foreign.manager, false,
-				"this agent build drives NetworkManager only; " + foreign.manager +
-					" is in use on this host and is reported read-only"
+				"this agent supports NetworkManager and netplan/networkd Ethernet definitions; " + foreign.manager +
+					" has no supported persistent definition and is reported read-only"
 		}
 	}
 	return snapshot.NetManagerUnknown, false,
 		"no network manager this agent can drive was found; link state is reported read-only"
+}
+
+func annotateFromNetplan(state *snapshot.NetworkState, cfg *netplan.Config) {
+	state.ConfigurationDigest = cfg.Digest
+	if state.DefaultRoute.Present {
+		state.ManagementLink = state.DefaultRoute.Interface
+	}
+	for i := range state.Links {
+		link := &state.Links[i]
+		link.CarriesRCC = state.DefaultRoute.Present && state.DefaultRoute.Interface == link.Name
+		for _, profile := range cfg.Profiles {
+			if profile.Interface != link.Name {
+				continue
+			}
+			link.Connection = bound(profile.ID, 64)
+			link.Method = profile.Method
+			link.StaticAddresses = append([]string{}, profile.Addresses...)
+			link.Gateway = profile.Gateway
+			link.ProfileMTU = profile.MTU
+			link.UnsupportedReason = bound(profile.ReadOnlyReason, 255)
+			link.Managed = profile.ReadOnlyReason == ""
+			break
+		}
+	}
 }
 
 // ipAddrEntry mirrors only the fields this collector consumes. Anything else
