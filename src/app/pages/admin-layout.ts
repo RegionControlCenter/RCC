@@ -388,7 +388,8 @@ export class AdminLayout {
   }
 
   private areaFromRoute(): 'console' | 'kubernetes' | 'linux-hosts' {
-    const area = this.route.firstChild?.snapshot.data['managementArea'];
+    // 부모 레이아웃 생성 시 자식 경로의 snapshot은 아직 활성화되지 않을 수 있다.
+    const area = this.route.firstChild?.snapshot?.data?.['managementArea'];
     return area === 'kubernetes' || area === 'linux-hosts' ? area : 'console';
   }
 }
