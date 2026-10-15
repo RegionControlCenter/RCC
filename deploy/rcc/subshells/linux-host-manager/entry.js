@@ -319,7 +319,7 @@ function ringCard(label, value, detail, percent, color = '#2563eb', note = '') {
 
 function visualPanel(title, description = '') {
   const panel = el('section', 'os-host-visual-panel');
-  const head = el('header', 'os-host-visual-header');
+  const head = el('div', 'os-host-visual-header');
   head.appendChild(el('h3', null, title));
   if (description) head.appendChild(el('small', null, description));
   panel.appendChild(head);
@@ -1226,7 +1226,7 @@ function createElementClass(ctx) {
       if (this._disposed) return;
       this.replaceChildren();
 
-      const header = el('header', 'os-host-page-header');
+      const header = el('div', 'os-host-page-header');
       const title = el('div');
       title.appendChild(el('p', 'os-host-eyebrow', 'LINUX 호스트 · ' + (SECTIONS.find(s => s.id === this._section)?.label || '개요')));
       title.appendChild(el('h1', null, text(this._detail?.displayName || this._detail?.hostname, 'Linux 호스트')));

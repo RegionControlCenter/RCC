@@ -3478,3 +3478,14 @@ test('changing host withdraws previous confirmation and operation detail', async
     assert.equal(node._detail.hostId, 'node-b');
   } finally { dom.restore(); }
 });
+
+
+test('host workspace headings do not inherit Clarity global application-header chrome', async () => {
+  const { dom, node } = await mount();
+  try {
+    node.connectedCallback();
+    await node.refresh();
+    assert.equal(node.querySelectorAll('header').length, 0);
+    assert.ok(node.descendants().some(n => (n.className || '').includes('os-host-visual-header')));
+  } finally { dom.restore(); }
+});
