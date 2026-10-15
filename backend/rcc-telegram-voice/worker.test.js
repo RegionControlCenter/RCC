@@ -17,6 +17,7 @@ test('only allowed human private messages enter the queue',()=>{
 test('oversized and overly long voice messages are rejected before download',()=>{
  for(const audio of [{duration:121,file_size:200,file_id:'safe'},{duration:2,file_size:6*1024*1024,file_id:'safe'},{duration:2,file_size:1,file_id:'../../escape'}])assert.ok(inbound(update({text:undefined,voice:audio}),['7506104055']).rejected);
  assert.equal(inbound(update({text:undefined,voice:{duration:4,file_size:500,file_id:'safe_id'}}),['7506104055']).voice,true);
+ assert.equal(inbound(update({text:undefined,voice:{duration:4,file_id:'safe_id'}}),['7506104055']).fileId,'safe_id','optional Bot API file_size is bounded during the actual streamed download');
 });
 test('text and speech are bounded; machine instructions are not read as speech',()=>{
  const value=speakable('[[slnc 5000]] ## 결과 **정상** ```sh\nreboot\n``` https://example.test');assert.doesNotMatch(value,/slnc|reboot|https/);assert.match(value,/정상/);

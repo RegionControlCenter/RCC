@@ -18,7 +18,7 @@ function inbound(update,allowed,now=Date.now()) {
  if(!text&&!audio)return null;
  const who={senderId:sender,chatId:chat,updateId:update.update_id,messageId:m.message_id};
  if(text)return {...who,text:text.slice(0,MAX_TEXT),voice:false};
- if(!Number.isFinite(audio.duration)||audio.duration<0||audio.duration>MAX_SECONDS||!Number.isInteger(audio.file_size)||audio.file_size<1||audio.file_size>MAX_AUDIO||!/^[A-Za-z0-9_-]{1,256}$/.test(audio.file_id||''))return {...who,text:'',voice:true,rejected:'음성은 2분 이내, 5 MB 이하로 보내 주세요.'};
+ if(!Number.isFinite(audio.duration)||audio.duration<0||audio.duration>MAX_SECONDS||(audio.file_size!==undefined&&(!Number.isInteger(audio.file_size)||audio.file_size<1||audio.file_size>MAX_AUDIO))||!/^[A-Za-z0-9_-]{1,256}$/.test(audio.file_id||''))return {...who,text:'',voice:true,rejected:'음성은 2분 이내, 5 MB 이하로 보내 주세요.'};
  return {...who,text:'',voice:true,fileId:audio.file_id};
 }
 function speakable(text) {
