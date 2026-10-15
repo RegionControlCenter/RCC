@@ -14,7 +14,7 @@ directory = Path(__file__).resolve().parent
 kube = str(directory.parent / 'rcc/kubectl-cc1')
 payload = json.loads(Path(sys.argv[1]).read_text())
 authorization = payload.get('authorization', {})
-if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852']:
+if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852', '47910']:
     raise SystemExit('Explicit bootstrap or read-only RCC status UI authorization is required')
 if authorization.get('sourceMessage') == '47598' and authorization.get('scope') != 'RCC Argo CD read-only management menu and status':
     raise SystemExit('Read-only status UI authorization does not permit another delivery scope')
@@ -36,6 +36,12 @@ if authorization.get('sourceMessage') == '47849' and (authorization.get('scope')
 if authorization.get('sourceMessage') == '47852' and (authorization.get('scope') != 'RCC home managed instance and cluster dashboard' or any(not (
         file['path'].startswith('apps/rcc-web/base/') or file['path'] == 'HOME-DASHBOARD.md') for file in payload.get('files', []))):
     raise SystemExit('Home dashboard update may replace only reviewed RCC web delivery and dashboard documentation')
+if authorization.get('sourceMessage') == '47910' and (
+        authorization.get('requester') != '7506104055' or
+        authorization.get('scope') != 'RCC Kubernetes and Linux main navigation' or
+        any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'MAIN-MANAGEMENT-NAV.md']
+            for file in payload.get('files', []))):
+    raise SystemExit('Main navigation update may replace only the reviewed RCC web deployment and navigation documentation')
 if not payload.get('conformance', {}).get('payloadDigest'):
     raise SystemExit('Content-bound conformance evidence is required')
 if not payload.get('policy'):

@@ -47,7 +47,7 @@ test('CC1 host navigation stays local and retains legacy regional parsing', asyn
   );
 });
 
-test('CC1 observability navigation belongs to Console Management', () => {
+test('Kubernetes and Linux hosts have separate main navigation with stable routes', () => {
   const shell = read('src/app/os/os-shell.ts');
   const admin = read('src/app/pages/admin-layout.ts');
   const kubernetes = read('src/app/features/kubernetes/kubernetes-console-page.ts');
@@ -59,9 +59,11 @@ test('CC1 observability navigation belongs to Console Management', () => {
   const entry = read('deploy/rcc/subshells/linux-host-manager/entry.js');
 
   assert.match(shell, /navigationForPlugin\(p, controlCenterId\)/);
-  assert.doesNotMatch(shell, /label: 'Kubernetes'/);
-  assert.match(admin, /id: 'kubernetes',[\s\S]*?label: 'Kubernetes',[\s\S]*?route: '\/cc\/kubernetes'/);
-  assert.match(admin, /id: 'linux-hosts',[\s\S]*?label: 'Linux 호스트',[\s\S]*?route: '\/cc\/hosts'/);
+  assert.match(shell, /@if \(psp\.isAdmin\(\)\) \{\s*<a clrVerticalNavLink routerLink="\/cc\/kubernetes" queryParamsHandling="preserve"/);
+  assert.match(shell, /routerLink="\/cc\/hosts"[^>]*>[\s\S]*?>Linux 호스트/);
+  assert.match(admin, /managementArea\(\) !== 'linux-hosts'/);
+  assert.match(admin, /private readonly kubernetesGroups[\s\S]*?NAV\.map/);
+  assert.doesNotMatch(admin, /id: '(?:kubernetes|linux-hosts)',/);
   assert.doesNotMatch(kubernetes, /aria-label="Kubernetes 보조 메뉴"/);
   assert.match(shell, /private controlCenter = inject\(ControlCenterContextService\)/);
   assert.doesNotMatch(shell, /os-plugin-badge/);
@@ -73,6 +75,8 @@ test('CC1 observability navigation belongs to Console Management', () => {
 
   assert.match(routes, /data: \{ pluginId: 'linux-host-manager' \}/);
   assert.match(routes, /path: 'cc',[\s\S]*?component: AdminLayout,[\s\S]*?cc1FeatureMatcher\('kubernetes'\)/);
+  assert.match(routes, /managementArea: 'kubernetes'/);
+  assert.match(routes, /pluginId: 'linux-host-manager', managementArea: 'linux-hosts'/);
   assert.match(entry, /title: 'Linux 호스트'/);
   assert.match(entry, /navBand: '운영'/);
 });
@@ -105,7 +109,7 @@ test('operator-facing navigation labels use one language and hide implementation
   for (const label of ['개발 도구', '콘솔 및 접근', '플랫폼 제어', '운영 및 증거']) {
     assert.ok(admin.includes(label), `${label} admin group is required`);
   }
-  assert.match(admin, /\{ label: '개요', route: '\/cc\/kubernetes' \}/);
+  assert.match(admin, /\{ label: '개요', route: '\/cc\/kubernetes', icon: Dashboard16 \}/);
   assert.doesNotMatch(kubernetes, /Kubernetes 보조 메뉴/);
   for (const label of ['워크로드', '네트워크', '구성 및 스토리지', '클러스터', '접근 제어']) {
     assert.ok(kubernetesNav.includes(`group: '${label}'`), `${label} Kubernetes group is required`);
@@ -250,8 +254,6 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
     'console-access',
     'platform-control',
     'operations-evidence',
-    'kubernetes',
-    'linux-hosts',
   ]);
 
   for (const route of [

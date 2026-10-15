@@ -60,7 +60,7 @@ polyon-kubernetes-console {
   color: var(--os-ink);
 }
 
-/* 콘솔 관리 보조 메뉴가 유일한 내비게이션을 소유한다. */
+/* Kubernetes 전용 보조 메뉴가 내비게이션을 소유한다. */
 polyon-kubernetes-console .os-shell { display: block; min-height: 100%; }
 
 /* 좁은 화면에서는 본문만 조정한다. */

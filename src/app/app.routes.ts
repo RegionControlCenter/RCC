@@ -80,11 +80,11 @@ export const routes: Routes = [
     component: AdminLayout,
     canActivate: [authenticatedGuard],
     children: [
-      { matcher: cc1FeatureMatcher('kubernetes'), component: KubernetesConsolePage },
+      { matcher: cc1FeatureMatcher('kubernetes'), component: KubernetesConsolePage, data: { managementArea: 'kubernetes' } },
       {
         matcher: cc1FeatureMatcher('hosts'),
         component: PluginHost,
-        data: { pluginId: 'linux-host-manager' },
+        data: { pluginId: 'linux-host-manager', managementArea: 'linux-hosts' },
       },
     ],
   },

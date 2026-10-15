@@ -1,6 +1,6 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { ActivatedRoute, NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { filter } from 'rxjs';
 import { CarbonIcon } from '../os/carbon-icon';
@@ -39,7 +39,7 @@ interface AdminGroup {
 }
 
 /**
- * AdminLayout — "콘솔 관리" 섹션 레이아웃 (Model A: 1단 진입 → 2단 보조메뉴 + 콘텐츠).
+ * 관리 영역별 레이아웃. 콘솔 설정과 Kubernetes 메뉴를 분리하고 Linux 호스트는 본문을 바로 연다.
  * Clarity Vertical Navigation의 hierarchy 계약을 그대로 사용한다.
  * 상위 관리 도메인은 펼침/접힘 가능한 그룹, 실제 페이지는 선택 강조되는 하위 항목이다.
  */
@@ -48,14 +48,15 @@ interface AdminGroup {
   imports: [RouterOutlet, RouterLink, RouterLinkActive, ClarityModule, CarbonIcon],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <div class="cc-frame">
+    <div class="cc-frame" [class.cc-hosts-only]="managementArea() === 'linux-hosts'">
+      @if (managementArea() !== 'linux-hosts') {
       <clr-vertical-nav
         class="cm-nav cm-admin-nav"
         [clrVerticalNavCollapsible]="false"
-        aria-label="콘솔 관리 메뉴"
+        [attr.aria-label]="navigationTitle() + ' 메뉴'"
       >
-        <div class="cm-brand"><strong>콘솔 관리</strong></div>
-        @for (item of directItems; track item.route) {
+        <div class="cm-brand"><strong>{{ navigationTitle() }}</strong></div>
+        @for (item of directItems(); track item.route) {
           @if (!item.feature || capabilities.isNavigable(item.feature)) {
             <a
               clrVerticalNavLink
@@ -82,7 +83,7 @@ interface AdminGroup {
           }
         }
         <div class="cm-section-divider" aria-hidden="true"></div>
-        @for (group of groups; track group.id) {
+        @for (group of groups(); track group.id) {
           @if (hasVisibleItems(group)) {
           <clr-vertical-nav-group
             [clrVerticalNavGroupExpanded]="isGroupExpanded(group.id)"
@@ -131,6 +132,7 @@ interface AdminGroup {
           }
         }
       </clr-vertical-nav>
+      }
       <div class="cc-content"><router-outlet /></div>
     </div>
   `,
@@ -144,6 +146,7 @@ interface AdminGroup {
         min-height: calc(100% + 3rem);
         overflow-x: hidden;
       }
+      .cc-frame.cc-hosts-only { grid-template-columns: minmax(0, 1fr); }
       /* 콘텐츠 — 섹션 공통 배경 토큰 + 패딩. (.cm-nav 스타일은 전역 styles.scss) */
       .cc-content {
         min-width: 0;
@@ -223,14 +226,23 @@ interface AdminGroup {
 })
 export class AdminLayout {
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
   private readonly k8s = inject(K8sService);
   readonly capabilities = inject(ManageCapabilityService);
   readonly availableK8sGroups = signal<ReadonlySet<string>>(new Set());
+  readonly managementArea = signal<'console' | 'kubernetes' | 'linux-hosts'>(this.areaFromRoute());
+  readonly navigationTitle = computed(() => this.managementArea() === 'kubernetes' ? 'Kubernetes' : '콘솔 관리');
 
   readonly expandedGroups = signal<ReadonlySet<string>>(new Set());
   readonly expandedResourceSections = signal<ReadonlySet<string>>(new Set());
-  readonly directItems: readonly AdminDirectItem[] = [
+  readonly directItems = computed<readonly AdminDirectItem[]>(() => this.managementArea() === 'kubernetes'
+    ? [{ label: '개요', route: '/cc/kubernetes', icon: Dashboard16 }]
+    : this.consoleDirectItems);
+  readonly groups = computed<readonly AdminGroup[]>(() => this.managementArea() === 'kubernetes'
+    ? this.kubernetesGroups
+    : this.managementArea() === 'linux-hosts' ? [] : this.consoleGroups);
+  private readonly consoleDirectItems: readonly AdminDirectItem[] = [
     { label: '개요', route: '/manage', icon: Dashboard16 },
     {
       label: 'Console Extensions',
@@ -239,7 +251,7 @@ export class AdminLayout {
       feature: 'extensions',
     },
   ];
-  readonly groups: readonly AdminGroup[] = [
+  private readonly consoleGroups: readonly AdminGroup[] = [
     {
       id: 'bbss',
       label: 'Backbone Service Stack',
@@ -292,28 +304,17 @@ export class AdminLayout {
         { label: '감사 로그', route: '/manage/audit' },
       ],
     },
-    {
-      id: 'kubernetes',
-      label: 'Kubernetes',
-      icon: Kubernetes16,
-      items: [
-        { label: '개요', route: '/cc/kubernetes' },
-        ...NAV.flatMap((group) => group.items.map((item, index) => ({
-          label: item.label,
-          route: `/cc/kubernetes/${item.id}`,
-          ...(index === 0 ? { section: group.group } : {}),
-          resourceSection: group.group,
-          ...(item.requires ? { requiresApiGroup: item.requires } : {}),
-        }))),
-      ],
-    },
-    {
-      id: 'linux-hosts',
-      label: 'Linux 호스트',
-      icon: HybridNetworking16,
-      items: [{ label: '호스트 현황', route: '/cc/hosts' }],
-    },
   ];
+  private readonly kubernetesGroups: readonly AdminGroup[] = NAV.map((group, index) => ({
+    id: `kubernetes-${index}`,
+    label: group.group,
+    icon: Kubernetes16,
+    items: group.items.map((item) => ({
+      label: item.label,
+      route: `/cc/kubernetes/${item.id}`,
+      ...(item.requires ? { requiresApiGroup: item.requires } : {}),
+    })),
+  }));
 
   constructor() {
     void this.capabilities.load();
@@ -369,8 +370,9 @@ export class AdminLayout {
   }
 
   private expandGroupForUrl(url: string): void {
+    this.managementArea.set(this.areaFromRoute());
     const path = (url.split(/[?#]/, 1)[0] || '/').replace(/\/+$/, '') || '/';
-    const activeGroup = this.groups.find((group) =>
+    const activeGroup = this.groups().find((group) =>
       group.items.some((item) => path === item.route || path.startsWith(`${item.route}/`)),
     );
     if (activeGroup) {
@@ -383,5 +385,10 @@ export class AdminLayout {
         this.expandedResourceSections.update((current) => new Set(current).add(activeItem.resourceSection!));
       }
     }
+  }
+
+  private areaFromRoute(): 'console' | 'kubernetes' | 'linux-hosts' {
+    const area = this.route.firstChild?.snapshot.data['managementArea'];
+    return area === 'kubernetes' || area === 'linux-hosts' ? area : 'console';
   }
 }

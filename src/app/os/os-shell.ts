@@ -13,6 +13,7 @@ import UserMultiple16 from '@carbon/icons/es/user--multiple/16';
 import UserAdmin16 from '@carbon/icons/es/user--admin/16';
 import Grid16 from '@carbon/icons/es/grid/16';
 import Kubernetes16 from '@carbon/icons/es/kubernetes/16';
+import BareMetalServer16 from '@carbon/icons/es/bare-metal-server/16';
 import ContinuousDeployment16 from '@carbon/icons/es/continuous-deployment/16';
 import ChatBot16 from '@carbon/icons/es/chat-bot/16';
 import Settings16 from '@carbon/icons/es/settings/16';
@@ -114,6 +115,14 @@ interface NavBand {
             [routerLinkActiveOptions]="{ exact: true }"
             ><os-cicon clrVerticalNavIcon [icon]="iconHome" [size]="20" />홈</a
           >
+          @if (psp.isAdmin()) {
+            <a clrVerticalNavLink routerLink="/cc/kubernetes" queryParamsHandling="preserve" routerLinkActive="active" ariaCurrentWhenActive="page">
+              <os-cicon clrVerticalNavIcon [icon]="iconKubernetes" [size]="20" />Kubernetes
+            </a>
+            <a clrVerticalNavLink routerLink="/cc/hosts" routerLinkActive="active" ariaCurrentWhenActive="page">
+              <os-cicon clrVerticalNavIcon [icon]="iconLinuxHosts" [size]="20" />Linux 호스트
+            </a>
+          }
           <!-- 1단 'OpenClaw' = OpenClaw 관리 메뉴(에이전트 관리자 전용). 대화창은 헤더 'AI 에이전트' 버튼(오른쪽 패널). -->
           @if (agentAdmin()) {
             <a clrVerticalNavLink routerLink="/agent" routerLinkActive="active">
@@ -406,6 +415,8 @@ export class OsShell {
   readonly iconChevRight = ChevronRight16;
   readonly iconDirectus = Application16;
   readonly iconArgoCd = ContinuousDeployment16;
+  readonly iconKubernetes = Kubernetes16;
+  readonly iconLinuxHosts = BareMetalServer16;
   /** nav 항목 → Carbon 아이콘(접힘 레일 필수). 경로 키워드 매핑, 기본 Grid. */
   /** 플러그인 항목의 1단 아이콘 SVG(큐레이션에 없는 토큰 → 전체 라이브러리). 큐레이션/네이티브는 null(os-cicon 사용). */
   pluginSvg(item: NavItem): string | null {
@@ -452,7 +463,7 @@ export class OsShell {
     // 밴드 → 항목 수집(하드코딩 빈 밴드 없음 — native + 등록 플러그인에서만)
     const byBand = new Map<string, NavItem[]>();
     for (const p of this.ext.pages()) {
-      // 관측 화면은 콘솔 관리의 보조 메뉴가 소유한다.
+      // Linux 호스트는 전용 메인 메뉴가 소유하므로 플러그인 메뉴에 중복 노출하지 않는다.
       if (p.id === 'linux-host-manager') continue;
       const target = navigationForPlugin(p, controlCenterId);
       if (trees[p.id]) {
