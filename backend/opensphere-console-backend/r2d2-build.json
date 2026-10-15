@@ -3,10 +3,10 @@
   "name": "R2D2(22)",
   "packageName": "polyon-region-control-center",
   "packageVersion": "0.1.0",
-  "id": "rcc-r2d2-central-fleet-20261015-r2",
-  "builtAt": "2026-10-15T02:08:47.751Z",
-  "sourceCommit": "15dd35f19ad86fbb457c53ebb637539fccff152f",
+  "id": "rcc-r2d2-central-fleet-20261015-r3",
+  "builtAt": "2026-10-15T02:16:55.477Z",
+  "sourceCommit": "9efb4140f9d4f3ff0099b08dd531fb511354cf52",
   "modified": false,
-  "sourceDigest": "7c449d43ae484387e2409d182a9d69e427316c6298c433b2d9fe82fecf9bd010",
+  "sourceDigest": "0ec8ca554c760580ff33b7d2c8b6f1005095ffe9992cc195c20fd99118f057ea",
   "upstream": null
 }
