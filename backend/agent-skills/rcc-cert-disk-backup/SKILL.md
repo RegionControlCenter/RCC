@@ -1,10 +1,16 @@
 ---
 name: rcc-cert-disk-backup
 description: Ingress·도메인·HTTPS 인증서 계획 및 검증, 디스크·백업 증거 점검. 라우팅 설정, 인증서 만료, 용량 질문에 사용한다.
-version: "1.1.0"
+version: "1.2.0"
 ---
 
 # 인증서 · 디스크 · 백업 점검
+
+## 중앙 대상 유지
+- `agent_status.managedClusters`에서 대상을 발견하고 `fleet_status`로 현재 상태를 확인한다. CC1도 포함해 모든 Kubernetes 조회·계획·검증에 같은 `clusterId`를 명시한다. 전체 상태 질문은 여러 대상을 각각 읽고, 변경 대상이 모호하면 필요한 대상만 확인한다.
+- `route_evaluate`를 쓰는 진단·재시작 경로에도 `intent.target.clusterId`를 넣는다. 계획의 `clusterUid`를 변경 요청의 `expectedClusterUid`에 그대로 보존하고, UID·세대·안정된 요청 식별자를 함께 유지한다. 원격 실패를 CC1 조회나 새 요청으로 대체하지 않는다.
+- 중앙 대표 주소는 https://rcc.opl.io.kr 이다. CC1 전용 앱·이미지 반입·저장소·인증서 지식을 SP1·CC2의 현재 구성으로 가정하지 않는다. 대상의 등록 변경 범위와 실제 계획을 확인한다. Linux 보고 조회는 OS 변경 권한이 아니다.
+
 
 ## 인증서
 - RCC Ingress `polyon-rcc/polyon-rcc`는 traefik `certresolver: letsencrypt`로 TLS를 받는다(cert-manager Certificate 리소스 없음).
@@ -29,6 +35,9 @@ version: "1.1.0"
 - `k3s_config_plan`은 tlsSans, maxPods, podPidsLimit만 받는다. 설정 경로나 임의 플래그·명령은 받지 않는다.
 - `node_config_request`는 최신 digest와 계획 content를 고정한 유지보수 요청이다. 실행이 아니다. 호스트 실행 권한, 추가 인증, 정책·유지보수 창·별도 승인자가 필요하다. 비활성이면 이를 그대로 보고한다.
 - 실제 실행은 관리 drop-in만 백업·적용하고 k3s 재기동 뒤 service active/Node Ready를 확인한다. 실패 시 복구하며, 중간의 사람 편집은 덮어쓰지 않는다. Node Ready만으로 모든 업무 서비스 정상 판정을 내리지 않는다.
+
+## Linux 인스턴스와 디스크
+- `host_status`로 중앙 호스트 목록과 실제 hostId를 발견하고 필요한 상세의 루트 파일시스템·메모리·부하·실패 서비스를 읽는다. `controlCenterId`를 클러스터 이름으로 추측하지 않는다. 수집 시각·지연·부분 수집을 함께 보고하며 스냅샷 접근으로 유지보수가 가능하다고 말하지 않는다.
 
 ## 디스크(PVC)
 - 주요 PVC: `polyon-rcc-data/polyon-supabase-postgres-data`(20Gi), `polyon-supabase-storage-data`(50Gi), `polyon-rcc-change/polyon-gitea-data`(10Gi), `polyon-gitea-postgres-data`(8Gi).

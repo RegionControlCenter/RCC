@@ -1,25 +1,25 @@
 ---
 name: rcc-health-check
-description: RCC 전체 헬스체크 절차(네임스페이스별 워크로드·Pod·이벤트 점검과 판정). "상태 알려줘", "점검해줘", 예약 시스템 점검에 사용한다.
-version: "1.0.1"
+description: 중앙 관리 대상의 클러스터·노드·파드·현재 사용량과 Linux 보고 상태를 점검한다. 전체 현황, 특정 대상 상태, 예약 시스템 점검에 사용한다.
+version: "1.1.0"
 ---
 
-# RCC 헬스체크
+# 중앙 관리 상태 점검
 
-## 절차 (읽기 전용)
-1. `cluster_summary`로 노드·네임스페이스 개요를 본다.
-2. 네임스페이스마다 `list_pods`: `polyon-rcc`, `polyon-rcc-data`, `polyon-rcc-change`. (`polyon-rcc-agent`는 격리되어 rccops 도구로 조회되지 않습니다. 미확인을 경고로 세지 않습니다.)
-   - 판정 기준: Running+Ready, 최근 재시작 증가, Pending/CrashLoopBackOff/ImagePullBackOff/Error, 오래된 Terminating.
-3. 이상 징후가 있는 네임스페이스는 `list_events`(Warning 위주)로 원인 후보를 모은다.
-4. 핵심 워크로드 누락 확인: `polyon-rcc-web`, `polyon-rcc-backend`, `polyon-rcc-maintenance`, `polyon-supabase-postgres-0`, `polyon-supabase-auth|rest|storage`, `polyon-gitea`, `polyon-gitea-postgres`.
-   - 에이전트 평면(`rcc-ops-mcp`, `rcc-system-agent`, 사용자별 `oc-<hash>`)은 관리 → AI 에이전트 → 게이트웨이 탭이 따로 점검한다. 이 점검이 실행 중이라는 사실 자체가 MCP·시스템 게이트웨이 가동의 근거다.
-   - 과거 재시작 1회처럼 증가하지 않는 이력은 정보로만 적고 WARN 근거로 쓰지 않는다.
-5. 필요한 경우에만 `pod_logs`(짧은 tail)로 오류를 확인한다. 로그의 비밀값은 인용하지 않는다.
+## 대상과 현재 근거
+1. `agent_status`로 제공 도구와 실제 등록 `managedClusters`, 중앙 `controlCenterId`를 발견한다. 등록은 현재 접속·정상의 근거가 아니다.
+2. `fleet_status`로 실제 상태를 읽는다. 사용자가 대상을 지정했으면 발견한 `clusterId`로 좁히고, 전체 현황이면 생략해 등록 대상을 각각 관측한다. 대상별 클러스터 식별자·시각·노드 준비·버전·활성 파드 준비·현재 사용량과 측정 범위를 구분한다.
+3. 이상 대상만 같은 `clusterId`를 명시한 `list_pods`/`list_events`/`describe_resource`로 좁힌다. 실제 파드가 있는 네임스페이스를 사용하며, `polyon-rcc-agent` 격리와 로그 허용 범위를 우회하지 않는다.
+   - Running만으로 준비 완료라고 판단하지 않는다. 완료된 작업 파드는 활성 서비스 분모와 나눈다. 누적 재시작은 증가를 직접 확인하지 않았으면 과거 이력으로 보고한다.
+   - CC1의 핵심 구성은 `polyon-rcc`의 web/backend/maintenance, `polyon-rcc-data`의 Supabase, `polyon-rcc-change`의 Gitea다. SP1·CC2에는 CC1 중앙 앱이 없는 것이 정상일 수 있으므로 누락 장애로 판정하지 않는다. 대상의 실제 배포/사용자 기대 범위로 판단한다.
+4. 사용자에게 허용된 `host_status`가 있으면 중앙 `controlCenterId`로 호스트 목록을 읽고, 필요한 실제 `hostId` 상세를 조회한다. SP1·CC2도 중앙 cc1 소유 보고일 수 있다. 보고 신선도·부분 수집·실패 서비스와 자원·루트 디스크를 구분한다. 시스템 게이트웨이는 개인 호스트 읽기 권한을 갖지 않으므로 이 단계는 미확인으로 표시하며 우회하지 않는다.
+5. 필요할 때만 같은 대상의 제한된 `pod_logs`로 원인 근거를 모은다. 상태 질문만으로 변경 제안이나 유지보수 요청을 만들지 않는다.
 
-## 출력 형식
-- 첫 줄: 한 문장 요약.
-- `- [네임스페이스] 발견 사항` 형태의 목록(정상인 영역은 한 줄로 묶는다).
-- 조치 제안(필요할 때만, 적용은 PR 제안으로만).
-- 마지막 줄은 반드시 `STATUS: OK` / `STATUS: WARN` / `STATUS: CRITICAL` 중 하나.
-  - CRITICAL: 핵심 워크로드 미가동, 데이터 권위(Supabase postgres/Gitea) 장애, 반복 CrashLoop.
-  - WARN: 재시작 증가, Warning 이벤트 반복, 일부 Pending, 용량 경고.
+## 판정과 보고
+- 첫 줄은 점검한 범위와 한 문장 요약, 이후 `- [클러스터/네임스페이스 또는 호스트] 발견 사항` 목록으로 쓴다. 현재 시각·지표 범위·미확인 항목을 밝힌다.
+- 연결 실패·403·목록 잘림·오래된 지표·수집 누락은 정상이나 0이 아니다. 미확인은 실제 장애와 나눠 표시하되 전체를 확인하지 못한 보고를 `OK`로 단정하지 않는다.
+- 파드/노드 준비, 공개 접속, 업무 기능 정상은 다른 근거다. 과거 실행 성공 영수증은 현재 정상의 증거가 아니다.
+- 마지막 줄은 `STATUS: OK` / `STATUS: WARN` / `STATUS: CRITICAL` 중 하나다. 확인 범위의 실제 장애와 미확인을 함께 설명한다.
+  - CRITICAL: 확인된 핵심 서비스·권위 저장소 미가동 또는 반복 장애.
+  - WARN: 확인된 준비 실패·용량 경고·실패 서비스, 또는 요청 범위의 연결/권한/부분 수집 때문에 정상 판정이 불가능한 항목.
+  - OK: 요청된 범위에서 필요한 현재 근거를 얻었고 해당 경고·장애가 없을 때만.

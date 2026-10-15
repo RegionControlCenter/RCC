@@ -896,7 +896,7 @@ const agentPodMetrics = process.env.RCC_PROMETHEUS_URL ? createPodMetricsClient(
 const agentApi = createAgentApi({
  clusterRegistry,
  podMetrics:agentPodMetrics,
- productEvidence:createEvidence({restRequest,metrics:beszelMetricsApi.handle,manual:manualApi.handle,operations:operationApi.handle}),
+ productEvidence:createEvidence({restRequest,metrics:beszelMetricsApi.handle,manual:manualApi.handle,operations:operationApi.handle,hosts:hostApi.handle}),
  nodeControl:createNodeControl({verifyOperator:verifyControlCenterAssignment,requireAssurance:requireAal2,restRequest,requestOperation:operationApi.requestFromAgent}),
   verifyAuthed,
   actorHasPermission,

@@ -171,7 +171,7 @@ function sseBody(events) {
   return Readable.from([Buffer.from(text)]);
 }
 
-function setup({ sharedRest, gatewayEvents, onGateway, onCoding, governed, logAudit, shellReadImpl, clusterRegistry, now, env: extraEnv = {} } = {}) {
+function setup({ sharedRest, gatewayEvents, onGateway, onCoding, governed, logAudit, shellReadImpl, clusterRegistry, productEvidence, now, env: extraEnv = {} } = {}) {
   const rest = sharedRest || fakeRest();
   const runtime = fakeRuntime();
   const gatewayCalls = [];
@@ -194,6 +194,7 @@ function setup({ sharedRest, gatewayEvents, onGateway, onCoding, governed, logAu
     ...(now ? { now } : {}),
     ...(shellReadImpl?{shellReadImpl}:{}),
     ...(clusterRegistry ? {clusterRegistry} : {}),
+    ...(productEvidence ? {productEvidence} : {}),
     deleteNativeSessionImpl: async () => ({ deleted: true }),
     runNativeCodingTaskImpl: async details => { codingCalls.push(details); return onCoding ? onCoding(details) : { output: 'const reviewed = true;', usage: { input_tokens: 2, output_tokens: 3 } }; },
     governedChange: governed || (async () => ({ requestId: randomUUID(), pullRequest: { number: 12, url: 'https://gitea.example/polyon/cc1-config/pulls/12' } })),
@@ -1182,4 +1183,16 @@ test('Ingress deletion requires reviewed preconditions and rejects management en
  const b={title:'Delete test ingress',reason:'Remove reviewed isolated ingress',operation:'delete',kind:'Ingress',namespace:'polyon-rcc-change',name:'isolated-test',expectedUid:'12345678-1234-4123-8123-123456789abc',expectedGeneration:1,expectedResourceDigest:'sha256:'+'a'.repeat(64)};
  assert.equal(validateProposal(b,[]).preconditions.generation,1);
  assert.throws(()=>validateProposal({...b,namespace:'polyon-rcc',name:'polyon-rcc'},[]),msgMatches(/protected/));assert.throws(()=>validateProposal({...b,expectedResourceDigest:undefined},[]),msgMatches(/requires/));assert.throws(()=>validateProposal({...b,kind:'Certificate'},[]),msgMatches(/network proposals/));
+});
+
+test('central fleet and host snapshot commands use authenticated read boundaries without granting mutation',async()=>{
+ const registry={configured:true,controlCenterId:'cc1',publicProfiles:()=>[{id:'sp1',clusterUid:'88888888-8888-4888-8888-888888888888',displayName:'SP1'}],identity:async()=>({clusterId:'sp1',clusterUid:'88888888-8888-4888-8888-888888888888'}),json:async()=>({items:[]})};
+ let reads=0;
+ const {api,rest}=setup({clusterRegistry:registry,productEvidence:{run:async(tool,args,context)=>{reads++;assert.equal(tool,'host_status');assert.equal(context.actor.sub,ALICE.sub);assert.equal(context.req.actor.sub,ALICE.sub);assert.equal(args.controlCenterId,'cc1');return {source:'polyon:host-status',wrapped:'authorised host inventory',digest:'sha256:'+'a'.repeat(64),summary:'partial signed snapshot'};}}});
+ const actor={...ALICE,assurance:'aal1'};
+ const fleet=await call(api,actor,'POST','/api/os-shell/commands',{command:'polyon.fleet.status',arguments:{clusterId:'sp1'},requestId:randomUUID()});
+ assert.equal(fleet.status,200,fleet.text);assert.equal(fleet.json.applied,false);assert.match(fleet.json.data.text,/"clusterId":"sp1"/);
+ const hosts=await call(api,actor,'POST','/api/os-shell/commands',{command:'polyon.host.status',arguments:{controlCenterId:'cc1'},requestId:randomUUID()});
+ assert.equal(hosts.status,200,hosts.text);assert.equal(reads,1);assert.equal(rest.tables.agent_proposal,undefined);assert.equal(rest.tables.os_shell_request,undefined);
+ const system=await call(api,ADMIN,'GET','/api/agent/admin/system');assert.ok(system.json.tools.includes('fleet_status'));assert.ok(!system.json.tools.includes('host_status'));
 });

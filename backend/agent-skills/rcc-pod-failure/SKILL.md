@@ -1,10 +1,16 @@
 ---
 name: rcc-pod-failure
 description: Pod 장애(CrashLoopBackOff, ImagePullBackOff, Pending, OOMKilled, Readiness 실패) 원인 분석 절차. 특정 Pod의 장애·재시작·앱 오류 조사에 사용한다.
-version: "1.3.0"
+version: "1.4.0"
 ---
 
 # Pod 장애 분석
+
+## 중앙 대상 유지
+- `agent_status.managedClusters`에서 대상을 발견하고 `fleet_status`로 현재 상태를 확인한다. CC1도 포함해 모든 Kubernetes 조회·계획·검증에 같은 `clusterId`를 명시한다. 전체 상태 질문은 여러 대상을 각각 읽고, 변경 대상이 모호하면 필요한 대상만 확인한다.
+- `route_evaluate`를 쓰는 진단·재시작 경로에도 `intent.target.clusterId`를 넣는다. 계획의 `clusterUid`를 변경 요청의 `expectedClusterUid`에 그대로 보존하고, UID·세대·안정된 요청 식별자를 함께 유지한다. 원격 실패를 CC1 조회나 새 요청으로 대체하지 않는다.
+- 중앙 대표 주소는 https://rcc.opl.io.kr 이다. CC1 전용 앱·이미지 반입·저장소·인증서 지식을 SP1·CC2의 현재 구성으로 가정하지 않는다. 대상의 등록 변경 범위와 실제 계획을 확인한다. Linux 보고 조회는 OS 변경 권한이 아니다.
+
 
 ## 범위와 근거
 - 읽기 전용 조사다. 사용자 요청이 조사라면 변경 제안을 자동 생성하지 않는다.
@@ -27,7 +33,7 @@ version: "1.3.0"
 - 재시작을 사용자가 요청한 경우, 현재 실행 범위인 `polyon-rcc-change`의 Deployment에만 `deployment_restart_plan`을 사용한다. 다른 업무/네임스페이스는 미지원으로 표시하며 우회하지 않는다.
 - 계획의 expectedUid·expectedGeneration 그대로 `deployment_restart_request`에 전달한다. 안정된 requestId를 유지한다. 승인 전 재시작은 실행되지 않는다. 승인은 기존 명시적 사용자 승인 경로를 사용한다.
 - `request_status`로 원래 Shell 요청(type=shell), 반환 제안 식별자(type=proposal)를 조회한다. 역사적 Applied는 현재 서비스 정상의 증거가 아니다.
-- 적용 후 `deployment_verify`(namespace, name, expectedUid, restartRequest=원래 요청 식별자, ingress=대상을 선택하는 기존 Ingress)를 사용한다. Ingress가 없고 HTTP ClusterIP Service가 있으면 service 인자로 내부 루트 응답을 확인한다. 둘 다 없으면 rollout만 확인했다고 보고한다. HTTP/TLS 확인과 실제 업무 기능은 구분한다.
+- 적용 후 `deployment_verify`(namespace, name, expectedUid, restartRequest=원래 요청 식별자, ingress=대상을 선택하는 기존 Ingress)를 사용한다. Ingress가 없고 로컬 CC1의 HTTP ClusterIP Service가 있으면 service 인자로 내부 루트 응답을 확인할 수 있다. SP1·CC2의 내부 Service 주소는 CC1에서 직접 시험하지 않는다(주소 대역 중복 가능). 원격은 rollout 또는 공개 Ingress 근거만 보고한다. 둘 다 없으면 rollout만 확인했다고 보고한다. HTTP/TLS 확인과 실제 업무 기능은 구분한다.
 - 실패·불확실·타임아웃은 원래 작업을 조사한다. 새 식별자로 같은 재시작을 반복하지 않는다.
 - 호스트 로그가 필요한 경우 `host_journal_request`는 수집 작업 요청이며 즉시 조회가 아니다. 반환 host operation 식별자를 `request_status`(type=host, controlCenterId)로 추적한다. 비활성 기능을 우회하지 않는다.
 

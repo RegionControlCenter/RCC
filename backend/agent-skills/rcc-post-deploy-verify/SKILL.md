@@ -1,10 +1,16 @@
 ---
 name: rcc-post-deploy-verify
 description: RCC 배포 직후 검증 체크리스트(이미지 태그 일치, 롤아웃 완료, 핵심 엔드포인트 준비, 에이전트 평면). 배포 후 확인 요청에 사용한다.
-version: "1.2.0"
+version: "1.3.0"
 ---
 
 # 배포 후 검증
+
+## 중앙 대상 유지
+- `agent_status.managedClusters`에서 대상을 발견하고 `fleet_status`로 현재 상태를 확인한다. CC1도 포함해 모든 Kubernetes 조회·계획·검증에 같은 `clusterId`를 명시한다. 전체 상태 질문은 여러 대상을 각각 읽고, 변경 대상이 모호하면 필요한 대상만 확인한다.
+- `route_evaluate`를 쓰는 진단·재시작 경로에도 `intent.target.clusterId`를 넣는다. 계획의 `clusterUid`를 변경 요청의 `expectedClusterUid`에 그대로 보존하고, UID·세대·안정된 요청 식별자를 함께 유지한다. 원격 실패를 CC1 조회나 새 요청으로 대체하지 않는다.
+- 중앙 대표 주소는 https://rcc.opl.io.kr 이다. CC1 전용 앱·이미지 반입·저장소·인증서 지식을 SP1·CC2의 현재 구성으로 가정하지 않는다. 대상의 등록 변경 범위와 실제 계획을 확인한다. Linux 보고 조회는 OS 변경 권한이 아니다.
+
 
 1. 이미지 일치: `list_pods`(polyon-rcc)에서 `polyon-rcc-web`, `polyon-rcc-backend`, `polyon-rcc-maintenance`의 이미지가 이번 승인된 배포 계획의 각 이미지와 일치하는지 확인한다. 부분 배포는 서로 다른 태그일 수 있으므로 태그 동일만으로 판단하지 않는다(maintenance는 backend 이미지 공용).
 2. 롤아웃: 각 Deployment가 Ready 1/1, 이전 ReplicaSet Pod가 남아 있지 않은지, 재시작 0인지 확인한다.

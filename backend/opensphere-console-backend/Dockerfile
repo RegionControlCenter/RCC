@@ -52,6 +52,7 @@ COPY opensphere-console-backend/agent-openclaw.js ./agent-openclaw.js
 COPY opensphere-console-backend/openclaw-release.json ./openclaw-release.json
 COPY opensphere-console-backend/agent-release-state.js ./agent-release-state.js
 COPY opensphere-console-backend/agent-self-status.js ./agent-self-status.js
+COPY opensphere-console-backend/agent-fleet-status.js ./agent-fleet-status.js
 COPY opensphere-console-backend/r2d2-build.json ./r2d2-build.json
 COPY opensphere-console-backend/agent-runtime.js ./agent-runtime.js
 COPY opensphere-console-backend/gateway-resources.js ./gateway-resources.js

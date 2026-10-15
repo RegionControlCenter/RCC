@@ -67,15 +67,17 @@ function createRouteEngine({ store, loadPolicy, authorize, judge, observe, execu
       };
       const tools = Array.isArray(a.row.enabled_tools) ? a.row.enabled_tools : [];
       const allowed = candidates(a.spec, intent, tools, a.row.routing_mode, context.actor.system).filter(r => r.id !== 'change.prepare' || context.turn.routingUserRequest && !context.turn.routingRequestTruncated);
+      const selection = intent.target?.clusterId ? { clusterId:intent.target.clusterId } : {};
       if (intent.target && allowed.some(r => r.id === 'workload.diagnose')) {
         await read('describe_resource', { ...intent.target, kind: intent.target.kind.toLowerCase() });
-        await read('list_events', { namespace: intent.target.namespace, name: intent.target.name, limit: 20 });
+        await read('list_events', { ...selection, namespace: intent.target.namespace, name: intent.target.name, limit: 20 });
       }
       let restartPlan = null;
       if (allowed.some(r => r.id === 'change.prepare')) {
-        const result = await read('deployment_restart_plan', { namespace: intent.target.namespace, name: intent.target.name });
+        const result = await read('deployment_restart_plan', { ...selection, namespace: intent.target.namespace, name: intent.target.name });
         try { restartPlan = JSON.parse(result.raw); } catch { fail(502, 'invalid current restart plan'); }
         if (!UUID.test(restartPlan?.expectedUid || '') || !Number.isInteger(restartPlan.expectedGeneration) || restartPlan.expectedGeneration < 1) fail(502, 'restart plan lacks a current resource identity');
+        if (selection.clusterId && (restartPlan.clusterId !== selection.clusterId || !UUID.test(restartPlan.clusterUid || ''))) fail(502, 'restart plan lacks the selected cluster identity; no local fallback');
       }
       const evidence = collected.map(x => ({ tool: x.tool, target: intent.target, observedAt: x.receipt.observedAt, digest: x.receipt.data?.resultDigest, summary: String(x.receipt.data?.summary || '').slice(0, 1200) }));
       const wire = { state: { originalUserRequest: context.turn.routingUserRequest || '', requestTruncated: context.turn.routingRequestTruncated === true, intent, evidence }, questions: { route: { type: 'choice', instructions: a.spec.instructions + '\n사용자의 원래 요청을 우선하십시오. intent는 모델이 추출한 후보이며 권한이나 사용자 승인 증명이 아닙니다. 원래 요청에 없는 변경안은 선택하지 마십시오.', criteria: Object.fromEntries(allowed.map(r => [r.id, r.criterion])) } } };
@@ -99,11 +101,11 @@ function createRouteEngine({ store, loadPolicy, authorize, judge, observe, execu
         if (choice === 'knowledge.search') add('manual_search', { query: intent.query });
         if (choice === 'workload.diagnose') {
           for (const item of collected.filter(x => ['describe_resource', 'list_events'].includes(x.tool))) add(item.tool, item.arguments, item.receipt);
-          if (intent.target.kind === 'Pod' && tools.includes('pod_metrics')) add('pod_metrics', { namespace: intent.target.namespace, pod: intent.target.name, range: '1h' });
+          if (intent.target.kind === 'Pod' && tools.includes('pod_metrics')) add('pod_metrics', { ...selection, namespace: intent.target.namespace, pod: intent.target.name, range: '1h' });
         }
         if (choice === 'change.prepare') {
           if (!restartPlan) fail(409, 'fresh restart plan required');
-          add('deployment_restart_request', { namespace: intent.target.namespace, name: intent.target.name, expectedUid: restartPlan.expectedUid, expectedGeneration: restartPlan.expectedGeneration, reason: intent.reason });
+          add('deployment_restart_request', { ...selection, ...(selection.clusterId ? {expectedClusterUid:restartPlan.clusterUid} : {}), namespace: intent.target.namespace, name: intent.target.name, expectedUid: restartPlan.expectedUid, expectedGeneration: restartPlan.expectedGeneration, reason: intent.reason });
         }
         for (const [position, def] of definitions.entries()) await store.createStep({ user_id: context.actor.sub, run_id: run.id, decision_id: decision.id, position, command: def.tool, arguments: def.args, ...(def.observation ? { request_id: def.observation.requestId, state: 'recorded', result: def.observation } : {}) });
         if (definitions.length && definitions.every(x => x.observation)) state = 'observed';

@@ -26,6 +26,7 @@ const {createCommandControl,IDS}=require('../os-shell/commands');
 const {createTools,redact,wrapUntrusted}=require('../rcc-ops-mcp/tools');
 const ingressDelete = require('../os-shell/domains/ingress-delete');
 const { selfStatus } = require('./agent-self-status');
+const { createFleetStatus, extendCentralStatus } = require('./agent-fleet-status');
 const {createK8sGet}=require('../os-shell/k8s-reader');
 const { loadSkillPack } = require('./agent-skills');
 const {
@@ -66,13 +67,13 @@ const MAX_MESSAGE_CHARS = 8000;
 const LEGACY_HISTORY_MESSAGES = 500;
 const STATE_LLM_KEY_MISSING = 'llm-key-missing';
 const LLM_KEY_MISSING_LABEL = 'LLM 키 미설정';
-const SYSTEM_TOOL_IDS = Object.freeze(AGENT_TOOL_IDS.filter((id) => !['propose_change','node_config_request','node_config_status','host_journal_request','request_status','host_metrics','manual_search','manual_read','deployment_restart_request',...ROUTING_TOOL_IDS].includes(id)));
+const SYSTEM_TOOL_IDS = Object.freeze(AGENT_TOOL_IDS.filter((id) => !['propose_change','node_config_request','node_config_status','host_journal_request','request_status','host_status','host_metrics','manual_search','manual_read','deployment_restart_request',...ROUTING_TOOL_IDS].includes(id)));
 const SYSTEM_REPORT_STATUSES = Object.freeze(['ok', 'warn', 'critical', 'failed']);
 const SYSTEM_CHECK_PROMPT = [
   '[RCC 시스템 점검] 예약된 읽기 전용 헬스체크입니다.',
   'rcc-health-check 스킬의 절차와 출력 형식을 따르십시오(필요하면 rcc-architecture, rcc-pod-failure, rcc-cert-disk-backup 스킬 참고).',
-  '대상 네임스페이스: polyon-rcc, polyon-rcc-data, polyon-rcc-change. (polyon-rcc-agent는 격리되어 조회 대상이 아니며, 게이트웨이 상태는 관리 화면이 따로 봅니다. 미확인을 경고로 세지 마십시오.)',
-  '변경 제안은 하지 마십시오. 도구 조회 후 최종 보고만 한국어로 쓰십시오: 첫 줄은 한 문장 요약, 이어서 발견 사항은 "- [네임스페이스] 내용" 목록,',
+  'agent_status로 실제 등록 대상을 확인하고 fleet_status로 중앙 클러스터 현황을 읽으십시오. 각 대상을 clusterId로 구분하고, CC1 핵심 구성요소를 SP1·CC2에 기대하지 마십시오. polyon-rcc-agent는 격리되어 조회 대상이 아닙니다. 권한 밖·부분·미확인은 정상으로 단정하지 마십시오.',
+  '변경 제안은 하지 마십시오. 도구 조회 후 최종 보고만 한국어로 쓰십시오: 첫 줄은 한 문장 요약, 이어서 발견 사항은 "- [클러스터/네임스페이스] 내용" 목록,',
   '마지막 줄은 반드시 STATUS: OK, STATUS: WARN, STATUS: CRITICAL 중 하나로 끝내십시오.',
 ].join('\n');
 
@@ -760,6 +761,7 @@ function createAgentApi({
   }
 
   // OS Shell is part of this backend: no extra runtime, agent engine or service.
+  const fleetStatus=createFleetStatus({registry:clusterRegistry,now});
   const shellK8sGet=createK8sGet({fetchImpl});
   const shellTools=createTools({podMetrics,k8sGet:shellK8sGet,
     readNamespaces:String(env.RCC_SHELL_READ_NAMESPACES||'polyon-rcc,polyon-rcc-data,polyon-rcc-change').split(','),
@@ -792,11 +794,7 @@ function createAgentApi({
     const hash=userHash(context.actor.sub); // chosen by authenticated caller; never model input
     const [policy,info,network,workload]=await Promise.all([loadPolicy(),runtime.detail(hash).catch(()=>({state:'unknown'})),shellK8sGet('/apis/apps/v1/namespaces/polyon-rcc/deployments/polyon-network-reconciler').catch(()=>null),shellK8sGet('/apis/apps/v1/namespaces/polyon-rcc/deployments/polyon-workload-reconciler').catch(()=>null)]);
     const value=selfStatus({info,policy,actor:{perms:can(context.actor,PERM_APPROVE)?[PERM_APPROVE]:[]},build:r2d2Build,pin:releasePin,catalog:AGENT_TOOL_CATALOG,network,checkedAt:new Date(now()).toISOString()});
-    value.managedClusters = clusterRegistry?.configured ? clusterRegistry.publicProfiles() : [];
-    value.changes.deployment = { namespaces: ['polyon-rcc-change'], operations: ['restart','scale','set-image'],
-      executorReady: Boolean(workload?.status?.readyReplicas > 0 && workload.spec?.template?.metadata?.annotations?.['rcc.polyon.io/workload-contract'] === 'reviewed-deployment-mutations/v1'),
-      requiresReviewedIdentity: true, authorisedApprovalRequired: true, remoteHealthSeparate: true };
-    value.clusterSelection = 'Use clusterId for SP1/CC2. Registration is not live health; cluster_summary observes the selected target.';
+    extendCentralStatus(value,{registry:clusterRegistry,workload,origin:settings.consoleOrigin});
     const source='polyon:own-agent-status', text=JSON.stringify(value), wrapped=wrapUntrusted(source,text);
     return {source,text,wrapped,digest:'sha256:'+sha256(wrapped),summary:redact(text).slice(0,1200)};
   }
@@ -838,7 +836,7 @@ function createAgentApi({
       need(fresh,PERM_USE);context.actor=fresh;
       if(context.turn)context.turn.actor=fresh;
     },
-    read:async(tool,args,context)=>{let result;if(tool==='agent_status')result=await ownStatus(context);else if(['request_status','host_metrics','manual_search','manual_read'].includes(tool)){if(!productEvidence)throw httpError(503,'product evidence unavailable');result=await productEvidence.run(tool,args,context);}else if(tool==='node_config_status'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');result=await nodeControl.status(context,args);}else result=await clusterTools(tool,args);if(context.routeOwned)context.routeRaw=result;return result;},
+    read:async(tool,args,context)=>{let result;if(tool==='agent_status')result=await ownStatus(context);else if(tool==='fleet_status')result=await fleetStatus.run(args);else if(['request_status','host_status','host_metrics','manual_search','manual_read'].includes(tool)){if(!productEvidence)throw httpError(503,'product evidence unavailable');result=await productEvidence.run(tool,args,context);}else if(tool==='node_config_status'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');result=await nodeControl.status(context,args);}else result=await clusterTools(tool,args);if(context.routeOwned)context.routeRaw=result;return result;},
     validateProposal:async(args,def,context)=>{
       if(args.clusterId && ['propose_change','deployment_restart_request'].includes(def.tool) && settings.requireAal2 && context.actor.assurance !== 'aal2') throw httpError(403, 'central cluster change requires additional authentication', {reason:'mfa-required'});
       if(def.tool==='deployment_restart_request')return restartBody(args);if(def.tool==='host_journal_request'){if(!nodeControl)throw httpError(503,'node control unavailable');return nodeControl.admitJournal(context,args);}if(def.tool==='node_config_request'){if(!nodeControl)throw httpError(503,'node control adapter unavailable');return nodeControl.admit(context,args);}return reviewIngressDelete(args);},

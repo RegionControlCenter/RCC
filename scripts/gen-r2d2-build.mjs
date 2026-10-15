@@ -9,6 +9,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { values } = parseArgs({ options: { id: { type: 'string' }, upstream: { type: 'string' } } });
 if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,99}$/.test(values.id || '')) throw new Error('--id must be an explicit build identifier');
 const files = ['package.json', 'src/app/core/agent.service.ts', 'src/app/core/http.service.ts', 'src/app/pages/admin-agent.ts', 'src/app/pages/agent-routing.ts', 'src/app/core/auth-step-up.service.ts', 'src/app/core/agent-chat.store.ts', 'src/app/os/os-step-up-modal.ts', 'src/app/os/os-agent-transcript.ts', 'src/app/core/agent-nav.ts', 'src/app/app.routes.ts', 'backend/os-shell/control-tools.js', 'backend/os-shell/commands.js', 'backend/rcc-ops-mcp/tools.js', 'backend/rcc-ops-mcp/server.js', 'backend/supabase/migrations/0051_polyon_agent_routing.sql', 'backend/supabase/migrations/0052_polyon_agent_capabilities.sql'];
+files.push('backend/os-shell/evidence.js');
+for (const dir of await readdir(path.join(root, 'backend/agent-skills'), { withFileTypes:true })) {
+  if (dir.isDirectory()) files.push(`backend/agent-skills/${dir.name}/SKILL.md`);
+}
 files.push('src/app/pages/argocd-page.ts', 'src/app/core/auth.service.ts', 'nginx/rcc.conf.template', 'src/app/core/console-admin.guard.ts',
   'src/app/os/os-shell.ts', 'src/app/core/search.service.ts');
 for (const dir of ['backend/opensphere-console-backend', 'src/app/pages/openclaw', 'backend/os-shell/domains', 'backend/network-reconciler']) {

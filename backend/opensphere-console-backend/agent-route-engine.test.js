@@ -9,7 +9,8 @@ const { CONTROL_TOOL_IDS } = require('./agent-route-catalog');
 const { IDS, DEFINITIONS, REVISION } = require('../os-shell/commands');
 const ALICE = '11111111-1111-4111-8111-111111111111', BOB = '22222222-2222-4222-8222-222222222222';
 const matches = re => e => re.test(e.msg || e.message || '');
-function harness(mode = 'enforce_read', choice = 'knowledge.search') {
+function harness(mode = 'enforce_read', choice = 'knowledge.search', options = {}) {
+  const observations=[], dispatched=[];
   let clock = 1000000, executions = 0, judgments = 0, revoked = false, explode = false;
   const spec = structuredClone(policy.DEFAULT_POLICY), version = { id: randomUUID(), spec, content_digest: policy.digest(spec) };
   const profileId = randomUUID();
@@ -44,11 +45,11 @@ function harness(mode = 'enforce_read', choice = 'knowledge.search') {
   const engine = createRouteEngine({ store, now, loadPolicy: async () => row,
     authorize: async (c, proposal) => { if (revoked) throw { code: 403, msg: 'permission revoked' }; if (proposal && c.actor.assurance !== 'aal2') throw { code: 403, msg: 'additional authentication required', reason: 'mfa-required' }; },
     judge: async (_c, wire) => { judgments++; return { model: 'jev-test', answers: { route: { type: 'choice', choice, confidence: .9, probabilities: Object.fromEntries(Object.keys(wire.questions.route.criteria).map(k => [k, k === choice ? .9 : .01])) } } }; },
-    observe: async (_c, tool) => ({ receipt: receipt(tool), raw: JSON.stringify({ expectedUid: '77777777-7777-4777-8777-777777777777', expectedGeneration: 2 }) }),
-    execute: async (_c, tool, _args, id) => { executions++; if (explode) throw { code: 503, msg: 'lost response' }; return receipt(tool, id); },
+    observe: async (_c, tool, args) => {observations.push({tool,args});return { receipt: receipt(tool), raw: JSON.stringify({ expectedUid: '77777777-7777-4777-8777-777777777777', expectedGeneration: 2, ...(args.clusterId ? {clusterId:options.wrongCluster || args.clusterId,clusterUid:'88888888-8888-4888-8888-888888888888'} : {}) }) };},
+    execute: async (_c, tool, _args, id) => { executions++; dispatched.push({tool,args:_args}); if (explode) throw { code: 503, msg: 'lost response' }; return receipt(tool, id); },
     audit: async () => {},
   });
-  return { engine, ctx, store, row, tables, spec, version, counts: () => ({ executions, judgments }), expire: () => { clock += 400000; }, revoke: () => { revoked = true; }, explode: () => { explode = true; } };
+  return { engine, ctx, store, row, tables, spec, version, observations, dispatched, counts: () => ({ executions, judgments }), expire: () => { clock += 400000; }, revoke: () => { revoked = true; }, explode: () => { explode = true; } };
 }
 const knowledge = { intent: { goal: 'knowledge', query: '문서 검색' } };
 const restart = { intent: { goal: 'prepare_change', reason: '격리된 시험 대상의 재시작 변경안 준비', target: { kind: 'Deployment', namespace: 'polyon-rcc-change', name: 'trial' } } };
@@ -153,4 +154,29 @@ test('tool disabled during the durable claim is rechecked before any operation',
  const h=harness(),result=await h.engine.evaluate(h.ctx,knowledge),s=result.steps[0],original=h.store.claim;
  h.store.claim=async(...args)=>{const claimed=await original(...args);h.row.enabled_tools=h.row.enabled_tools.filter(t=>t!=='manual_search');return claimed;};
  await assert.rejects(h.engine.dispatch(h.ctx,{decisionId:s.decision_id,stepId:s.id}),matches(/uncertain/));assert.equal(h.counts().executions,0);
+});
+
+test('central routing preserves each selected cluster through evidence, frozen restart inputs and dispatch', async () => {
+  for(const clusterId of ['cc1','sp1','cc2']){
+    const h=harness('enforce_proposal','change.prepare');
+    const input=structuredClone(restart);input.intent.target.clusterId=clusterId;
+    const r=await h.engine.evaluate(h.ctx,input),s=r.steps[0];
+    assert.ok(h.observations.every(o=>o.args.clusterId===clusterId));
+    assert.equal(s.arguments.clusterId,clusterId);assert.equal(s.arguments.expectedClusterUid,'88888888-8888-4888-8888-888888888888');
+    await h.engine.dispatch(h.ctx,{decisionId:s.decision_id,stepId:s.id});
+    assert.equal(h.dispatched[0].args.clusterId,clusterId);assert.equal(h.counts().executions,1);
+  }
+});
+test('central routing rejects a plan from another cluster before judgment or any proposal', async () => {
+  const h=harness('enforce_proposal','change.prepare',{wrongCluster:'cc1'}),input=structuredClone(restart);input.intent.target.clusterId='sp1';
+  await assert.rejects(h.engine.evaluate(h.ctx,input),matches(/selected cluster/));
+  assert.equal(h.counts().executions,0);assert.equal(h.counts().judgments,0);assert.equal((h.tables.agent_route_step || []).length,0);
+});
+test('remote diagnosis keeps the target for events and optional pod metrics, without widening legacy or protected scope', async () => {
+  const h=harness('enforce_read','workload.diagnose');
+  const r=await h.engine.evaluate(h.ctx,{intent:{goal:'diagnose',target:{clusterId:'sp1',kind:'Pod',namespace:'kube-system',name:'coredns'}}});
+  assert.ok(h.observations.every(o=>o.args.clusterId==='sp1'));
+  assert.equal(r.steps.find(s=>s.command==='pod_metrics').arguments.clusterId,'sp1');
+  assert.throws(()=>policy.validateIntent({goal:'diagnose',target:{clusterId:'sp1',kind:'Pod',namespace:'polyon-rcc-agent',name:'x'}}),matches(/scope/));
+  assert.throws(()=>policy.validateIntent({goal:'diagnose',target:{clusterId:'../cc1',kind:'Pod',namespace:'default',name:'x'}}),matches(/cluster/));
 });

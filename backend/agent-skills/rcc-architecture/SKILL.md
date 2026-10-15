@@ -1,10 +1,16 @@
 ---
 name: rcc-architecture
 description: PolyON 중앙 RCC 구성·네임스페이스·Supabase·Gitea·인증·NetworkPolicy·배포·매뉴얼 지식. RCC 구조나 "어디서 무엇이 도는지" 질문에 먼저 읽는다.
-version: "1.3.0"
+version: "1.4.0"
 ---
 
 # 중앙 RCC 아키텍처 지식 (rcc.opl.io.kr)
+
+## 중앙 대상 유지
+- `agent_status.managedClusters`에서 대상을 발견하고 `fleet_status`로 현재 상태를 확인한다. CC1도 포함해 모든 Kubernetes 조회·계획·검증에 같은 `clusterId`를 명시한다. 전체 상태 질문은 여러 대상을 각각 읽고, 변경 대상이 모호하면 필요한 대상만 확인한다.
+- `route_evaluate`를 쓰는 진단·재시작 경로에도 `intent.target.clusterId`를 넣는다. 계획의 `clusterUid`를 변경 요청의 `expectedClusterUid`에 그대로 보존하고, UID·세대·안정된 요청 식별자를 함께 유지한다. 원격 실패를 CC1 조회나 새 요청으로 대체하지 않는다.
+- 중앙 대표 주소는 https://rcc.opl.io.kr 이다. CC1 전용 앱·이미지 반입·저장소·인증서 지식을 SP1·CC2의 현재 구성으로 가정하지 않는다. 대상의 등록 변경 범위와 실제 계획을 확인한다. Linux 보고 조회는 OS 변경 권한이 아니다.
+
 
 - 중앙 RCC는 CC1에 위치하며 CC1·SP1·CC2를 별도 관리 대상으로 조회·승인형 제어한다. 공개 대표 주소는 https://rcc.opl.io.kr 이며, 물리 호스트·기존 controlCenterId는 바꾸지 않는다.
 - 변경 대상은 clusterId와 고유 clusterUid로 구분하며, 원격 연결 오류를 CC1 자료로 대체하지 않는다. 등록됐다는 사실과 실제 현재 상태를 구분한다.
@@ -46,3 +52,7 @@ version: "1.3.0"
 
 ## 답변 원칙
 - 위 지식은 배경일 뿐이다. 현재 상태는 반드시 rccops 도구로 확인한 근거로 말한다.
+
+## 중앙 현황 조회
+- 홈 대시보드는 등록 클러스터 카드와 Linux 보고 목록을 표시한다. 22는 `fleet_status`로 노드·활성 파드 준비·완료 작업·버전·현재 프로세서/메모리와 측정 범위를 읽는다. 등록, 현재 관측, 이력, 실제 업무 기능은 구분한다.
+- `host_status`는 기존 호스트 읽기 권한·센터 배정을 재검증해 목록/상세를 제공한다. 실제 호스트 식별자로 조회하며 중앙 controlCenterId는 cc1로 유지될 수 있다. 운영체제·커널·가동 시간·루트 디스크·부하·실패 서비스·부분 수집을 보고할 수 있지만 원격 OS 실행 권한을 추가한 것은 아니다.

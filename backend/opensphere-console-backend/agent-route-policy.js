@@ -4,6 +4,7 @@ const { ROUTES, ROUTING_TOOL_IDS, COVERED_TOOL_IDS, READ_NAMESPACES, TARGET_KIND
 const fail = (code, msg, reason) => { throw { code, msg, ...(reason ? { reason } : {}) }; };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DNS = /^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$/;
+const LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 const MODES = Object.freeze(['off', 'shadow', 'enforce_read', 'enforce_proposal']);
 function object(x, allowed, label) {
   if (!x || typeof x !== 'object' || Array.isArray(x) || Object.getPrototypeOf(x) !== Object.prototype || Object.keys(x).some(k => !allowed.includes(k))) fail(400, `invalid ${label}`);
@@ -57,9 +58,13 @@ function validateIntent(raw) {
   const reason = text(b.reason, 500, 'change reason', true);
   let target = null;
   if (b.target != null) {
-    const t = object(b.target, ['kind', 'namespace', 'name'], 'routing target');
-    if (!TARGET_KINDS.includes(t.kind) || !READ_NAMESPACES.includes(t.namespace) || !DNS.test(t.name || '')) fail(400, 'routing target is outside the admitted scope');
-    target = { kind: t.kind, namespace: t.namespace, name: t.name };
+    const t = object(b.target, ['clusterId', 'kind', 'namespace', 'name'], 'routing target');
+    if (t.clusterId !== undefined && !LABEL.test(t.clusterId || '')) fail(400, 'invalid routing cluster');
+    // Legacy unqualified calls retain their original scope. Explicit targets
+    // use the same registered reader authority as central Kubernetes tools.
+    const namespaceAllowed = t.clusterId ? LABEL.test(t.namespace || '') && t.namespace !== 'polyon-rcc-agent' : READ_NAMESPACES.includes(t.namespace);
+    if (!TARGET_KINDS.includes(t.kind) || !namespaceAllowed || !DNS.test(t.name || '')) fail(400, 'routing target is outside the admitted scope');
+    target = { ...(t.clusterId ? { clusterId:t.clusterId } : {}), kind: t.kind, namespace: t.namespace, name: t.name };
   }
   if (b.goal === 'knowledge' && !query) fail(400, 'knowledge routing needs a query');
   return { goal: b.goal, query, target, reason };
