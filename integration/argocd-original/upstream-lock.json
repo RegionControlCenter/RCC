@@ -1,0 +1,14 @@
+{
+  "version": "v3.5.5",
+  "archive": "https://codeload.github.com/argoproj/argo-cd/tar.gz/refs/tags/v3.5.5",
+  "archiveSha256": "db1fbdbb8ae32b4a24dcc8f16b2bfc19bd263042c65211b00ceb87bd777a2b2b",
+  "uiTreeSha256": "d0b3b9cec022b38679d43f079426b8a4cb47a150871f2e7c8762ae56f7c3f71f",
+  "uiFileCount": 389,
+  "pnpmLockSha256": "154387b81a0ee99955ba54d9ba812a94b533166e2284335b10191d1699738b40",
+  "argoUiCommit": "c089d1d2d84df87f3712ae661273a5ab0d1ef3b0",
+  "packageManager": "pnpm@10.28.1",
+  "license": "Apache-2.0",
+  "uiBase": "/argocd/",
+  "apiBase": "/api/platform/argocd/console/",
+  "assetBase": "/argocd-assets/v3.5.5/"
+}

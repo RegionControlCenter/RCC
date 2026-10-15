@@ -4,7 +4,8 @@
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
-    "prebuild": "node scripts/verify-manual-ui.mjs --source",
+    "prebuild": "node scripts/verify-manual-ui.mjs --source && node scripts/build-argocd-original.mjs --ensure",
+    "build:argocd": "node scripts/build-argocd-original.mjs",
     "build": "ng build",
     "postbuild": "node scripts/verify-manual-ui.mjs --dist dist/opensphere-console/browser",
     "manual:seed": "node backend/manual-seeds/build-manual-seed.js",

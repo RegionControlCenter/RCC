@@ -1,0 +1,10 @@
+p, role:rcc-native-view, applications, get, rcc-platform/*, allow
+p, role:rcc-native-view, applications, get, rcc-openclaw-updates/*, allow
+p, role:rcc-native-view, applicationsets, get, rcc-platform/*, allow
+p, role:rcc-native-view, applicationsets, get, rcc-openclaw-updates/*, allow
+p, role:rcc-native-view, projects, get, *, allow
+p, role:rcc-native-view, repositories, get, *, allow
+p, role:rcc-native-view, clusters, get, *, allow
+p, role:rcc-native-view, certificates, get, *, allow
+p, role:rcc-native-view, gpgkeys, get, *, allow
+p, role:rcc-native-view, accounts, get, *, allow

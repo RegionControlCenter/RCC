@@ -65,9 +65,14 @@ function pluginHostMatcher(segments: UrlSegment[]): UrlMatchResult | null {
 export const routes: Routes = [
   { path: '', component: RccOverviewPage, canActivate: [authenticatedGuard] },
   {
-    path: 'argocd',
+    path: 'argocd/summary',
     loadComponent: () => import('./pages/argocd-page').then(module => module.ArgoCdPage),
     canActivate: [authenticatedGuard, consoleAdminGuard],
+  },
+  {
+    path: 'argocd',
+    canActivate: [authenticatedGuard, consoleAdminGuard],
+    children: [{ path: '**', loadComponent: () => import('./pages/argocd-original-page').then(module => module.ArgoCdOriginalPage) }],
   },
   {
     path: 'studio/directus',

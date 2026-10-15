@@ -223,3 +223,45 @@ test('HTTP upstream client pins TLS host, injects only its server-side credentia
   assert.deepEqual(await client('/api/v1/applications'), { items: [] }); assert.equal(options.hostname, 'argocd-server.argocd.svc.cluster.local'); assert.equal(options.rejectUnauthorized, true); assert.equal(options.headers.authorization, 'Bearer server-only'); assert.equal(options.method, 'GET');
   await assert.rejects(client('https://other.invalid/api/v1/applications')); await assert.rejects(client('/api/v1/secrets'));
 });
+
+test('the original default hook sync form retains its strategy and uses the existing durable dispatcher once',async()=>{
+  const f=fixture();const native={method:'POST',path:'/api/v1/applications/rcc-cc1-web/sync',
+    body:{appNamespace:'argocd',revision:'main',prune:false,dryRun:false,strategy:{hook:{force:false}},resources:null,syncOptions:null},snapshot:{uid:UID,generation:1}};
+  const binding=await f.api.prepareNativeWrite(ACTOR,native);
+  assert.equal(binding.revision,REV);assert.equal(binding.strategy,'hook');assert.equal(f.calls.some(c=>c[0]==='kube'&&c[1]==='PATCH'),false);
+  const req={headers:{authorization:'Bearer isolated-fixture'}};
+  const first=await f.api.executeNativeWrite(req,ACTOR,binding,'원본 화면 격리 동기화 확인',KEY);
+  const second=await f.api.executeNativeWrite(req,ACTOR,binding,'원본 화면 격리 동기화 확인',KEY);
+  assert.equal(first.duplicate,false);assert.equal(second.duplicate,true);
+  const writes=f.calls.filter(c=>c[0]==='kube'&&c[1]==='PATCH');assert.equal(writes.length,1);
+  const operation=writes[0][3].find(p=>p.path==='/operation').value;
+  assert.deepEqual(operation.sync.syncStrategy,{hook:{force:false}});assert.equal(operation.sync.prune,false);assert.equal(operation.retry.limit,0);
+});
+test('the original sync form preserves the existing shared-resource protection',async()=>{
+  const f=fixture(),value=f.getCurrent();value.spec.syncPolicy={syncOptions:['FailOnSharedResource=true']};f.setCurrent(value);
+  const binding=await f.api.prepareNativeWrite(ACTOR,{method:'POST',path:'/api/v1/applications/rcc-cc1-web/sync',body:{revision:'main',syncOptions:{items:['FailOnSharedResource=true']}}});
+  await f.api.executeNativeWrite({headers:{}},ACTOR,binding,'공유 자원 보호 유지 검증',KEY);
+  const op=f.calls.find(c=>c[0]==='kube'&&c[1]==='PATCH')[3].find(p=>p.path==='/operation').value;
+  assert.deepEqual(op.sync.syncOptions,['FailOnSharedResource=true','Force=false','Replace=false']);
+});
+test('malformed native option containers fail before dispatch rather than becoming internal errors',async()=>{
+  for(const body of [{strategy:[]},{strategy:{hook:'invalid'}},{syncOptions:{items:{}}},{resources:{}},{retryStrategy:[]}]){
+    const f=fixture();await assert.rejects(f.api.prepareNativeWrite(ACTOR,{method:'POST',path:'/api/v1/applications/rcc-cc1-web/sync',body}),error=>error.code===400);
+    assert.equal(f.calls.filter(c=>c[0]==='kube'&&c[1]==='PATCH').length,0);assert.equal(f.store.length,0);
+  }
+});
+test('native preparation never permits different snapshots, unreviewed revisions or destructive form options',async()=>{
+  for(const input of [
+    {method:'DELETE'}, {path:'/api/v1/applications/rcc-cc1-openclaw-system/sync'},
+    {snapshot:{uid:KEY,generation:1}}, {snapshot:{uid:UID,generation:2}},
+    {body:{revision:'unreviewed'}},{body:{revision:'main',prune:true}},
+    {body:{revision:'main',strategy:{apply:{force:true}}}},
+    {body:{revision:'main',strategy:{hook:{force:true}}}},
+    {body:{revision:'main',resources:[{kind:'Deployment',name:'other'}]}},
+    {body:{revision:'main',syncOptions:{items:['Replace=true']}}},
+    {body:{revision:'main',retryStrategy:{limit:2}}}
+  ]){
+    const f=fixture();await assert.rejects(()=>f.api.prepareNativeWrite(ACTOR,{method:'POST',path:'/api/v1/applications/rcc-cc1-web/sync',body:{revision:'main'},...input}));
+    assert.equal(f.calls.some(c=>c[0]==='kube'&&c[1]==='PATCH'),false);assert.equal(f.store.length,0);
+  }
+});

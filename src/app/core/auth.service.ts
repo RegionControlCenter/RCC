@@ -68,6 +68,7 @@ export class AuthService {
   readonly user = signal('');
   readonly groups = signal<string[]>([]);
   readonly roles = signal<string[]>([]);
+  readonly authorizationReady = signal(false);
   readonly email = signal('');
   readonly name = signal('');
   readonly subject = signal('');
@@ -141,7 +142,7 @@ export class AuthService {
     this.saveSession(incoming);
     this.scheduleSessionRefresh(incoming);
     const groups = Array.isArray(verified.groups) ? verified.groups : [];
-    this.groups.set(groups); this.roles.set(groups);
+    this.groups.set(groups); this.roles.set(groups); this.authorizationReady.set(true);
     this.loginRequired.set(false);
   }
 
@@ -372,6 +373,7 @@ export class AuthService {
     this.user.set(String(metadata['preferred_username'] || this.email() || this.subject()));
     // Supabase access tokens authenticate the user. Console authorization is
     // evaluated server-side from console.operator_role and loaded below.
+    this.authorizationReady.set(false);
     this.groups.set([]);
     this.roles.set([]);
     this.tokenExp.set(exp);
@@ -398,6 +400,7 @@ export class AuthService {
       this.refreshTimer = null;
     }
     this.accessToken = '';
+    this.authorizationReady.set(false);
     this.user.set(''); this.groups.set([]); this.roles.set([]); this.email.set(''); this.name.set(''); this.subject.set(''); this.tokenExp.set(0);
     this.assurance.set('aal1');
     this.pendingMfaSession = null;
@@ -543,17 +546,21 @@ export class AuthService {
    * though that role is not embedded in a generic Supabase access token.
    */
   private async refreshAuthorization(): Promise<void> {
+    const token=this.accessToken,epoch=this.sessionEpoch;
+    try {
     const response = await fetch('/api/identity/session', {
       cache: 'no-store',
       headers: { authorization: `Bearer ${this.accessToken}`, accept: 'application/json' },
     });
     const body = await response.json().catch(() => ({})) as { groups?: unknown; error?: string };
+    if(token!==this.accessToken||epoch!==this.sessionEpoch)throw new Error('로그인 세션이 변경됐습니다.');
     if (!response.ok) throw new Error(body.error || '콘솔 권한을 확인하지 못했습니다.');
     const groups = Array.isArray(body.groups)
       ? body.groups.map((group) => String(group).trim()).filter(Boolean)
       : [];
     this.groups.set(groups);
     this.roles.set(groups);
+    } finally { if(token===this.accessToken&&epoch===this.sessionEpoch)this.authorizationReady.set(true); }
   }
 
   private jwtClaim(token: string, claim: string): unknown {

@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const vm = require('node:vm');
-const { SESSION_PATH, LOGOUT_PATH, PREFIX, APP_PATH, COOKIE, TTL, parsePath, nativeHtml, createArgoConsole } = require('./argocd-console');
+const { SESSION_PATH, INTENT_PATH, LOGOUT_PATH, PREFIX, APP_PATH, COOKIE, TTL, parsePath, nativeHtml, createArgoConsole } = require('./argocd-console');
 const origin = 'https://console.example.invalid';
 const key = Buffer.alloc(32, 7);
 const makeToken = (sub, exp) => ['fixture', Buffer.from(JSON.stringify({ sub, exp })).toString('base64url'), 'fixture'].join('.');
@@ -51,6 +51,11 @@ test('native routing preserves the real frontend but rejects encoded traversal b
   for (const suffix of ['/../identity', '/%2e%2e/x', '/%2Fapi', '/%5cx', '/a\\b']) assert.equal(parsePath(PREFIX + suffix).invalid, true);
   assert.equal(nativeHtml('<base href="/"><script src="main.js"></script>'), `<base href="${PREFIX}/"><script defer src="${PREFIX}/rcc-session.js"></script><script src="main.js"></script>`);
   assert.throws(() => nativeHtml('<html>Unexpected upstream</html>'));
+  const docs=nativeHtml("<head></head><redoc spec-url='/swagger.json'></redoc><script src='/assets/scripts/redoc.standalone.js'></script>",'/swagger-ui');
+  assert.ok(docs.includes("spec-url='"+PREFIX+"/swagger.json'"));
+  assert.ok(docs.includes("src='"+PREFIX+"/assets/scripts/redoc.standalone.js'"));
+  assert.ok(docs.includes(PREFIX+'/rcc-session.js'));
+  assert.throws(()=>nativeHtml("<redoc spec-url='/unrecognized.json'></redoc>",'/swagger-ui'));
 });
 test('handoff encrypts the verified RCC bearer and bounds the cookie without exposing the Argo token', async t => {
   const f = await fixture(t), response = await f.issue(), cookie = response.headers.get('set-cookie');
@@ -148,4 +153,67 @@ test('an unavailable credential configuration is closed while logout still clear
   const f = await fixture(t, { key: undefined });
   assert.equal((await f.fetchAt(APP_PATH)).status, 503);
   const response = await f.fetchAt(SESSION_PATH, { method: 'DELETE', headers: { origin } }); assert.equal(response.status, 204); assert.match(response.headers.get('set-cookie'), /Max-Age=0/);
+});
+
+async function managementFixture(t) {
+  const actor={sub:'rcc-test-operator',provider:'supabase',assurance:'aal1',permissions:['console.git.change'],groups:['console-admins']};
+  const executions=[];const path='/api/v1/applications/rcc-cc1-pilot/sync';
+  const f=await fixture(t,{verifyReader:async req=>{if(!req.headers.authorization)throw{code:401,msg:'missing bearer'};return structuredClone(actor);},
+    prepareWrite:async(_actor,input)=>{if(input.method!=='POST'||input.path!==path)throw{code:403,msg:'existing policy denies this action'};return{name:'rcc-cc1-pilot',uid:'bound-uid',generation:3,revision:'a'.repeat(40)};},
+    executeWrite:async(req,identity,binding,reason,key)=>{executions.push({identity,binding,reason,key,bearer:req.headers.authorization});return{accepted:true,operationId:'existing-durable-dispatch'};}});
+  const headers={origin,'content-type':'application/json',authorization:'Bearer '+f.bearer};
+  const issue=mode=>f.fetchAt(SESSION_PATH,{method:'POST',headers,body:JSON.stringify({mode})});
+  const prepare=async(body={revision:'main'})=>{
+    const response=await f.fetchAt(INTENT_PATH,{method:'POST',headers,body:JSON.stringify({method:'POST',path,body,idempotencyKey:'10000000-0000-4000-8000-000000000001'})});
+    assert.equal(response.status,201);return response.json();
+  };
+  const dispatch=(cookie,intent,{body={revision:'main'},moreHeaders={},method='POST'}={})=>f.fetchAt(PREFIX+path,{method,headers:{origin,cookie,'content-type':'application/json',
+    'x-rcc-argo-intent':intent,'x-rcc-argo-reason':encodeURIComponent('격리된 인증 경로 검증 사유'),'x-os-idempotency-key':'10000000-0000-4000-8000-000000000001',...moreHeaders},body:JSON.stringify(body)});
+  return{...f,actor,executions,path,headers,issue,prepare,dispatch};
+}
+test('native management leases require real verified MFA and current permission without changing read leases',async t=>{
+  const f=await managementFixture(t);
+  const denied=await f.issue('manage');assert.equal(denied.status,403);assert.equal((await denied.json()).reason,'mfa-required');
+  f.actor.assurance='aal2';f.actor.permissions=[];assert.equal((await f.issue('manage')).status,403);
+  f.actor.permissions=['console.git.change'];const ok=await f.issue('manage');assert.equal(ok.status,201);assert.equal((await ok.json()).mode,'manage');
+  assert.equal((await f.issue('unrecognized')).status,400);assert.equal((await f.issue('read')).status,201);
+});
+test('original form preparation and dispatch bind actor, method, payload, target and request key',async t=>{
+  const f=await managementFixture(t),prepared=await f.prepare();
+  assert.equal(prepared.review.uid,'bound-uid');assert.ok(!JSON.stringify(prepared).includes(f.bearer));
+  const readCookie=(await f.issue('read')).headers.get('set-cookie').split(';')[0];
+  assert.equal((await f.dispatch(readCookie,prepared.intent)).status,403);assert.equal(f.executions.length,0);
+  f.actor.assurance='aal2';const cookie=(await f.issue('manage')).headers.get('set-cookie').split(';')[0];
+  assert.equal((await f.dispatch(cookie,prepared.intent,{body:{revision:'other'}})).status,409);
+  assert.equal((await f.dispatch(cookie,prepared.intent,{method:'PUT'})).status,409);
+  assert.equal((await f.dispatch(cookie,prepared.intent,{moreHeaders:{'x-os-idempotency-key':'20000000-0000-4000-8000-000000000002'}})).status,409);
+  assert.equal((await f.dispatch(cookie,prepared.intent,{moreHeaders:{'x-rcc-argo-intent':prepared.intent.slice(0,-10)+'tampered'}})).status,409);
+  assert.equal(f.executions.length,0);
+  assert.equal((await f.dispatch(cookie,prepared.intent)).status,200);assert.equal(f.executions.length,1);
+  assert.equal(f.executions[0].reason,'격리된 인증 경로 검증 사유');assert.equal(f.executions[0].binding.uid,'bound-uid');
+  assert.equal(f.executions[0].bearer,'Bearer '+f.bearer);
+  assert.equal(f.state.seen.length,0,'no native write ever bypasses the bound dispatcher through the read proxy');
+});
+test('expired prepared actions, current role/MFA loss and cross-origin writes never dispatch',async t=>{
+  const f=await managementFixture(t),prepared=await f.prepare();f.actor.assurance='aal2';const cookie=(await f.issue('manage')).headers.get('set-cookie').split(';')[0];
+  assert.equal((await f.dispatch(cookie,prepared.intent,{moreHeaders:{origin:'https://other.invalid'}})).status,403);
+  f.actor.assurance='aal1';assert.equal((await f.dispatch(cookie,prepared.intent)).status,403);f.actor.assurance='aal2';
+  f.actor.permissions=[];assert.equal((await f.dispatch(cookie,prepared.intent)).status,403);f.actor.permissions=['console.git.change'];
+  f.state.now+=300001;assert.equal((await f.dispatch(cookie,prepared.intent)).status,409);assert.equal(f.executions.length,0);
+});
+test('unsupported management forms are refused during read-only preparation and never gain a lease',async t=>{
+  const f=await managementFixture(t),response=await f.fetchAt(INTENT_PATH,{method:'POST',headers:f.headers,
+    body:JSON.stringify({method:'DELETE',path:'/api/v1/applications/rcc-cc1-web',body:{},idempotencyKey:'10000000-0000-4000-8000-000000000001'})});
+  assert.equal(response.status,403);assert.equal(response.headers.get('set-cookie'),null);assert.equal(f.executions.length,0);
+});
+test('native identity shows the verified RCC user, never the delegated service password identity',async t=>{
+  const f=await managementFixture(t),cookie=(await f.issue('read')).headers.get('set-cookie').split(';')[0];
+  const response=await f.fetchAt(PREFIX+'/api/v1/session/userinfo',{headers:{cookie}}),body=await response.json();
+  assert.equal(response.status,200);assert.equal(body.username,f.actor.sub);assert.equal(body.iss,'rcc');assert.equal(body.delegatedAccount,'rcc-console');assert.equal(f.state.seen.length,0);
+});
+test('fixed upstream supports opaque original cluster/repository detail URLs without traversing paths',()=>{
+  const cluster=PREFIX+'/api/v1/clusters/'+encodeURIComponent('https://kubernetes.default.svc');
+  assert.equal(parsePath(cluster).path,'/api/v1/clusters/https%3A%2F%2Fkubernetes.default.svc');
+  assert.equal(parsePath(PREFIX+'/api/v1/repositories/'+encodeURIComponent('https://git.example/repo.git')+'/apps').invalid,undefined);
+  assert.equal(parsePath(PREFIX+'/api/v1/clusters/%2e%2e').invalid,true);
 });

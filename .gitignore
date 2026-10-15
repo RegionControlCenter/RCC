@@ -3,6 +3,7 @@
 # Compiled output
 /dist
 /dist-plugins
+/public/argocd-assets/
 /tmp
 /out-tsc
 /bazel-out

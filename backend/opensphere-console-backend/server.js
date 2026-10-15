@@ -804,8 +804,10 @@ const argoConsole = createArgoConsole({
   ...argoConsoleCredentials(process.env.RCC_ARGO_CONSOLE_CREDENTIAL_DIR),
   publicOrigin: process.env.CONSOLE_PUBLIC_URL,
   verifyReader: verifyConsoleAdmin,
+  prepareWrite: (actor,input) => argoNativeApi.prepareNativeWrite(actor,input),
+  executeWrite: (req,actor,binding,reason,key) => argoNativeApi.executeNativeWrite(req,actor,binding,reason,key),
   audit: (actor, event) => logAudit(actor, event.action, 'cc1:argocd', 'allowed',
-    'RCC-authorized native Argo CD read access', { targetType: 'argocd-console', payloadDigest: toHashHex(JSON.stringify(event)) }),
+    'RCC-authorized native Argo CD ' + event.mode + ' session', { targetType: 'argocd-console', payloadDigest: toHashHex(JSON.stringify(event)) }),
   log: (event) => console.log(JSON.stringify(event)),
 });
 const argoNativeApi = createArgoNativeApi({

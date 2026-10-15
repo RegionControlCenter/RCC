@@ -195,10 +195,12 @@ function createArgoNativeApi({ verifyReader, argoRequest, k8sRequest, restReques
     if (!REGISTRY[name].sync) fail(403, '이 애플리케이션은 22 릴리스 관리 경로에서 변경합니다.');
     if (actor.assurance !== 'aal2') fail(403, '동기화에는 추가 인증이 필요합니다.', 'mfa-required');
     if (!actor.permissions?.includes('console.git.change')) fail(403, '배포 변경 권한이 필요합니다.');
-    if (Object.keys(input).some(k => !['revision', 'uid', 'generation', 'reason', 'idempotencyKey'].includes(k))) fail(400, '지원하지 않는 동기화 옵션입니다.');
+    if (Object.keys(input).some(k => !['revision', 'uid', 'generation', 'reason', 'idempotencyKey','strategy'].includes(k))
+      || input.strategy !== undefined && !['apply','hook'].includes(input.strategy)) fail(400, '지원하지 않는 동기화 옵션입니다.');
     const reason = typeof input.reason === 'string' ? input.reason.trim() : '';
     if (!SHA.test(input.revision) || !UUID.test(input.uid) || !Number.isSafeInteger(input.generation) || input.generation < 1 || !UUID.test(input.idempotencyKey) || reason.length < 8 || reason.length > 500 || /[\u0000-\u001f]/.test(reason)) fail(400, '배포 개정·대상·요청 식별자와 8자 이상의 사유가 필요합니다.');
-    const payloadDigest = hash(canonical({ name, revision: input.revision, uid: input.uid, generation: input.generation, reason }));
+    const payloadDigest = hash(canonical({ name, revision: input.revision, uid: input.uid, generation: input.generation, reason,
+      ...(input.strategy === 'hook' ? {strategy:'hook'} : {}) }));
     const query = 'select=*&actor_id=eq.' + actor.sub + '&idempotency_key=eq.' + input.idempotencyKey;
     const existing = await restRequest('argocd_operation', { query });
     if (existing.length) {
@@ -232,7 +234,7 @@ function createArgoNativeApi({ verifyReader, argoRequest, k8sRequest, restReques
         { op: 'test', path: '/metadata/resourceVersion', value: value.metadata.resourceVersion },
         { op: 'test', path: '/spec', value: value.spec },
         { op: 'add', path: '/operation', value: { initiatedBy: { username: 'rcc:' + actor.sub }, info: [{ name: 'rcc-operation', value: id }],
-          sync: { revision: input.revision, prune: false, syncStrategy: { apply: { force: false } }, syncOptions: ['Force=false', 'Replace=false'] }, retry: { limit: 0 } } },
+          sync: { revision: input.revision, prune: false, syncStrategy: input.strategy==='hook'?{hook:{force:false}}:{ apply: { force: false } }, syncOptions: [...new Set([...(value.spec.syncPolicy?.syncOptions||[]).filter(option=>['FailOnSharedResource=true','Validate=true'].includes(option)), 'Force=false', 'Replace=false'])] }, retry: { limit: 0 } } },
       ], 'application/json-patch+json');
       if (!result.ok) fail(result.status === 409 || result.status === 422 ? 409 : 502, '동기화를 수락하지 못했습니다. 요청 기록과 현재 배포를 확인하십시오.');
       await restRequest('argocd_operation', { method: 'PATCH', query: 'id=eq.' + id, prefer: 'return=minimal', body: { state: 'accepted', detail: 'Argo CD 작업 수락' } });
@@ -303,7 +305,44 @@ function createArgoNativeApi({ verifyReader, argoRequest, k8sRequest, restReques
     }
     return true;
   }
-  return { handle };
+  async function prepareNativeWrite(actor, { method, path, body, snapshot }) {
+    const match = /^\/api\/v1\/applications\/([a-z0-9.-]+)\/sync$/.exec(path);
+    if (method !== 'POST' || !match || !REGISTRY[match[1]]?.sync) fail(403,
+      '원본 화면의 이 변경은 현재 실행 권한에 포함되지 않습니다. 기존 Git 변경·릴리스 관리 경로를 사용하십시오.');
+    if (!actor.permissions?.includes('console.git.change')) fail(403, '배포 변경 권한이 필요합니다.');
+    const object=value=>value!==null && typeof value==='object' && !Array.isArray(value);
+    if(body && (body.strategy!==undefined && !object(body.strategy)
+      || body.strategy?.hook!==undefined && !object(body.strategy.hook)
+      || body.strategy?.apply!==undefined && !object(body.strategy.apply)
+      || body.syncOptions!=null && (!object(body.syncOptions) || !Array.isArray(body.syncOptions.items))
+      || body.resources!=null && !Array.isArray(body.resources)
+      || body.retryStrategy!=null && !object(body.retryStrategy))) fail(400,'원본 동기화 옵션의 형식을 확인하십시오.');
+    if (!body || typeof body !== 'object' || Array.isArray(body)
+      || Object.keys(body).some(key => !['appNamespace','revision','prune','dryRun','strategy','resources','syncOptions','retryStrategy'].includes(key))
+      || body.appNamespace && body.appNamespace !== 'argocd'
+      || body.prune || body.dryRun || body.resources?.length
+      || body.strategy?.hook?.force || body.strategy?.apply?.force
+      || body.strategy?.hook && body.strategy?.apply
+      || Object.keys(body.strategy || {}).some(key => !['apply','hook'].includes(key))
+      || Object.keys(body.strategy?.apply || {}).some(key => key !== 'force')
+      || Object.keys(body.strategy?.hook || {}).some(key => key !== 'force')
+      || body.syncOptions?.items?.some(option => !['Force=false','Replace=false','FailOnSharedResource=true','Validate=true'].includes(option))
+      || body.retryStrategy && (body.retryStrategy.limit || Object.keys(body.retryStrategy).some(key => key !== 'limit'))) fail(403,
+        '현재 배포 정책은 전체 자원의 검토된 개정을 삭제·강제 덮어쓰기·자동 재시도 없이 동기화합니다.');
+    const name = match[1], value = await app(name), proof = await deliveryProof(giteaRequest);
+    if (snapshot && (snapshot.uid !== value.metadata.uid || snapshot.generation !== value.metadata.generation)) fail(409,
+      '화면에서 조회한 애플리케이션 구성이 바뀌었습니다. 새로 조회한 뒤 다시 검토하십시오.');
+    if (body.revision && body.revision !== 'main' && body.revision !== proof.revision) fail(409,
+      '원본 화면에서 현재 검토·병합된 main 개정을 선택하십시오. 임의 개정을 적용하지 않습니다.');
+    return { name, uid:value.metadata.uid, generation:value.metadata.generation, revision:proof.revision,
+      project:value.spec.project, destination:value.spec.destination.namespace, label:REGISTRY[name].label,
+      strategy:body.strategy?.hook?'hook':'apply' };
+  }
+  async function executeNativeWrite(req, actor, binding, reason, idempotencyKey) {
+    return sync(req, actor, binding.name, { uid:binding.uid, generation:binding.generation,
+      revision:binding.revision, reason, idempotencyKey, strategy:binding.strategy });
+  }
+  return { handle, prepareNativeWrite, executeNativeWrite };
 }
 
 module.exports = { PREFIX, REGISTRY, REPOSITORY, createArgoClient, sourceBound, projectApp, projectTree, sanitizeManifest,
