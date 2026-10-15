@@ -73,7 +73,9 @@ func (e *NetworkExecutor) netplanStateDir() (string, error) {
 	if err != nil || resolved != dir {
 		return "", errors.New("Netplan recovery directory must not be a symlink")
 	}
-	if info,err:=os.Stat(dir);err!=nil || !info.IsDir() || info.Mode().Perm()&0o077!=0{return "",errors.New("Netplan recovery directory is not private")}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() || info.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("Netplan recovery directory is not private")
+	}
 	return dir, nil
 }
 
@@ -261,15 +263,21 @@ func (e *NetworkExecutor) preflightNetplan(ctx context.Context, args *plan.Netwo
 		}
 		tx.Images = append(tx.Images, netplanFileImage{Path: path, Before: actual, After: next, BeforeExists: exists, AfterExists: nextExists, Mode: mode, UID: uid, GID: gid})
 	}
+	content, err := json.Marshal(tx)
+	if err != nil {
+		return fail(err)
+	}
+	// JSON base64 encoding expands the before/after bytes. The same bound is
+	// enforced by crash recovery, so prove the journal is recoverable before
+	// the operation is armed rather than discovering an oversized record later.
+	if len(content) > 2*netplan.MaxBytes {
+		return fail(errors.New("Netplan recovery record exceeds its bound; no network change was made"))
+	}
 	journal, err := os.MkdirTemp(stateDir, "tx-")
 	if err != nil {
 		return fail(err)
 	}
 	tx.ID = filepath.Base(journal)
-	content, err := json.Marshal(tx)
-	if err != nil {
-		return fail(err)
-	}
 	if err := atomicNetworkWrite(filepath.Join(journal, "transaction.json"), content, 0o600, -1, -1); err != nil {
 		return fail(err)
 	}

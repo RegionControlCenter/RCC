@@ -1,11 +1,14 @@
 package collect
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,39 +85,50 @@ func probeNetwork(ctx context.Context, now time.Time) (snapshot.NetworkState, er
 		return state, errNoIPUtility
 	}
 
-	if raw, err := runBounded(ctx, networkProbeTimeout, networkProbeMaxRead, ipBinary, ipAddrArgv); err == nil {
-		state.Links = parseIPAddr(raw)
-	} else if len(raw) == 0 {
-		state.Supported = false
-		state.UnsupportedReason = "the link inventory could not be read: " + err.Error()
-		state.DNS = readResolverState()
-		return state, err
-	}
-
 	if raw, err := runBounded(ctx, networkProbeTimeout, networkProbeMaxRead, ipBinary, ipDefaultRouteArgv); err == nil {
 		state.DefaultRoute = parseIPDefaultRoute(raw)
 	}
 
-	for i := range state.Links {
-		state.Links[i].Driver = linkDriver(state.Links[i].Name)
-	}
-
+	var cfg *netplan.Config
+	preferred := []string{state.DefaultRoute.Interface}
 	if state.Manager == snapshot.NetManagerNetplan && state.Supported {
-		cfg, err := netplan.Load("/")
+		var err error
+		cfg, err = netplan.Load("/")
 		if err != nil {
 			state.Supported = false
 			state.UnsupportedReason = "netplan configuration cannot be safely read: " + err.Error()
 		} else {
-			annotateFromNetplan(&state, cfg)
+			for _, profile := range cfg.Profiles {
+				preferred = append(preferred, profile.Interface)
+			}
 		}
-	} else if state.Supported {
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, networkProbeTimeout)
+	defer cancel()
+	links, truncated, inventoryErr := readIPLinks(func(argv []string) ([]byte, error) {
+		return runBounded(probeCtx, networkProbeTimeout, networkProbeMaxRead, ipBinary, argv)
+	}, preferred)
+	state.Links, state.Truncated = links, truncated
+	if inventoryErr != nil {
+		state.Supported = false
+		state.UnsupportedReason = "the link inventory is incomplete: " + inventoryErr.Error()
+	}
+	for i := range state.Links {
+		state.Links[i].Driver = linkDriver(state.Links[i].Name)
+		if _, err := os.Stat(filepath.Join("/sys/class/net", state.Links[i].Name, "bridge")); err == nil {
+			state.Links[i].Type = "bridge"
+		}
+	}
+	if cfg != nil {
+		annotateFromNetplan(&state, cfg)
+	} else if state.Manager == snapshot.NetManagerNM && state.Supported {
 		annotateFromNetworkManager(ctx, &state)
 	}
 	state.DNS = readResolverState()
 	sort.SliceStable(state.Links, func(i, j int) bool {
 		return state.Links[i].Name < state.Links[j].Name
 	})
-	return state, nil
+	return state, inventoryErr
 }
 
 // errNoIPUtility marks the collector as degraded rather than merely empty.
@@ -126,10 +140,8 @@ func (e *collectError) Error() string { return e.message }
 
 // detectNetworkManager reports which manager owns this host's configuration.
 //
-// Only NetworkManager can be driven. The others are detected purely so the
-// console can say "systemd-networkd is in charge and this platform does not
-// reconfigure it" rather than leaving an operator to guess why the controls are
-// off.
+// NetworkManager and the narrow networkd-rendered Netplan subset can be driven;
+// other managers are reported read-only.
 func detectNetworkManager() (manager string, supported bool, reason string) {
 	// Netplan is the persistent source of truth when it renders networkd.
 	// Merely installing nmcli must not make those files disappear from view.
@@ -206,12 +218,26 @@ type ipAddrEntry struct {
 
 // parseIPAddr turns `ip -json addr show` into bounded link records.
 func parseIPAddr(raw []byte) []snapshot.NetworkLink {
-	var entries []ipAddrEntry
-	if err := json.Unmarshal(raw, &entries); err != nil {
-		return []snapshot.NetworkLink{}
+	links, _, _ := parseIPAddrInventory(raw, nil)
+	return links
+}
+
+// Decode one bounded entry at a time. A malformed/truncated native response is
+// an error, not a successful empty inventory. Keep complete records for the
+// degraded report, and prioritise management/persistent interfaces over veths.
+func parseIPAddrInventory(raw []byte, preferred []string) ([]snapshot.NetworkLink, bool, error) {
+	links := []snapshot.NetworkLink{}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	token, err := decoder.Token()
+	if err != nil || token != json.Delim('[') {
+		return links, true, errors.New("ip address output is not a JSON array")
 	}
-	links := make([]snapshot.NetworkLink, 0, len(entries))
-	for _, entry := range entries {
+	truncated := false
+	for decoder.More() {
+		var entry ipAddrEntry
+		if err := decoder.Decode(&entry); err != nil {
+			return links, true, errors.New("ip address output is malformed or truncated")
+		}
 		name := bound(strings.TrimSpace(entry.IfName), 32)
 		if name == "" {
 			continue
@@ -247,12 +273,98 @@ func parseIPAddr(raw []byte) []snapshot.NetworkLink {
 			link.Addresses = append(link.Addresses,
 				bound(addr.Local+"/"+strconv.Itoa(addr.PrefixLen), 64))
 		}
-		links = append(links, link)
-		if len(links) >= snapshot.MaxLinks {
-			break
+		links, truncated = retainInventoryLink(links, link, preferred, truncated)
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim(']') {
+		return links, true, errors.New("ip address output has no closing array")
+	}
+	var extra interface{}
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return links, true, errors.New("ip address output has trailing data")
+	}
+	return links, truncated, nil
+}
+
+var inventoryInterface = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$`)
+
+func retainInventoryLink(links []snapshot.NetworkLink, link snapshot.NetworkLink, preferred []string, truncated bool) ([]snapshot.NetworkLink, bool) {
+	priority := func(name string) bool {
+		for _, wanted := range preferred {
+			if wanted == name {
+				return true
+			}
+		}
+		return false
+	}
+	for i := range links {
+		if links[i].Name == link.Name {
+			links[i] = link
+			return links, truncated
 		}
 	}
-	return links
+	if len(links) < snapshot.MaxLinks {
+		return append(links, link), truncated
+	}
+	if priority(link.Name) {
+		for i := len(links) - 1; i >= 0; i-- {
+			if !priority(links[i].Name) {
+				links[i] = link
+				break
+			}
+		}
+	}
+	return links, true
+}
+
+func readIPLinks(run func([]string) ([]byte, error), preferred []string) ([]snapshot.NetworkLink, bool, error) {
+	// Some iproute2 builds print non-JSON vxlan fan-map details. Retry without
+	// unused details; never scrape or repair malformed JSON into trusted state.
+	raw, commandErr := run(ipAddrArgv)
+	links, truncated, err := parseIPAddrInventory(raw, preferred)
+	if commandErr != nil || err != nil {
+		raw, commandErr = run([]string{"-json", "addr", "show"})
+		links, truncated, err = parseIPAddrInventory(raw, preferred)
+	}
+	for i, name := range preferred {
+		if i >= snapshot.MaxLinks {
+			truncated = true
+			break
+		}
+		if !inventoryInterface.MatchString(name) {
+			continue
+		}
+		found := false
+		for _, link := range links {
+			if link.Name == name {
+				found = true
+				break
+			}
+		}
+		if found {
+			continue
+		}
+		// A declared NIC may lie beyond a bounded/truncated veth list. Query
+		// only the literal reviewed interface; argv is never a shell command.
+		one, oneErr := run([]string{"-json", "addr", "show", "dev", name})
+		if oneErr != nil {
+			truncated = true
+			continue
+		}
+		items, _, parseErr := parseIPAddrInventory(one, nil)
+		if parseErr != nil {
+			truncated = true
+			continue
+		}
+		for _, item := range items {
+			if item.Name == name {
+				links, truncated = retainInventoryLink(links, item, preferred, truncated)
+			}
+		}
+	}
+	if err != nil || commandErr != nil {
+		return links, true, errors.New("native address query failed or returned invalid JSON")
+	}
+	return links, truncated, nil
 }
 
 type ipRouteEntry struct {

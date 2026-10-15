@@ -319,3 +319,32 @@ func TestNetplanSecondarySubnetsCannotShadowManagementPeersOrExistingRoutes(t *t
 		assertOriginalNetplan(t, e)
 	}
 }
+
+func TestNetplanOversizedRecoveryRecordIsRefusedBeforeArmingOrApplying(t *testing.T) {
+	e, r, args := netplanFixture(t)
+	// Large valid comments survive YAML round trips. JSON's base64 expansion
+	// can exceed the recovery reader's bound even when each YAML file fits.
+	value := "# " + strings.Repeat("x", 200*1024) + "\n" + netplanSource
+	writeNetplanTestFile(t, e.NetplanRoot, "etc/netplan/50-cloud-init.yaml", value)
+	cfg, err := netplan.Load(e.NetplanRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.PreState.ConfigurationDigest = cfg.Digest
+	prepared, proof, err := e.Preflight(context.Background(), args)
+	if err == nil || prepared != nil || !strings.Contains(err.Error(), "recovery record exceeds") {
+		t.Fatalf("oversized recovery must refuse preflight: %v", err)
+	}
+	if proof["rollbackArmed"] != "false" {
+		t.Fatal("an unrecoverable operation must not be armed")
+	}
+	actual, _ := os.ReadFile(netplan.RootPath(e.NetplanRoot, "etc/netplan/50-cloud-init.yaml"))
+	if string(actual) != value {
+		t.Fatal("oversized source was modified")
+	}
+	for _, call := range r.calls {
+		if len(call) > 1 && (call[1] == "reload" || call[1] == "reconfigure") {
+			t.Fatal("oversized record reached activation")
+		}
+	}
+}
