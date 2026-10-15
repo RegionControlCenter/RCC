@@ -372,8 +372,24 @@ function createAgentRuntimeController({
     return consume(key);
   }
 
+  const telegramSecretName = 'polyon-agent-telegram-credential';
+  async function writeTelegramSecret(token, meta) {
+    const owned = await call('GET', `${nsBase}/secrets/${telegramSecretName}`);
+    if (owned.ok && (owned.body?.metadata?.labels?.[LABEL_MANAGED] !== MANAGED_BY || owned.body?.metadata?.labels?.[LABEL_COMPONENT] !== 'agent-telegram-credential')) throw {code:409,msg:'Telegram credential is not owned by RCC'};
+    if (!owned.ok && owned.status !== 404) throw {code:502,msg:'Telegram credential state unavailable'};
+    await apply(`${nsBase}/secrets`, {apiVersion:'v1',kind:'Secret',type:'Opaque',metadata:{name:telegramSecretName,namespace,
+      labels:{[LABEL_MANAGED]:MANAGED_BY,[LABEL_COMPONENT]:'agent-telegram-credential'},annotations:{'rcc.polyon.io/fingerprint':meta.fingerprint}},stringData:{'bot-token':token}});
+    return {name:telegramSecretName};
+  }
+  async function withTelegramCredential(fingerprint, consume) {
+    const r=await call('GET',`${nsBase}/secrets/${telegramSecretName}`);
+    if(!r.ok||r.body?.metadata?.labels?.[LABEL_MANAGED]!==MANAGED_BY||r.body?.metadata?.labels?.[LABEL_COMPONENT]!=='agent-telegram-credential'||r.body?.metadata?.annotations?.['rcc.polyon.io/fingerprint']!==fingerprint) throw {code:503,msg:'Telegram credential is unavailable or changed'};
+    const token=Buffer.from(r.body?.data?.['bot-token']||'','base64').toString('utf8');
+    if(!token||`sha256:${createHash('sha256').update(token).digest('hex').slice(0,16)}`!==fingerprint)throw {code:503,msg:'Telegram credential fingerprint mismatch'};
+    return consume(token);
+  }
   const resources = createGatewayResourcesReader({ namespace, k8sRequest, podMetrics, now });
-  return { namespace, ensure, scale, remove, status, detail, resources, logs, restart, mcpStatus, list, bumpLlmRevision, writeLlmSecret, deleteLlmSecret, llmSecretPresent, withLlmCredential, serviceUrl, assertScoped };
+  return { namespace, ensure, scale, remove, status, detail, resources, logs, restart, mcpStatus, list, bumpLlmRevision, writeLlmSecret, deleteLlmSecret, llmSecretPresent, withLlmCredential, writeTelegramSecret, withTelegramCredential, serviceUrl, assertScoped };
 }
 
 module.exports = { createAgentRuntimeController, FIELD_MANAGER, ENGINE_IMAGE_OWNER, preserveGitOpsEngineImages, sanitizeConfig, maskLogLine, LOG_TAIL_MAX };

@@ -3,6 +3,8 @@ import { NavigationEnd, Router } from '@angular/router';
 import { filter } from 'rxjs';
 import { AuthService } from './auth.service';
 import { AuthStepUpService } from './auth-step-up.service';
+import { AgentVoiceService } from './agent-voice.service';
+import { appendDictation } from './agent-voice-controller';
 import {
   AgentEvidence,
   AgentProposal,
@@ -84,6 +86,7 @@ export class AgentChatStore {
   private readonly stepUp = inject(AuthStepUpService);
   readonly routeResuming = signal(false);
   readonly agent = inject(AgentService);
+  readonly voice = inject(AgentVoiceService);
   private readonly router = inject(Router);
   private readonly auth = inject(AuthService);
 
@@ -95,6 +98,7 @@ export class AgentChatStore {
   readonly error = signal('');
   /** 헤더 빠른 대화 패널 열림 상태(어느 화면에서든 "AI에게 물어보기"로 연다). */
   readonly panelOpen = signal(false);
+  readonly connectionsOpen = signal(false);
   /** 오른쪽 도킹 패널 폭(px). 사용자별로 localStorage에 저장한다. */
   readonly panelWidth = signal(DOCK_DEFAULT_WIDTH);
   /** 현재 화면 문맥과, 다음 메시지에 첨부할지 여부(문맥 칩). */
@@ -119,6 +123,9 @@ export class AgentChatStore {
       const user = this.auth.user();
       if (this.restored === (user || '')) return;
       this.restoreEpoch++;
+      this.linkedSession='';
+      this.connectionsOpen.set(false);
+      this.voice.reset();
       this.stepUp.cancel(this);
       this.controller?.abort();
       this.controller = null;
@@ -142,11 +149,21 @@ export class AgentChatStore {
       if (!user || this.restored !== user) return;
       try { localStorage.setItem(this.storageKey(user), JSON.stringify(state)); } catch { /* storage full/disabled */ }
     });
-    this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe(() => this.capturePageContext());
+    this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe(() => {this.capturePageContext();this.openLinkedSession();});
+    effect(()=>{if(this.auth.subject())this.openLinkedSession();});
   }
 
   private storageKey(user: string): string {
     return `rcc.agentDock.v1.${user.toLowerCase()}`;
+  }
+  private linkedSession='';
+  private openLinkedSession():void {
+    if(!this.auth.subject())return;
+    const params=new URLSearchParams(this.router.url.split('?')[1]||'');
+    if(params.get('agentConnections')==='1'){this.panelOpen.set(true);this.connectionsOpen.set(true);}
+    const id=params.get('agentSession')||'';
+    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)||this.linkedSession===id)return;
+    this.linkedSession=id;this.panelOpen.set(true);void this.openSession({id} as AgentSessionSummary);
   }
 
   setWidth(px: number): void {
@@ -221,6 +238,7 @@ export class AgentChatStore {
   newChat(): void {
     if (this.busy()) return;
     this.restoreEpoch++;
+    this.voice.stop();
     this.stepUp.cancel(this);
     this.sessionId.set(null);
     this.turns.set([]);
@@ -228,6 +246,10 @@ export class AgentChatStore {
   }
 
   async openSession(summary: AgentSessionSummary): Promise<void> {
+    if (summary.id !== this.sessionId()) {
+      this.voice.stop(); this.restoreEpoch++; this.stepUp.cancel(this);
+      this.controller?.abort(); this.controller = null;
+    }
     const epoch = this.restoreEpoch;
     const user = this.auth.user();
     try {
@@ -270,6 +292,7 @@ export class AgentChatStore {
   }
 
   stop(): void {
+    this.voice.stop();
     this.stepUp.cancel(this);
     const id = this.sessionId();
     if (!id) return;
@@ -286,6 +309,7 @@ export class AgentChatStore {
     // 오른쪽 패널에서 문맥 칩이 켜져 있으면 현재 화면(경로·제목)을 한 줄 접두로 붙인다.
     const ctx = this.panelOpen() && this.attachContext() ? this.pageContext() : null;
     const message = withPageContext(typed, ctx).slice(0, 8000);
+    this.voice.pauseIO();
     this.draft = '';
     this.error.set('');
     this.busy.set(true);
@@ -321,8 +345,37 @@ export class AgentChatStore {
       if (isNew) void this.loadSessions();
       const id = this.sessionId();
       if (id) void this.openSession({ id } as AgentSessionSummary);
+      if (assistant.status === 'complete' && assistant.text && this.voice.readReplies()) {
+        this.voice.speak(assistant.text, () => {
+          if (epoch === this.restoreEpoch && this.voice.conversation() && this.canChat()) this.listenForVoiceTurn();
+        });
+      } else if (assistant.status === 'error') this.voice.stop();
     }
   }
+  startDictation(): void {
+    if (!this.canChat()) return;
+    this.voice.conversation.set(false);
+    const epoch = this.restoreEpoch;
+    this.voice.start(text => { if (epoch === this.restoreEpoch) this.draft = appendDictation(this.draft, text); });
+  }
+  toggleVoiceConversation(): void {
+    if (this.voice.conversation()) { this.voice.stop(); return; }
+    if (!this.canChat()) return;
+    this.voice.conversation.set(true); this.voice.readReplies.set(true);
+    this.listenForVoiceTurn();
+  }
+  private listenForVoiceTurn(): void {
+    const epoch = this.restoreEpoch;
+    this.voice.start(text => {
+      if (epoch !== this.restoreEpoch || !this.voice.conversation() || !this.canChat()) return;
+      this.draft = appendDictation(this.draft, text); void this.send();
+    });
+  }
+  toggleReadReplies(): void {
+    this.voice.readReplies.update(value => !value);
+    if (!this.voice.readReplies()) this.voice.stop();
+  }
+  readAloud(text: string): void { this.voice.conversation.set(false); this.voice.speak(text); }
   async resumeRoute(request: AgentRouteAuthRequest): Promise<void> {
     if (this.routeResuming()) return;
     const epoch = this.restoreEpoch, subject = this.auth.subject(); this.routeResuming.set(true);

@@ -58,6 +58,8 @@ COPY opensphere-console-backend/r2d2-build.json ./r2d2-build.json
 COPY opensphere-console-backend/agent-runtime.js ./agent-runtime.js
 COPY opensphere-console-backend/gateway-resources.js ./gateway-resources.js
 COPY opensphere-console-backend/agent-internal-signature.js ./agent-internal-signature.js
+COPY opensphere-console-backend/agent-telegram.js ./agent-telegram.js
+COPY opensphere-console-backend/agent-transport-auth.js ./agent-transport-auth.js
 COPY opensphere-console-backend/agent-skills.js ./agent-skills.js
 # RCC ops skills pack (versioned in the repo, published read-only to gateways).
 COPY agent-skills ./agent-skills

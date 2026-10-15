@@ -27,7 +27,10 @@ import { AgentChatStore, ChatTurn } from '../core/agent-chat.store';
           <article class="ta-turn ta-ai">
             <div class="ta-role">
               <span class="ta-avatar" aria-hidden="true">AI</span>
-              <strong>AI 에이전트</strong>
+              <strong>R2D2(22)</strong>
+              @if (turn.status === 'complete' && turn.text && store.voice.canSpeak) {
+                <button type="button" class="btn btn-sm btn-link" (click)="store.readAloud(turn.text)" aria-label="이 답변 한국어로 읽기">읽기</button>
+              }
               @if (turn.status === 'streaming') { <span class="spinner spinner-inline" aria-hidden="true"></span><span class="ta-muted">{{ turn.evidence.length ? '도구 결과를 정리하는 중…' : (turn.text ? '작성 중…' : '생각 중…') }}</span> }
               @if (turn.status === 'error') { <span class="label label-danger">오류</span> }
             </div>

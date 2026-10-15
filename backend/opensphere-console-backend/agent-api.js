@@ -48,6 +48,7 @@ const {
   RESPONSE_LANGUAGE_INSTRUCTIONS,
 } = require('./agent-openclaw');
 const { createVerifier } = require('./agent-internal-signature');
+const { createAgentTelegram, BRIDGE: TELEGRAM_BRIDGE } = require('./agent-telegram');
 const { createConsoleProxy, parseConsolePath } = require('./agent-console');
 const { deleteNativeSession } = require('./agent-session-rpc');
 const { runNativeCodingTask } = require('./agent-model-rpc');
@@ -258,6 +259,8 @@ function httpsOrigin(value) {
 
 function createAgentApi({
   verifyAuthed,
+  resolveActor = async () => { throw httpError(503, 'RCC operator resolver unavailable'); },
+  bindTransportRequest,
   actorHasPermission,
   restRequest,
   readRawBody,
@@ -596,9 +599,9 @@ function createAgentApi({
     return row;
   }
 
-  async function chat(req, res, actor) {
+  async function chat(req, res, actor, transport = null) {
     need(actor, PERM_USE);
-    const body = await readJson(req);
+    const body = transport?.body || await readJson(req);
     const message = String(body.message || '').trim();
     if (!message || message.length > MAX_MESSAGE_CHARS) throw httpError(400, `message must be 1-${MAX_MESSAGE_CHARS} characters`);
     const policy = await loadPolicy();
@@ -608,7 +611,7 @@ function createAgentApi({
     const hash = userHash(actor.sub);
     if (turns.has(hash)) throw httpError(409, 'another agent turn is already in progress for this user');
 
-    const turn = { hash, actor, authReq: req, modelPolicy: policy, modelCalls: 0, sessionId: null, messageId: null, res: null, evidence: 0, proposals: 0, routingUserRequest: redact(message).slice(0, 2500), routingRequestTruncated: message.length > 2500 };
+    const turn = { hash, actor, authReq: req, refreshActor:transport?.refreshActor || null, modelPolicy: policy, modelCalls: 0, sessionId: null, messageId: null, res: null, evidence: 0, proposals: 0, routingUserRequest: redact(message).slice(0, 2500), routingRequestTruncated: message.length > 2500 };
     turns.set(hash, turn);
     const started = now();
     const requestId = req.headers['x-os-idempotency-key'] || randomUUID();
@@ -642,6 +645,7 @@ function createAgentApi({
       turn.sessionId = session.id;
       turn.messageId = assistant.id;
       turn.requestId = requestId;
+      if (transport?.onSession) await transport.onSession(session);
       let renewing = false;
       const renew = async () => {
         if (renewing) return;
@@ -849,7 +853,7 @@ function createAgentApi({
     authorize:async context=>{
       if(context.turn?.controller?.signal.aborted)throw httpError(409,'agent turn is stopped');
       if(context.system){if(context.actor!==SYSTEM_ACTOR)throw httpError(403,'invalid system authority');return;}
-      const fresh=await verifyAuthed(context.req);
+      const fresh=await freshChatActor(context.req,context.turn);
       if(fresh.sub!==context.actor.sub)throw httpError(403,'command user changed');
       need(fresh,PERM_USE);context.actor=fresh;
       if(context.turn)context.turn.actor=fresh;
@@ -876,12 +880,13 @@ function createAgentApi({
     },
   });
   function shellContext(actor,req,turn){return {actor,req:turn?.authReq||req,turn,system:actor===SYSTEM_ACTOR};}
+  function freshChatActor(req,turn){return turn?.refreshActor ? turn.refreshActor() : verifyAuthed(req || turn?.authReq);}
 
   const routeStore = createRouteStore({ restRequest, now });
   async function authorizeRoute(context, proposal) {
     if (context.system || context.actor === SYSTEM_ACTOR) throw httpError(403, 'system agent does not use personal routing');
     if (context.turn?.controller?.signal.aborted) throw httpError(409, 'routing turn stopped');
-    const fresh = await verifyAuthed(context.req || context.turn?.authReq);
+    const fresh = await freshChatActor(context.req,context.turn);
     if (fresh.sub !== context.actor.sub) throw httpError(403, 'routing user changed');
     need(fresh, PERM_USE);
     if (proposal) requireStepUp(fresh);
@@ -983,7 +988,7 @@ function createAgentApi({
     if (!['coding_task', 'decision_evaluate'].includes(body.tool)) throw httpError(400, 'unknown model task');
     if (turn.controller?.signal.aborted) throw httpError(409, 'agent turn is stopped');
     if (turn.actor !== SYSTEM_ACTOR) {
-      const fresh = await verifyAuthed(turn.authReq);
+      const fresh = await freshChatActor(turn.authReq,turn);
       if (fresh.sub !== turn.actor.sub) throw httpError(403, 'model task user changed');
       need(fresh, PERM_USE);
     }
@@ -1005,7 +1010,7 @@ function createAgentApi({
       }
       if (turn.controller?.signal.aborted) throw httpError(409, 'agent turn is stopped');
       if (turn.actor !== SYSTEM_ACTOR) {
-        const fresh = await verifyAuthed(turn.authReq);
+        const fresh = await freshChatActor(turn.authReq,turn);
         if (fresh.sub !== turn.actor.sub) throw httpError(403, 'model task user changed');
         need(fresh, PERM_USE);
       }
@@ -1052,7 +1057,7 @@ function createAgentApi({
       if (url.pathname === `${INTERNAL_PREFIX}/proposals`) throw httpError(403,'legacy proposal route disabled; use OS Shell commands');
       return send(res, 404, { error: 'unknown internal route' }), true;
     } catch (error) {
-      return send(res, authErrorStatus(error), { error: error?.msg || 'internal agent request failed',...(error?.requestId?{requestId:error.requestId}:{}),...(error?.sideEffect?{sideEffect:error.sideEffect}:{}) }), true;
+      return send(res, authErrorStatus(error), { error: error?.msg || 'internal agent request failed',...(error?.reason==='mfa-required'?{reason:'mfa-required'}:{}),...(error?.requestId?{requestId:error.requestId}:{}),...(error?.sideEffect?{sideEffect:error.sideEffect}:{}) }), true;
     }
   }
 
@@ -1130,6 +1135,9 @@ function createAgentApi({
   }
 
   // ── public routes ─────────────────────────────────────────────────────────
+  const telegram = createAgentTelegram({ restRequest, runtime, resolveActor, can, stepUp: requireStepUp,
+    readRawBody, readJson, send, audit, dispatchChat: chat, masterKey:settings.internalKey,
+    origin:settings.consoleOrigin, bindTransportRequest, reservedBotIds:String(env.AGENT_TELEGRAM_RESERVED_BOT_IDS||'').split(',').map(x=>x.trim()).filter(Boolean), fetchImpl, now });
   async function readJson(req) {
     const raw = (await readRawBody(req)).toString('utf8');
     if (!raw) return {};
@@ -1859,7 +1867,14 @@ function createAgentApi({
     // (the iframe cannot send the RCC Bearer token).
     if (parseConsolePath(req.url)) return consoleProxy.handleHttp(req, res);
     try {
+      // Only the narrowly signed transport path bypasses browser verification.
+      // It resolves a pre-confirmed binding to a current AAL1 RCC operator.
+      if (p.startsWith(TELEGRAM_BRIDGE)) {
+        if (!configured) throw httpError(503, 'agent plane is not configured on this control center');
+        return await telegram.handle(req,res,null);
+      }
       const actor = await verifyAuthed(req);
+      if (await telegram.handle(req,res,actor)) return true;
       if(p==='/api/os-shell/commands'||p==='/api/os-shell/requests'){
         const context=shellContext(actor,req,null);
         if(p==='/api/os-shell/requests'&&m==='GET')return send(res,200,await shell.inspect(context,url.searchParams.get('requestId'))),true;

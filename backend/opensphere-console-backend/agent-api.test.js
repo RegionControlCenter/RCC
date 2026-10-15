@@ -126,7 +126,7 @@ function fakeRest() {
     if (method === 'POST') {
       const conflict = params.get('on_conflict');
       const out = [];
-      for (const item of body) {
+      for (const item of (Array.isArray(body) ? body : [body])) {
         const existing = conflict ? rows.find((r) => r[conflict] === item[conflict]) : null;
         if (existing) { Object.assign(existing, item); out.push(existing); continue; }
         const row = { id: item.id || randomUUID(), created_at: new Date().toISOString(), message_count: 0, ...item };
@@ -171,7 +171,7 @@ function sseBody(events) {
   return Readable.from([Buffer.from(text)]);
 }
 
-function setup({ sharedRest, gatewayEvents, onGateway, onCoding, governed, logAudit, shellReadImpl, clusterRegistry, productEvidence, now, env: extraEnv = {} } = {}) {
+function setup({ sharedRest, gatewayEvents, onGateway, onCoding, governed, logAudit, shellReadImpl, clusterRegistry, productEvidence, resolveActor, now, env: extraEnv = {} } = {}) {
   const rest = sharedRest || fakeRest();
   const runtime = fakeRuntime();
   const gatewayCalls = [];
@@ -183,6 +183,7 @@ function setup({ sharedRest, gatewayEvents, onGateway, onCoding, governed, logAu
       return actor;
     },
     actorHasPermission: (actor, perm) => actor.perms.includes(perm),
+    ...(resolveActor ? {resolveActor} : {}),
     ...(logAudit ? { logAudit } : {}),
     restRequest: rest.restRequest,
     readRawBody: async (req) => {
@@ -1219,4 +1220,26 @@ test('a disabled own-status tool is not silently re-enabled for capability disco
  h.runtime.detail=async()=>{throw Error('disabled introspection was called');};
  const result=await call(h.api,ALICE,'POST','/api/agent/chat',{message:'중앙에서 가능한 기능을 알려줘'});assert.equal(result.status,200);
  assert.ok(!(h.rest.tables.agent_tool_call || []).some(t=>t.tool==='agent_status'));
+});
+
+test('Telegram bridge executes the existing user chat once; sender cannot claim MFA or another subject', async()=>{
+ const {transportKey,BRIDGE_HASH,BRIDGE}=require('./agent-telegram');let changed=0,protectedCall;
+ const {api,rest,gatewayCalls}=setup({resolveActor:async sub=>({...ALICE,sub,assurance:'aal2',credentialRevision:1}),clusterRegistry:{configured:true},governed:async()=>{changed++;return{};},onGateway:async()=>{
+  const p='/internal/agent/commands';const raw=JSON.stringify({command:'polyon.changes.propose',requestId:randomUUID(),arguments:{clusterId:'sp1',title:'remote scale',reason:'Telegram request',operation:'scale',kind:'Deployment',namespace:'polyon-rcc-change',name:'demo',replicas:2}});
+  protectedCall=await call(api,null,'POST',p,raw,signRequest(INTERNAL,{method:'POST',path:p,userHash:userHash(ALICE.sub),body:raw}));
+ }});await configureLlm(api);
+ rest.tables.agent_telegram_connector=[{id:1,enabled:true,bot_id:'123456789',allowed_senders:['7506104055']}];
+ rest.tables.agent_telegram_binding=[{id:randomUUID(),bot_id:'123456789',sender_id:'7506104055',chat_id:'7506104055',user_id:ALICE.sub,credential_revision:1,status:'active'}];
+ const body={botId:'123456789',senderId:'7506104055',chatId:'7506104055',updateId:42,messageId:9,text:'SP1 상태를 확인해줘',userId:BOB.sub,assurance:'aal2'};
+ const p=BRIDGE+'turn',raw=JSON.stringify(body);
+ let r=await call(api,null,'POST',p,raw);assert.equal(r.status,401);
+ const sig=()=>signRequest(transportKey(INTERNAL),{method:'POST',path:p,userHash:BRIDGE_HASH,body:raw});
+ r=await call(api,null,'POST',p,raw,sig());assert.equal(r.status,200,r.text);assert.match(r.text,/event: done/);
+ assert.equal(gatewayCalls.length,1);assert.equal(gatewayCalls[0].init.headers['x-rcc-user'],ALICE.sub);
+ assert.equal(protectedCall.status,403,protectedCall.text);assert.equal(protectedCall.json.reason,'mfa-required');assert.equal(changed,0);
+ assert.equal(rest.tables.agent_session.length,1);assert.equal(rest.tables.agent_session[0].user_id,ALICE.sub);
+ r=await call(api,null,'POST',p,raw,sig());assert.equal(r.status,200,r.text);assert.equal(r.json.duplicate,true);assert.equal(gatewayCalls.length,1);
+ const rp=BRIDGE+'result',rr=JSON.stringify({...body,text:undefined});
+ r=await call(api,null,'POST',rp,rr,signRequest(transportKey(INTERNAL),{method:'POST',path:rp,userHash:BRIDGE_HASH,body:rr}));assert.equal(r.json.state,'complete');assert.equal(r.json.text,'안녕하세요');
+ rest.tables.agent_telegram_binding[0].status='revoked';r=await call(api,null,'POST',p,raw,sig());assert.equal(r.status,403);assert.equal(gatewayCalls.length,1);
 });

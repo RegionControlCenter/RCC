@@ -10,6 +10,11 @@ import { HttpService } from './http.service';
  * identity. The LLM API key is never returned by the API; only its fingerprint.
  */
 export type AgentHealthStatus = 'ok' | 'llm-key-missing' | 'disabled' | 'unavailable';
+export interface AgentTelegramView {
+  configured:boolean; botUsername:string|null; botId:string|null; lastSeenAt:string|null; canAdmin:boolean;
+  binding:{id:string;senderId:string;sessionId:string|null;createdAt:string}|null;
+  pending:{expiresAt:string;senderId:string|null;chatId:string|null}|null;
+}
 export interface AgentRoutePolicySpec {
   schema: 'r2d2.routing.policy/v1'; title: string; instructions: string;
   routes: Array<{ id: string; label: string; criterion: string }>;
@@ -409,6 +414,13 @@ export class AgentService {
   sessions(scope: 'me' | 'all' = 'me'): Promise<AgentSessionSummary[]> {
     return this.call(`/api/agent/sessions${scope === 'all' ? '?scope=all' : ''}`);
   }
+  telegram(): Promise<AgentTelegramView> { return this.call('/api/agent/telegram'); }
+  configureTelegram(botToken:string,allowedSenderIds:string[]): Promise<unknown> {
+    return this.call('/api/agent/telegram/config',{method:'PUT',body:JSON.stringify({botToken,allowedSenderIds})});
+  }
+  linkTelegram(): Promise<{url:string;expiresAt:string}> { return this.call('/api/agent/telegram/link',{method:'POST'}); }
+  confirmTelegram(): Promise<AgentTelegramView> { return this.call('/api/agent/telegram/confirm',{method:'POST'}); }
+  unlinkTelegram(): Promise<AgentTelegramView> { return this.call('/api/agent/telegram/link',{method:'DELETE'}); }
   session(id: string): Promise<{
     session: AgentSessionSummary;
     executions?: { id: string; message_id: string; status: string }[];

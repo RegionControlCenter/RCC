@@ -6,6 +6,9 @@ import { AgentService } from '../core/agent.service';
 import { AgentChatStore, DOCK_MAX_WIDTH, DOCK_MIN_WIDTH } from '../core/agent-chat.store';
 import { OsAgentComposer } from './os-agent-composer';
 import { OsAgentTranscript } from './os-agent-transcript';
+import { OsAgentConnections } from './os-agent-connections';
+import { CarbonIcon } from './carbon-icon';
+import { AGENT_VOICE_ICONS } from './agent-voice-icons';
 
 /**
  * RCC AI 에이전트 오른쪽 도킹 패널(ClickUp Brain 사이드바 방식).
@@ -19,7 +22,7 @@ import { OsAgentTranscript } from './os-agent-transcript';
  */
 @Component({
   selector: 'os-agent-dock',
-  imports: [ClarityModule, KstDateTimePipe, RouterLink, OsAgentTranscript, OsAgentComposer],
+  imports: [ClarityModule, KstDateTimePipe, RouterLink, OsAgentTranscript, OsAgentComposer, OsAgentConnections, CarbonIcon],
   changeDetection: ChangeDetectionStrategy.Eager,
   host: {
     class: 'os-agent-dock',
@@ -41,6 +44,7 @@ import { OsAgentTranscript } from './os-agent-transcript';
       <button type="button" class="dk-icon" (click)="newChat()" [disabled]="store.busy()" title="새 대화" aria-label="새 대화">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
       </button>
+      <button type="button" class="dk-icon" (click)="store.connectionsOpen.update(toggle)" title="22 Telegram 연결 설정" aria-label="22 Telegram 연결 설정" [attr.aria-expanded]="store.connectionsOpen()"><os-cicon [icon]="voiceIcons.connection" /></button>
       <clr-dropdown class="dk-history">
         <button type="button" class="dk-icon" clrDropdownTrigger (click)="store.loadSessions()" title="대화 기록" aria-label="대화 기록">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v4l2.5 1.5" /><circle cx="8" cy="8" r="5.5" /></svg>
@@ -72,6 +76,8 @@ import { OsAgentTranscript } from './os-agent-transcript';
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
       </button>
     </div>
+
+    @if(store.connectionsOpen()) {<os-agent-connections />}
 
     @if (agent.health(); as health) {
       @if (health.status === 'llm-key-missing') {
@@ -130,6 +136,8 @@ import { OsAgentTranscript } from './os-agent-transcript';
   `],
 })
 export class OsAgentDock {
+  readonly toggle=(value:boolean)=>!value;
+  readonly voiceIcons=AGENT_VOICE_ICONS;
   readonly agent = inject(AgentService);
   readonly store = inject(AgentChatStore);
   private readonly body = viewChild<ElementRef<HTMLElement>>('body');

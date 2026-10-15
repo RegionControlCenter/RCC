@@ -36,6 +36,8 @@ const { createOperationApi } = require('./operation-api');
 const { createMaintenanceServiceClient } = require('./maintenance-client');
 const { parseAgentKeyDocument, createAgentKeyResolver } = require('./agent-signature');
 const { createAgentApi } = require('./agent-api');
+const { createBoundTransportAuthority } = require('./agent-transport-auth');
+const agentTransportAuthority = createBoundTransportAuthority();
 const {createPrometheusClient}=require('./prometheus-metrics');
 const {createPodMetricsClient}=require('./pod-metrics');
 const {createEvidence}=require('../os-shell/evidence');
@@ -460,6 +462,8 @@ function userFromAuthRow(row, fallbackName = 'user') {
 }
 
 async function verifyAuthed(req) {
+  const transport = agentTransportAuthority.resolver(req);
+  if (transport) return transport();
   const auth = req.headers.authorization || '';
   const match = auth.match(/^Bearer\s+(.+)$/i);
   if (!match) throw { code: 401, msg: 'no bearer token' };
@@ -496,7 +500,7 @@ async function resolveConsoleActor(subject, claims = {}) {
   const encoded = encodeURIComponent(subject);
   const [operators, assignments] = await Promise.all([
     restRequest('operator', { query: `select=status,credential_revision,display_name&user_id=eq.${encoded}` }),
-    restRequest('operator_role', { query: `select=expires_at,role(code)&user_id=eq.${encoded}` }),
+    restRequest('operator_role', { query: `select=expires_at,role(code,role_permission(permission(code)))&user_id=eq.${encoded}` }),
   ]);
   const operator = Array.isArray(operators) ? operators[0] : null;
   if (!operator || operator.status !== 'active') throw { code: 401, msg: 'operator inactive or unknown' };
@@ -506,11 +510,16 @@ async function resolveConsoleActor(subject, claims = {}) {
   const groups = (Array.isArray(assignments) ? assignments : [])
     .filter((entry) => !entry.expires_at || Date.parse(entry.expires_at) > Date.now())
     .map((entry) => entry.role?.code).filter(Boolean);
+  const permissions = [...new Set((Array.isArray(assignments) ? assignments : [])
+    .filter((entry) => !entry.expires_at || Date.parse(entry.expires_at) > Date.now())
+    .flatMap((entry) => entry.role?.role_permission || [])
+    .map((entry) => entry.permission?.code).filter(Boolean))];
   return {
     sub: subject,
     username: claims.email || subject,
     displayName: operator.display_name || '',
     groups,
+    permissions,
     // A device key or PAT proves possession of that credential, not that the
     // user completed a current Supabase second-factor challenge.  CLI step-up
     // is a separate browser-mediated flow; until then CLI credentials remain
@@ -913,6 +922,8 @@ const agentApi = createAgentApi({
   approveGovernedChange,
   authErrorStatus,
   runtime: agentRuntimeController,
+  resolveActor: resolveConsoleActor,
+  bindTransportRequest: agentTransportAuthority.bind,
   env: {
     ...process.env,
     AGENT_MCP_MASTER_KEY: readOptionalKeyFile(process.env.AGENT_MCP_MASTER_KEY_FILE),
