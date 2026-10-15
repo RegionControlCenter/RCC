@@ -1,68 +1,92 @@
-import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, inject, signal, untracked } from '@angular/core';
+import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
+import { HttpService } from '../core/http.service';
+import { AuthService } from '../core/auth.service';
+import { clusterView, emptyDashboard, fleetSummary, hostView, loadDashboard, MAX_CLUSTER_READS, mergeDashboard } from './rcc-dashboard-model';
 
 @Component({
   selector: 'polyon-rcc-overview',
-  imports: [RouterLink, ClarityModule],
-  changeDetection: ChangeDetectionStrategy.Eager,
-  template: `
-    <div class="rcc-overview">
-      <section class="hero">
-        <p class="eyebrow">PolyON Region Control Center</p>
-        <h1>중앙 운영 관리</h1>
-        <p>등록된 클러스터와 Linux 인스턴스의 상태를 한곳에서 확인하고, 대상을 지정하여 승인된 변경을 관리합니다.</p>
-      </section>
-
-      <section aria-labelledby="control-centers-title">
-        <h2 id="control-centers-title">클러스터·인스턴스 관리</h2>
-        <div class="cards">
-          <article class="card">
-            <div class="card-block">
-              <div class="card-title-row">
-                <h3>중앙 관리</h3>
-                <span class="label">대상별 조회·제어</span>
-              </div>
-              <p>CC1·SP1·CC2 등 등록된 대상을 선택하여 Kubernetes와 Linux 호스트의 현재 상태를 확인합니다.</p>
-              <div class="card-actions">
-                <a class="btn btn-sm btn-primary" routerLink="/cc/kubernetes">Kubernetes</a>
-                <a class="btn btn-sm btn-outline" routerLink="/cc/hosts">Linux 호스트</a>
-              </div>
-            </div>
-          </article>
-
-        </div>
-      </section>
-
-      <section class="contracts" aria-labelledby="contracts-title">
-        <h2 id="contracts-title">운영 계약</h2>
-        <ul>
-          <li>사용자와 권한의 기준은 Supabase입니다.</li>
-          <li>지원되는 변경은 대상 확인 → 제안 → 추가 인증·승인 → 적용 → 결과 확인 순서로 처리합니다.</li>
-          <li>조회·승인·실행 결과는 선택한 클러스터의 고유 식별자에 연결됩니다.</li>
-          <li>민감 정보 조회와 임의 명령 실행은 허용하지 않으며, 호스트 운영체제 변경은 별도 정책을 따릅니다.</li>
-        </ul>
-      </section>
-    </div>
-  `,
-  styles: [`
-    .rcc-overview { margin: -1.5rem; min-height: calc(100% + 3rem); padding: 2rem; background: var(--os-overview-bg); }
-    .hero { max-width: 64rem; padding: 1.25rem 0 2.25rem; }
-    .eyebrow { margin: 0 0 .5rem; color: var(--os-accent); font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
-    h1 { margin: 0; color: var(--os-ink); font-size: clamp(2rem, 4vw, 3.4rem); font-weight: 300; letter-spacing: -.03em; }
-    .hero p:last-child { max-width: 48rem; color: var(--os-ink-muted); font-size: 1rem; }
-    h2 { margin: 1.5rem 0 .75rem; color: var(--os-ink); font-size: 1rem; }
-    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 1rem; max-width: 64rem; }
-    .card { margin: 0; }
-    .card-title-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-    .card-title-row h3 { margin: 0; font-size: 1.15rem; }
-    .card p { min-height: 2.8rem; color: var(--os-ink-muted); }
-    .card-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-    .is-disabled { opacity: .68; }
-    .contracts { max-width: 64rem; margin-top: 2rem; padding: 1rem 1.25rem; border: 1px solid var(--os-hairline); background: #fff; }
-    .contracts h2 { margin-top: 0; }
-    .contracts ul { margin-bottom: 0; padding-left: 1.2rem; color: var(--os-ink-muted); }
-    .contracts li + li { margin-top: .35rem; }
-  `],
+  imports: [CommonModule, RouterLink, ClarityModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './rcc-overview.html',
+  styleUrl: './rcc-overview.css',
 })
-export class RccOverviewPage {}
+export class RccOverviewPage implements OnDestroy {
+  private readonly http = inject(HttpService);
+  private readonly auth = inject(AuthService);
+  readonly data = signal(emptyDashboard());
+  readonly now = signal(Date.now());
+  readonly refreshing = signal(false);
+  readonly lastAttempt = signal<number | null>(null);
+  readonly maxClusters = MAX_CLUSTER_READS;
+  readonly clusters = computed(() => this.data().clusters.map(c => clusterView(c, this.now())));
+  readonly hosts = computed(() => (this.data().hosts.value ?? []).map(h => hostView(h, this.now())));
+  readonly summary = computed(() => fleetSummary(this.data(), this.now()));
+  readonly catalogLimited = computed(() => (this.data().profiles.value?.length ?? 0) > MAX_CLUSTER_READS);
+  private controller: AbortController | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly clock = setInterval(() => this.now.set(Date.now()), 5000);
+  private disposed = false;
+  private generation = 0;
+  private identity = '';
+  private readonly visible = () => { if (document.visibilityState === 'visible') void this.refresh(); };
+
+  constructor() {
+    document.addEventListener('visibilitychange', this.visible);
+    effect(() => {
+      const subject = this.auth.subject();
+      this.auth.tokenExp();
+      untracked(() => {
+        if (this.identity !== subject || !this.auth.hasValidToken()) {
+          this.generation++; this.controller?.abort(); this.controller = null;
+          if (this.timer) clearTimeout(this.timer);
+          this.data.set(emptyDashboard()); this.refreshing.set(false); this.identity = subject;
+        }
+        if (subject && this.auth.hasValidToken()) void this.refresh();
+      });
+    });
+  }
+  async refresh(): Promise<void> {
+    if (this.disposed || this.refreshing() || !this.auth.hasValidToken()) return;
+    if (this.timer) clearTimeout(this.timer);
+    const generation = ++this.generation, identity = this.auth.subject();
+    this.controller?.abort();
+    const controller = new AbortController(); this.controller = controller;
+    this.refreshing.set(true); this.lastAttempt.set(Date.now()); this.now.set(Date.now());
+    try {
+      await loadDashboard(async (path, signal) => {
+        const r = await this.http.request(path, { method: 'GET', signal, cache: 'no-store' }, 12000);
+        if (!r.ok) throw { status: r.status };
+        return r.json();
+      }, controller.signal, data => {
+        if (!this.disposed && generation === this.generation && identity === this.auth.subject()) { this.data.set(mergeDashboard(this.data(), data)); this.now.set(Date.now()); }
+      });
+    } finally {
+      if (!this.disposed && generation === this.generation) {
+        this.refreshing.set(false);
+        this.timer = setTimeout(() => {
+          if (document.visibilityState === 'visible') void this.refresh();
+          else this.scheduleVisible();
+        }, 30000);
+      }
+    }
+  }
+  private scheduleVisible(): void {
+    if (this.disposed) return;
+    this.timer = setTimeout(() => document.visibilityState === 'visible' ? void this.refresh() : this.scheduleVisible(), 30000);
+  }
+  ngOnDestroy(): void {
+    this.disposed = true; this.generation++; this.controller?.abort();
+    if (this.timer) clearTimeout(this.timer);
+    clearInterval(this.clock); document.removeEventListener('visibilitychange', this.visible);
+  }
+  count(n: number | null | undefined): string { return typeof n === 'number' && Number.isFinite(n) ? n.toLocaleString('ko-KR') : '—'; }
+  decimal(n: number | null | undefined, digits = 2): string { return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(digits) : '—'; }
+  percent(n: number | null | undefined): string { return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(1) + '%' : '—'; }
+  bytes(n: number): string { return (n / 1024 ** 3).toFixed(1) + ' GiB'; }
+  time(n: number | null): string { return n ? new Date(n).toLocaleTimeString('ko-KR', { hour12: false }) : '—'; }
+  age(n: number | null): string { return n === null ? '수신 기록 없음' : n < 60 ? n + '초 전' : n < 3600 ? Math.floor(n / 60) + '분 전' : n < 86400 ? Math.floor(n / 3600) + '시간 전' : Math.floor(n / 86400) + '일 전'; }
+  uptime(n: number | null): string { return n === null ? '—' : n >= 86400 ? Math.floor(n / 86400) + '일 ' + Math.floor(n % 86400 / 3600) + '시간' : n >= 3600 ? Math.floor(n / 3600) + '시간 ' + Math.floor(n % 3600 / 60) + '분' : Math.floor(n / 60) + '분'; }
+}

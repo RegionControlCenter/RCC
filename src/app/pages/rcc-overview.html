@@ -1,0 +1,67 @@
+<main class="fleet-home" aria-labelledby="fleet-title" [attr.aria-busy]="refreshing()">
+  <header class="fleet-heading">
+    <div><p class="eyebrow">PolyON · 중앙 관리</p><h1 id="fleet-title">인프라 현황</h1><p class="lead">관리 중인 클러스터와 Linux 인스턴스의 현재 상태를 한곳에서 확인합니다.</p></div>
+    <div class="refresh-meta"><span class="refresh-state"><i [class.busy]="refreshing()"></i>{{ refreshing() ? '현황 조회 중' : '자동 갱신 30초' }}</span><span class="muted">최근 조회 {{ time(lastAttempt()) }}</span><button class="btn btn-sm btn-outline" (click)="refresh()" [disabled]="refreshing()">새로고침</button></div>
+  </header>
+  <section class="fleet-summary" aria-label="전체 관리 현황">
+    <article class="summary-tile"><span>관리 클러스터</span><strong>{{ count(summary().clusters) }}<small>개</small></strong><p>{{ summary().reachable }}개 대상 연결 확인</p></article>
+    <article class="summary-tile"><span>준비 노드</span><strong>{{ count(summary().nodesReady) }}<small>/ {{ count(summary().nodes) }}</small></strong><p>{{ summary().nodesPartial ? '조회된 범위 · 일부 미확인' : '등록 클러스터 전체 기준' }}</p></article>
+    <article class="summary-tile"><span>서비스 파드 준비</span><strong>{{ count(summary().podsReady) }}<small>/ {{ count(summary().pods) }}</small></strong><p>{{ summary().podsPartial ? '조회된 범위 · 일부 미확인' : '완료된 작업 파드는 제외' }}</p></article>
+    <article class="summary-tile"><span>인스턴스 보고</span><strong>{{ count(summary().freshHosts) }}<small>/ {{ count(summary().hosts) }}{{ data().hostsTruncated ? '+' : '' }}</small></strong><p>최근 3분 이내 수신 기준</p></article>
+  </section>
+  @if (data().profiles.error || data().hosts.error) {
+    <div class="fleet-notice danger" role="status">
+      @if (data().profiles.error) { <p>클러스터 목록: {{ data().profiles.error }}</p> }
+      @if (data().hosts.error) { <p>Linux 인스턴스: {{ data().hosts.error }}</p> }
+      <span>확인하지 못한 항목은 전체 수치에 포함하지 않습니다.</span>
+    </div>
+  }
+  <section aria-labelledby="clusters-title">
+    <div class="section-heading"><div><h2 id="clusters-title">클러스터</h2><p>노드 준비 상태 · 현재 사용량 · 파드 운영 상태</p></div><span class="muted">{{ summary().attentionClusters ? summary().attentionClusters + '개 대상 확인 필요' : '대상별 실제 조회' }}</span></div>
+    @if (catalogLimited()) { <p class="fleet-notice">등록 {{ data().profiles.value!.length }}개 중 {{ maxClusters }}개를 요약합니다. 나머지 대상은 클러스터 관리 화면에서 확인해 주세요.</p> }
+    <div class="cluster-grid">
+      @for (c of clusters(); track c.profile.id) {
+        <article class="cluster-card" [class.attention]="c.state === 'attention'" [class.unavailable]="c.state === 'unknown'">
+          <header class="cluster-heading"><div><p class="cluster-id">{{ c.profile.id }}</p><h3>{{ c.profile.displayName }}</h3></div><span class="state-badge" [attr.data-state]="c.state"><i></i>{{ c.label }}</span></header>
+          <div class="cluster-runtime"><strong>{{ c.versions }}</strong><span>노드 {{ count(c.nodeReady) }}/{{ count(c.nodeCount) }} 준비{{ !c.nodesComplete && !c.loading ? ' · 부분 목록' : '' }}</span></div>
+          @if (c.loading) { <div class="cluster-wait" role="status"><span class="spinner spinner-sm"></span> 관리 대상에 연결하고 있습니다.</div> } @else {
+            <div class="resource-pair">
+              <div class="resource-meter"><div class="meter-heading"><span>프로세서</span><strong>{{ percent(c.cpu?.percent) }}</strong></div><progress max="100" [value]="c.cpu?.percent ?? 0" [class.unknown]="!c.cpu" [attr.aria-hidden]="!c.cpu" aria-label="프로세서 사용률"></progress><span class="resource-detail">{{ c.cpu ? decimal(c.cpu.used) + ' / ' + decimal(c.cpu.total, 0) + ' 코어' : '사용량 미확인' }}</span><span class="coverage">{{ c.cpuCoverage }}/{{ count(c.nodeCount) }} 노드 측정</span></div>
+              <div class="resource-meter memory"><div class="meter-heading"><span>메모리</span><strong>{{ percent(c.memory?.percent) }}</strong></div><progress max="100" [value]="c.memory?.percent ?? 0" [class.unknown]="!c.memory" [attr.aria-hidden]="!c.memory" aria-label="메모리 사용률"></progress><span class="resource-detail">{{ c.memory ? bytes(c.memory.used) + ' / ' + bytes(c.memory.total) : '사용량 미확인' }}</span><span class="coverage">{{ c.memCoverage }}/{{ count(c.nodeCount) }} 노드 측정</span></div>
+            </div>
+            <div class="pod-strip"><div><span>파드 준비</span><strong [class.issue]="!!c.podIssues">{{ count(c.podsReady) }} / {{ count(c.podsActive) }}{{ !c.podsComplete ? '+' : '' }}</strong></div><div><span>완료 파드</span><strong>{{ count(c.completedPods) }}</strong></div><div><span>재시작 누적</span><strong>{{ count(c.restarts) }}</strong></div></div>
+            <ul class="node-list" aria-label="소속 노드">
+              @for (node of c.nodes.slice(0, 3); track node.metadata.name) { <li><strong>{{ node.metadata.name }}</strong><span>{{ node.status?.nodeInfo?.osImage || '운영체제 미확인' }} · {{ node.status?.nodeInfo?.architecture || '구조 미확인' }}</span></li> }
+            </ul>
+            @if (c.nodes.length > 3) { <p class="muted">외 {{ c.nodes.length - 3 }}개 노드</p> }
+            @for (message of c.errors; track message) { <p class="card-error">{{ message }}</p> }
+            @for (reason of c.reasons; track reason) { <p class="card-error">{{ reason }}</p> }
+            @if (!c.errors.length && c.state === 'partial') { <p class="card-error">일부 목록 또는 사용량이 누락되었거나 오래됐습니다.</p> }
+          }
+          <footer class="cluster-footer"><span>조회 {{ time(c.observedAt) }}</span><div><a routerLink="/cc/kubernetes/nodes" [queryParams]="{cluster: c.profile.id}">노드 보기 <span aria-hidden="true">↗</span></a><a routerLink="/cc/kubernetes/pods" [queryParams]="{cluster: c.profile.id}">파드 보기 <span aria-hidden="true">↗</span></a></div></footer>
+        </article>
+      } @empty { <div class="empty-panel">{{ refreshing() ? '관리 대상 목록을 확인하고 있습니다.' : data().profiles.error ? '클러스터 목록을 확인할 수 없습니다.' : '등록된 관리 클러스터가 없습니다.' }}</div> }
+    </div>
+  </section>
+  <section class="host-section" aria-labelledby="hosts-title">
+    <div class="section-heading"><div><h2 id="hosts-title">Linux 인스턴스</h2><p>최근 호스트 보고 기준 · 오래된 보고는 현재 사용량으로 표시하지 않습니다.</p></div><a class="btn btn-sm btn-outline" routerLink="/cc/hosts">Linux 호스트 열기</a></div>
+    @if (data().hostsTruncated || data().hostDetailLimited) { <p class="fleet-notice">{{ data().hostsTruncated ? '전체 목록 중 일부만 조회됐습니다. ' : '' }}{{ data().hostDetailLimited ? '디스크 요약은 앞 24개 인스턴스를 표시합니다. ' : '' }}전체 현황은 Linux 호스트 화면에서 확인해 주세요.</p> }
+    <div class="host-table-wrap">
+      <table class="host-table"><caption class="sr-only">관리 인스턴스별 운영체제, 보고 상태와 자원 현황</caption>
+        <thead><tr><th scope="col">인스턴스 / 운영체제</th><th scope="col">보고 상태</th><th scope="col">프로세서</th><th scope="col">메모리</th><th scope="col">루트 디스크</th><th scope="col">가동 시간</th></tr></thead>
+        <tbody>
+          @for (h of hosts(); track h.summary.hostId) {
+            <tr><th scope="row"><strong>{{ h.summary.displayName || h.summary.hostId }}</strong><span class="host-sub">{{ h.summary.osName || '운영체제 미확인' }}</span><span class="host-sub code">{{ h.summary.kernelVersion || '커널 미확인' }}</span></th>
+              <td><span class="state-badge" [attr.data-state]="h.state"><i></i>{{ h.label }}</span><span class="host-sub">{{ age(h.age) }}</span>@if (h.partial) { <span class="collection-note" title="일부 항목을 수집하지 못했습니다. 호스트 상세에서 확인해 주세요.">부분 수집</span> }@if (h.failedUnits) { <span class="host-sub issue">실패 서비스 {{ h.failedUnits }}개</span> }</td>
+              <td><strong>{{ h.state === 'fresh' ? count(h.summary.cpuCount) : '—' }}<small> 코어</small></strong><span class="host-sub">1분 부하 {{ h.state === 'fresh' ? decimal(h.summary.load1) : '—' }}</span></td>
+              <td><strong>{{ percent(h.memory?.percent) }}</strong><progress max="100" [value]="h.memory?.percent ?? 0" [class.unknown]="!h.memory" [attr.aria-hidden]="!h.memory" aria-label="인스턴스 메모리 사용률"></progress><span class="host-sub">{{ h.memory ? bytes(h.memory.used) + ' / ' + bytes(h.memory.total) : '현재 사용량 미확인' }}</span></td>
+              <td><strong>{{ percent(h.disk?.percent) }}</strong><progress max="100" [value]="h.disk?.percent ?? 0" [class.unknown]="!h.disk" [attr.aria-hidden]="!h.disk" aria-label="루트 디스크 사용률"></progress><span class="host-sub">{{ h.disk ? bytes(h.disk.used) + ' / ' + bytes(h.disk.total) : h.detailLoading ? '확인 중…' : '현재 사용량 미확인' }}</span>@if (h.detailError) { <span class="host-sub issue">{{ h.detailError }}</span> }</td>
+              <td><strong>{{ uptime(h.uptime) }}</strong></td>
+            </tr>
+          } @empty { <tr><td colspan="6" class="empty-table">{{ refreshing() ? '인스턴스 보고를 확인하고 있습니다.' : data().hosts.error ? '인스턴스 정보를 확인할 수 없습니다.' : '등록된 Linux 인스턴스가 없습니다.' }}</td></tr> }
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <footer class="dashboard-note"><span>이 화면은 상태 조회 전용입니다. 변경 작업은 해당 대상의 관리 화면에서 승인 절차로 진행합니다.</span><a routerLink="/cc/kubernetes">클러스터 관리 <span aria-hidden="true">↗</span></a></footer>
+</main>
