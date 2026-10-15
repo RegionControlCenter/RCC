@@ -20,6 +20,7 @@ COPY opensphere-console-backend/host-api.js ./host-api.js
 COPY opensphere-console-backend/prometheus-metrics.js ./prometheus-metrics.js
 COPY opensphere-console-backend/pod-metrics.js ./pod-metrics.js
 COPY opensphere-console-backend/beszel-metrics-api.js ./beszel-metrics-api.js
+COPY opensphere-console-backend/host-metrics-router.js ./host-metrics-router.js
 COPY opensphere-console-backend/bbss-status.js ./bbss-status.js
 COPY opensphere-console-backend/admin-overview-status.js ./admin-overview-status.js
 COPY opensphere-console-backend/manual-api.js ./manual-api.js

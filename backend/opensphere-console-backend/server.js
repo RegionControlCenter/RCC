@@ -799,7 +799,13 @@ const argoConsole = createArgoConsole({
   log: (event) => console.log(JSON.stringify(event)),
 });
 
-const prometheusMetricsClient=process.env.RCC_PROMETHEUS_URL?createPrometheusClient({baseUrl:process.env.RCC_PROMETHEUS_URL,bindings:JSON.parse(process.env.RCC_PROMETHEUS_HOST_BINDINGS||'{}')}):null;
+const { createHostMetricsRouter } = require('./host-metrics-router');
+const prometheusMetricsBindings=JSON.parse(process.env.RCC_PROMETHEUS_HOST_BINDINGS||'{}');
+const prometheusMetricsClient=process.env.RCC_PROMETHEUS_URL?createPrometheusClient({baseUrl:process.env.RCC_PROMETHEUS_URL,bindings:prometheusMetricsBindings}):null;
+const hostMetricsClient=createHostMetricsRouter({sources:[
+  {client:prometheusMetricsClient,bindings:prometheusMetricsBindings},
+  {client:beszelMetricsSource?.client,bindings:Object.fromEntries((beszelMetricsSource?.bindings||[]).map(({binding,name})=>[binding,name]))},
+]});
 const beszelMetricsApi = createBeszelMetricsApi({
   restRequest,
   verifyReader: verifyHostReader,
@@ -815,7 +821,7 @@ const beszelMetricsApi = createBeszelMetricsApi({
     },
   ),
   allowedControlCenters: CONTROL_CENTER_IDS,
-  client: prometheusMetricsClient || beszelMetricsSource?.client || null,
+  client: hostMetricsClient,
 });
 
 // Stage 2 governed typed host operations.
