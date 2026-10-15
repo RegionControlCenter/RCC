@@ -58,9 +58,10 @@ test('cluster identity drift discards target data and never releases a confirmed
   const r=await data(createFleetStatus({registry,now:()=>now}));assert.equal(r.items[0].state,'unavailable');assert.equal(r.items[0].nodes,null);assert.equal(r.items[0].error.code,409);
 });
 test('effective capabilities require actual tools and executor; host access remains separately authorised',()=>{
-  const h=harness(),value={tools:{effective:[{id:'fleet_status'},{id:'host_status'}]},changes:{ingress:{createUpdate:true,delete:true}}};
+  const h=harness(),value={tools:{effective:[{id:'fleet_status'},{id:'host_status'}]},changes:{ingress:{namespaces:['polyon-rcc','polyon-rcc-change'],createUpdate:true,delete:true}}};
   const s=extendCentralStatus(value,{registry:h.registry,workload:{status:{readyReplicas:1}},origin:'https://rcc.opl.io.kr'});
   assert.deepEqual(s.managedClusters[1].capabilities.deployment,[]);assert.equal(s.changes.deployment.canPropose,false);assert.equal(s.central.hostReadRequiresExistingAssignment,true);
+  assert.deepEqual(s.changes.ingress.namespaces,['polyon-rcc-change']);assert.deepEqual(s.changes.ingress.legacyUnqualifiedNamespaces,['polyon-rcc','polyon-rcc-change']);
   const enabled=structuredClone(value);enabled.tools.effective.push({id:'propose_change'},{id:'deployment_restart_plan'});
   const ready=extendCentralStatus(enabled,{registry:h.registry,workload:{status:{readyReplicas:1},spec:{template:{metadata:{annotations:{'rcc.polyon.io/workload-contract':'reviewed-deployment-mutations/v1'}}}}}});
   assert.deepEqual(ready.managedClusters[1].capabilities.deployment,['restart','scale','set-image']);

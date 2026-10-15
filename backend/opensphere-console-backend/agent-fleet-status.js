@@ -115,6 +115,11 @@ function extendCentralStatus(value, { registry, workload, origin }) {
       ingressApply:value.changes.ingress.createUpdate && p.writerConfigured,
       ingressDelete:value.changes.ingress.delete && p.writerConfigured,
       receipt:has('request_status') ? 'request_status' : null, directMutation:false } }));
+  if (registry?.configured) {
+    value.changes.ingress.legacyUnqualifiedNamespaces = value.changes.ingress.namespaces;
+    value.changes.ingress.namespaces = [...new Set(value.managedClusters.filter(p => p.writerConfigured).flatMap(p => p.writeNamespaces || []))];
+    value.changes.ingress.scope = 'explicit registered clusterId; use that target writeNamespaces. Legacy unqualified scope is separate.';
+  }
   value.central = { origin:origin || null, controlCenterId:registry?.controlCenterId || null,
     clusterStatusTool:has('fleet_status') ? 'fleet_status' : null,
     hostStatusTool:has('host_status') ? 'host_status' : null,
