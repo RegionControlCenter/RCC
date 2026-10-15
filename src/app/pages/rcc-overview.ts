@@ -1,3 +1,4 @@
+import { formatKstDateTime } from '../core/kst-date-time';
 import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, inject, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
@@ -86,7 +87,7 @@ export class RccOverviewPage implements OnDestroy {
   decimal(n: number | null | undefined, digits = 2): string { return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(digits) : '—'; }
   percent(n: number | null | undefined): string { return typeof n === 'number' && Number.isFinite(n) ? n.toFixed(1) + '%' : '—'; }
   bytes(n: number): string { return (n / 1024 ** 3).toFixed(1) + ' GiB'; }
-  time(n: number | null): string { return n ? new Date(n).toLocaleTimeString('ko-KR', { hour12: false }) : '—'; }
+  time(n: number | null): string { return formatKstDateTime(n); }
   age(n: number | null): string { return n === null ? '수신 기록 없음' : n < 60 ? n + '초 전' : n < 3600 ? Math.floor(n / 60) + '분 전' : n < 86400 ? Math.floor(n / 3600) + '시간 전' : Math.floor(n / 86400) + '일 전'; }
   uptime(n: number | null): string { return n === null ? '—' : n >= 86400 ? Math.floor(n / 86400) + '일 ' + Math.floor(n % 86400 / 3600) + '시간' : n >= 3600 ? Math.floor(n / 3600) + '시간 ' + Math.floor(n % 3600 / 60) + '분' : Math.floor(n / 60) + '분'; }
 }

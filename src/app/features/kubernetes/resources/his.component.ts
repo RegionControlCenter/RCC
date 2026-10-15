@@ -1,3 +1,4 @@
+import { KstDateTimePipe } from '../../../core/kst-date-time.pipe';
 import { CommonModule } from '@angular/common';
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -19,7 +20,7 @@ type HisMutationAction = 'install' | 'upgrade' | 'recover' | 'rollback' | 'unins
 @Component({
   selector: 'app-his',
   standalone: true,
-  imports: [CommonModule, FormsModule, ClarityModule],
+  imports: [KstDateTimePipe, CommonModule, FormsModule, ClarityModule],
   template: `
     <header class="his-head">
       <div>
@@ -47,7 +48,7 @@ type HisMutationAction = 'install' | 'upgrade' | 'recover' | 'rollback' | 'unins
       <span class="label" [class.label-success]="s.state === 'Ready'" [class.label-danger]="s.state === 'Blocked'" [class.label-warning]="s.state === 'Degraded'">HIS {{ s.state }}</span>
       <span>Core {{ s.summary.coreReady }}/{{ s.summary.coreTotal }} Ready</span>
       <span>활성 profile {{ s.summary.selectedProfilesReady }}/{{ s.summary.selectedProfilesTotal }} Ready</span>
-      <span>검사 {{ s.checkedAt | date:'yyyy-MM-dd HH:mm:ss' }}</span>
+      <span>검사 {{ s.checkedAt | kstDateTime }}</span>
     </section>
 
     <section class="profile-summary" *ngIf="status() as s" aria-label="HIS profiles">
@@ -128,7 +129,7 @@ type HisMutationAction = 'install' | 'upgrade' | 'recover' | 'rollback' | 'unins
               <div class="progress-block"><progress [value]="operation.progress" max="100" [attr.aria-label]="operation.message"></progress></div>
               <p>{{ operation.message }}</p>
               <p class="operation-error" *ngIf="operation.error">{{ operation.error }}</p>
-              <div class="muted">시작 {{ operation.startedAt | date:'yyyy-MM-dd HH:mm:ss' }} · 갱신 {{ operation.updatedAt | date:'yyyy-MM-dd HH:mm:ss' }}<span *ngIf="operation.releaseStatus"> · Helm {{ operation.releaseStatus }}</span></div>
+              <div class="muted">시작 {{ operation.startedAt | kstDateTime }} · 갱신 {{ operation.updatedAt | kstDateTime }}<span *ngIf="operation.releaseStatus"> · Helm {{ operation.releaseStatus }}</span></div>
             </section>
             <div class="detail-summary"><strong>{{ item.check.reason }}</strong><span>{{ item.check.message }}</span><span *ngIf="item.source">Source: {{ item.source }}</span></div>
             <section *ngIf="item.check.details as details" class="operational-section">

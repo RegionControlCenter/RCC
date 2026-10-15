@@ -255,10 +255,18 @@ function bytesPerSecond(value) {
   return `${bytes(value)}/s`;
 }
 
-function metricTimestamp(value) {
-  const time = Date.parse(String(value || ''));
-  if (!Number.isFinite(time)) return '—';
-  return new Date(time).toLocaleString();
+// The signed blob module is self-contained; parity with core/kst-date-time is tested.
+const kstMetricFormatter = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+export function metricTimestamp(value) {
+  const time = value instanceof Date ? value.getTime()
+    : typeof value === 'number' ? value
+    : typeof value === 'string' && /(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC)$/i.test(value.trim()) ? Date.parse(value) : NaN;
+  if (!Number.isFinite(time) || !Number.isFinite(new Date(time).getTime())) return '—';
+  const parts = Object.fromEntries(kstMetricFormatter.formatToParts(time).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second} KST`;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -1983,7 +1991,7 @@ function createElementClass(ctx) {
         stateCell.appendChild(badge(OPERATION_STATE_LABEL, operation.status));
         tr.appendChild(stateCell);
         tr.appendChild(el('td', null, operation.riskLevel || '—'));
-        tr.appendChild(el('td', null, operation.createdAt || '—'));
+        tr.appendChild(el('td', null, metricTimestamp(operation.createdAt)));
         tr.appendChild(el('td', null, operation.reason || '—'));
         const actions = el('td');
         const open = el('button', 'btn btn-sm btn-link', 'Details');
@@ -2039,7 +2047,7 @@ function createElementClass(ctx) {
       wrapper.appendChild(el('p', state === 'rollback-failed' || state === 'not-recorded'
         ? 'alert-text' : 'os-host-empty', explanation[state] || explanation.none));
       if (operation.rollbackDeadlineAt) {
-        wrapper.appendChild(el('p', 'os-host-empty', `Deadline: ${operation.rollbackDeadlineAt}`));
+        wrapper.appendChild(el('p', 'os-host-empty', `Deadline: ${metricTimestamp(operation.rollbackDeadlineAt)}`));
       }
       return wrapper;
     }
@@ -2058,8 +2066,8 @@ function createElementClass(ctx) {
         ['Parameters', JSON.stringify(operation.parameters || {})],
         ['Approval binds current content', operation.approvalBindsCurrentContent ? 'yes' : 'no'],
         ['Attempt', String(operation.attempt ?? 0)],
-        ['Created', operation.createdAt || '—'],
-        ['Completed', operation.completedAt || '—'],
+        ['Created', metricTimestamp(operation.createdAt)],
+        ['Completed', metricTimestamp(operation.completedAt)],
       ];
       if (operation.adapter) pairs.push(['Adapter', operation.adapter]);
       if (operation.policy) {
@@ -2161,7 +2169,7 @@ function createElementClass(ctx) {
         const list = el('ul', 'os-op-timeline');
         for (const event of events) {
           list.appendChild(el('li', null,
-            `${event.occurred_at} · ${event.phase} · ${event.actor_type} · ${event.result}`));
+            `${metricTimestamp(event.occurred_at)} · ${event.phase} · ${event.actor_type} · ${event.result}`));
         }
         wrapper.appendChild(list);
       }
@@ -2245,7 +2253,7 @@ function createElementClass(ctx) {
           ['Boot identity', text(snapshot.identity?.bootIdHash)],
           ['Uptime', duration(snapshot.identity?.uptimeSeconds)],
           ['Host report', text(host.reportState)],
-          ['Snapshot collected', text(host.collectedAt)],
+          ['Snapshot collected', metricTimestamp(host.collectedAt)],
         ]));
       } else {
         const alert = el('div', 'alert alert-warning');
@@ -3199,7 +3207,7 @@ function createElementClass(ctx) {
         ['탐지 구간', duration(state.findTimeSeconds)],
         ['최대 실패 횟수', text(state.maxRetry)],
         ['차단 시간', state.banTimeSeconds === -1 ? '영구' : duration(state.banTimeSeconds)],
-        ['최종 보고', text(state.collectedAt, '알 수 없음')],
+        ['최종 보고', metricTimestamp(state.collectedAt)],
       ]));
 
       const events = Array.isArray(state.recentEvents) ? state.recentEvents : [];
@@ -3803,7 +3811,7 @@ function createElementClass(ctx) {
           text(packages.manager),
           text(packages.pendingTotal, '0'),
           text(packages.pendingSecurity, '0'),
-          text(packages.collectedAt, 'unknown'),
+          metricTimestamp(packages.collectedAt),
         ]],
         'No package summary was reported.'));
 
@@ -3841,7 +3849,7 @@ function createElementClass(ctx) {
       const policy = host?.policy;
       if (!policy) return 'This host has no maintenance policy, so this will be refused.';
       if (policy.inWindow) {
-        return `A maintenance window is open until ${policy.windowEndsAt || 'an unknown time'}.`;
+        return `A maintenance window is open until ${metricTimestamp(policy.windowEndsAt)}.`;
       }
       return policy.emergencyAllowed
         ? 'No maintenance window is open. Only an emergency request will be accepted, and it still needs the same approval.'
@@ -4346,7 +4354,7 @@ function createElementClass(ctx) {
         stateCell.appendChild(badge(OPERATION_STATE_LABEL, entry.status));
         row.appendChild(stateCell);
         row.appendChild(el('td', null, this._approvalNote(entry)));
-        row.appendChild(el('td', null, text(entry.createdAt)));
+        row.appendChild(el('td', null, metricTimestamp(entry.createdAt)));
         row.appendChild(el('td', null, entry.result
           ? `${text(entry.result.outcome)}: ${text(entry.result.message, 'no message')}`
           : (TERMINAL_OPERATION_STATES.has(entry.status) ? 'no result was reported' : 'not run yet')));
@@ -4410,7 +4418,7 @@ function createElementClass(ctx) {
           text(policy.scope),
           text(policy.version),
           text(policy.timezone),
-          policy.inWindow ? `yes, until ${text(policy.windowEndsAt, 'unknown')}` : 'no',
+          policy.inWindow ? `yes, until ${metricTimestamp(policy.windowEndsAt)}` : 'no',
         ]],
         'No policy detail was returned.'));
 

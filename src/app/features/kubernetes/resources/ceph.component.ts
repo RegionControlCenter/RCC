@@ -1,3 +1,4 @@
+import { KstDateTimePipe } from '../../../core/kst-date-time.pipe';
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -7,7 +8,7 @@ import { CEPH_PROVIDER_GUIDE, CephPlan, CephProviderGuide, CephService, CephStat
 @Component({
   selector: 'app-res-ceph',
   standalone: true,
-  imports: [CommonModule, FormsModule, ClarityModule],
+  imports: [KstDateTimePipe, CommonModule, FormsModule, ClarityModule],
   template: `
     <header class="cm-ceph-page-head">
       <div class="cm-ceph-page-head__copy">
@@ -154,7 +155,7 @@ import { CEPH_PROVIDER_GUIDE, CephPlan, CephProviderGuide, CephService, CephStat
         <dl class="connection-meta">
           <dt>FSID fingerprint</dt><dd><code>{{ connection.fsidFingerprint }}</code></dd>
           <dt>연결한 사용자</dt><dd>{{ connection.connectedBy }}</dd>
-          <dt>연결 시각</dt><dd>{{ connection.connectedAt | date:'yyyy-MM-dd HH:mm:ss' }}</dd>
+          <dt>연결 시각</dt><dd>{{ connection.connectedAt | kstDateTime }}</dd>
           <dt>Secret references</dt><dd>{{ connection.secretRefs.length }}개 · 값 비노출</dd>
           <dt>Ceph 상태</dt><dd>{{ s.rook?.cephCluster?.state || 'Unknown' }} · {{ s.rook?.cephCluster?.health || 'Unknown' }}</dd>
         </dl>

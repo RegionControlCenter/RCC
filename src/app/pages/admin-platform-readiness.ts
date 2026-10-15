@@ -1,3 +1,4 @@
+import { formatKstDateTime } from '../core/kst-date-time';
 import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -241,8 +242,7 @@ export class AdminPlatformReadiness implements OnInit {
 
   displayTime(value: string): string {
     if (!value) return '—';
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : date.toLocaleString('ko-KR');
+    return formatKstDateTime(value);
   }
 
   // Kept explicit for template type inference and future lifecycle action mapping.

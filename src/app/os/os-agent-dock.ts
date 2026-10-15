@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { KstDateTimePipe } from '../core/kst-date-time.pipe';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
@@ -19,7 +19,7 @@ import { OsAgentTranscript } from './os-agent-transcript';
  */
 @Component({
   selector: 'os-agent-dock',
-  imports: [ClarityModule, DatePipe, RouterLink, OsAgentTranscript, OsAgentComposer],
+  imports: [ClarityModule, KstDateTimePipe, RouterLink, OsAgentTranscript, OsAgentComposer],
   changeDetection: ChangeDetectionStrategy.Eager,
   host: {
     class: 'os-agent-dock',
@@ -50,7 +50,7 @@ import { OsAgentTranscript } from './os-agent-transcript';
           @for (s of store.sessions(); track s.id) {
             <button type="button" clrDropdownItem [class.dk-active]="s.id === store.sessionId()" (click)="store.openSession(s)" [disabled]="store.busy()">
               <span class="dk-h-title">{{ s.title || '제목 없음' }}</span>
-              <span class="dk-h-meta">{{ (s.last_message_at || s.created_at) | date: 'MM-dd HH:mm' }} · {{ s.message_count }}개</span>
+              <span class="dk-h-meta">{{ (s.last_message_at || s.created_at) | kstDateTime }} · {{ s.message_count }}개</span>
             </button>
           } @empty {
             <span class="dropdown-header dk-h-empty">저장된 대화가 없습니다</span>

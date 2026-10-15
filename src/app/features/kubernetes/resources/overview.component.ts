@@ -1,3 +1,4 @@
+import { KstDateTimePipe } from '../../../core/kst-date-time.pipe';
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, OnDestroy, OnInit, Output, computed, inject, signal } from '@angular/core';
 import { ClarityModule } from '@clr/angular';
@@ -56,7 +57,7 @@ interface Bar { label: string; value: number; sub?: string; pct: number; color: 
 @Component({
   selector: 'app-overview',
   standalone: true,
-  imports: [CommonModule, ClarityModule],
+  imports: [KstDateTimePipe, CommonModule, ClarityModule],
   template: `
     <div class="os-title-row">
       <h2 class="os-h2">Cluster Overview <span class="label label-info">Angular · Clarity</span></h2>
@@ -99,7 +100,7 @@ interface Bar { label: string; value: number; sub?: string; pct: number; color: 
           워크로드 상태 <span aria-hidden="true">{{ workloadExpanded() ? '▴' : '▾' }}</span>
         </button>
         <span class="os-muted os-wl-scope">자원 개수 기준 · 전체 네임스페이스</span>
-        <span class="os-muted os-wl-time" *ngIf="workloadReadAt()">조회 {{ workloadReadAt() | date:'HH:mm:ss' }}</span>
+        <span class="os-muted os-wl-time" *ngIf="workloadReadAt()">조회 {{ workloadReadAt() | kstDateTime }}</span>
       </div>
       <div id="workload-status-body" class="card-block" *ngIf="workloadExpanded()">
         <div class="os-wl-grid">

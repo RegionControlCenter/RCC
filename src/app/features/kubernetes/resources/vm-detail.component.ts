@@ -1,3 +1,4 @@
+import { KstDateTimePipe } from '../../../core/kst-date-time.pipe';
 import { CommonModule } from '@angular/common';
 import { Component, EventEmitter, Input, OnInit, Output, inject, signal } from '@angular/core';
 import { ClarityModule } from '@clr/angular';
@@ -48,7 +49,7 @@ function memBytes(v?: string): number {
 @Component({
   selector: 'app-vm-detail',
   standalone: true,
-  imports: [CommonModule, ClarityModule, CodeEditorComponent, OsLogoComponent, VmConsoleComponent, VmVncComponent],
+  imports: [KstDateTimePipe, CommonModule, ClarityModule, CodeEditorComponent, OsLogoComponent, VmConsoleComponent, VmVncComponent],
   styles: [`
     .vm-title-h { display: inline-flex; align-items: center; gap: .4rem; }
     .vm-tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--clr-color-neutral-300, #ccc); margin: .25rem 0 1rem; flex-wrap: wrap; }
@@ -103,7 +104,7 @@ function memBytes(v?: string): number {
             <dl class="vm-kv">
               <dt>이름</dt><dd>{{ name }}</dd>
               <dt>상태</dt><dd><span class="label" [ngClass]="statusClass()">{{ status() }}</span></dd>
-              <dt>작성</dt><dd>{{ vm()?.metadata?.creationTimestamp | date:'medium' }}</dd>
+              <dt>작성</dt><dd>{{ vm()?.metadata?.creationTimestamp | kstDateTime }}</dd>
               <dt>운영체제</dt><dd>{{ os() }}</dd>
               <dt>CPU | 메모리</dt><dd>{{ cpu() }} CPU | {{ memory() }} 메모리</dd>
               <dt>템플릿</dt><dd>{{ template() }}</dd>

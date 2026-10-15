@@ -1,3 +1,4 @@
+import { formatKstDateTime } from '../../core/kst-date-time';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ActivatedRoute, ActivatedRouteSnapshot, NavigationEnd, Router, RouterLink, RouterOutlet } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
@@ -157,7 +158,7 @@ export class OcShell {
     switch (st) {
       case 'ready': {
         const scope = this.gw.admin() ? '편집 가능(RCC 정책 적용)' : this.gw.scopes().includes('operator.write') ? '대화 가능' : '읽기 전용';
-        const exp = s ? ` · 티켓 ${new Date(s.expiresAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}까지(자동 연장)` : '';
+        const exp = s ? ` · 티켓 ${formatKstDateTime(s.expiresAt)}까지(자동 연장)` : '';
         return `연결됨 · OpenClaw ${h?.server?.version ?? s?.version ?? ''} · ${scope}${exp}`;
       }
       case 'opening': case 'connecting': return '연결 중';

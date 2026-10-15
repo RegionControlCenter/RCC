@@ -1,3 +1,4 @@
+import { formatKstDateTime } from '../core/kst-date-time';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -226,7 +227,7 @@ export class AdminOpenClawConsole {
   readonly statusText = computed(() => {
     if (this.opening()) return '연결 준비 중';
     const s = this.session();
-    if (s) return `연결됨 · 티켓 만료 ${new Date(s.expiresAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} (자동 연장)`;
+    if (s) return `연결됨 · 티켓 만료 ${formatKstDateTime(s.expiresAt)} (자동 연장)`;
     const state = gatewayStateLabel(this.info() ? this.current()?.state : null);
     return this.needsStepUp() ? `${state} · 추가 인증 후 연결` : state;
   });

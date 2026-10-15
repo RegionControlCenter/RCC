@@ -1,3 +1,4 @@
+import { formatKstDateTime } from '../core/kst-date-time';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -696,7 +697,7 @@ export class MyInfo {
     const exp = this.auth.tokenExp();
     if (!exp) return '—';
     const minutes = Math.round((exp * 1000 - Date.now()) / 60000);
-    return `${new Date(exp * 1000).toLocaleString()} (${minutes > 0 ? `${minutes}분 후` : '만료됨'})`;
+    return `${formatKstDateTime(exp * 1000)} (${minutes > 0 ? `${minutes}분 후` : '만료됨'})`;
   });
 
   readonly activeTokenCount = computed(() => this.apiTokens().filter((token) => token.status === 'active').length);
@@ -1156,8 +1157,7 @@ export class MyInfo {
 
   fmt(iso: string | null): string {
     if (!iso) return '—';
-    const date = new Date(iso);
-    return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+    return formatKstDateTime(iso);
   }
 
   private validTab(tab: string): tab is ProfileTab {

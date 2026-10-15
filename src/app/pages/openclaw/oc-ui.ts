@@ -1,3 +1,4 @@
+import { formatKstDateTime } from '../../core/kst-date-time';
 import { ChangeDetectionStrategy, Component, DestroyRef, Input, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
@@ -96,7 +97,7 @@ export class OcAction {
 export function fmtTime(v: unknown): string {
   const n = typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN;
   if (!Number.isFinite(n) || n <= 0) return '—';
-  return new Date(n).toLocaleString('ko-KR', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return formatKstDateTime(n);
 }
 export function fmtAgo(v: unknown): string {
   const n = typeof v === 'number' ? v : typeof v === 'string' ? Date.parse(v) : NaN;

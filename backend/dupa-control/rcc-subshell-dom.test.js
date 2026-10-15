@@ -3489,3 +3489,19 @@ test('host workspace headings do not inherit Clarity global application-header c
     assert.ok(node.descendants().some(n => (n.className || '').includes('os-host-visual-header')));
   } finally { dom.restore(); }
 });
+
+test('chart axes, point labels and accessible sample table show the same explicit KST instant', async () => {
+  const { dom, module } = await mount();
+  try {
+    const chart = module.metricChart('시간대', [
+      { timestamp: '2026-10-15T14:59:59Z', value: 0 },
+      { timestamp: '2026-10-15T15:00:00Z', value: 1 },
+    ], [{ key: 'value', label: '표본', color: '#2563eb' }]);
+    assert.match(chart.textContent, /2026-10-15 23:59:59 KST/);
+    assert.match(chart.textContent, /2026-10-16 00:00:00 KST/);
+    assert.match(chart.querySelectorAll('svg')[0].getAttribute('aria-label'), /2026-10-16 00:00:00 KST/);
+    assert.match(chart.querySelectorAll('circle')[1].getAttribute('aria-label'), /2026-10-16 00:00:00 KST/);
+    assert.match(chart.querySelectorAll('title')[1].textContent, /2026-10-16 00:00:00 KST/);
+    assert.doesNotMatch(chart.textContent, /10\/15\/2026|12:00:00 AM/);
+  } finally { dom.restore(); }
+});

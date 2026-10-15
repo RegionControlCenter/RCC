@@ -1,3 +1,4 @@
+import { formatKstDateTime } from '../core/kst-date-time';
 import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { JsonPipe } from '@angular/common';
@@ -1160,7 +1161,7 @@ export class AdminAgent {
   }
 
   fmt(value: string | null | undefined): string {
-    return value ? new Date(value).toLocaleString() : '—';
+    return formatKstDateTime(value);
   }
 
   /** "AI에게 물어보기" — 보고서 메타데이터(시각·상태·요약·발견 사항)만 문맥으로 내 대화 패널을 연다. */
