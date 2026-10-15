@@ -101,6 +101,15 @@ test('managed manifests distinguish unavailable sides and do not turn hidden sec
   const result = projectManaged({ items: [{ kind: 'Secret', namespace: 'polyon-rcc' }, { kind: 'Deployment', name: 'web', namespace: 'other' }, { kind: 'Service', name: 'web', namespace: 'polyon-rcc', liveState: 'null', targetState: '{"kind":"Service"}' }] }, 'rcc-cc1-web');
   assert.equal(result.items.length, 1); assert.equal(result.items[0].live, null); assert.equal(result.items[0].changes.length, 1);
 });
+test('official normalized live/predicted states prevent server defaults from becoming false drift', () => {
+  const live = {kind:'Service',spec:{clusterIP:'10.0.0.1',ports:[{port:80}]}}, desired = {kind:'Service',spec:{ports:[{port:80}]}};
+  const same = JSON.stringify(live);
+  const input = {kind:'Service',name:'web',namespace:'polyon-rcc',liveState:JSON.stringify(live),targetState:JSON.stringify(desired),normalizedLiveState:same,predictedLiveState:same};
+  let value = projectManaged({items:[input]},'rcc-cc1-web').items[0];
+  assert.equal(value.changes.length,0);assert.equal(value.live.spec.clusterIP,'10.0.0.1');assert.equal(value.desired.spec.clusterIP,undefined);assert.match(value.comparison,/Argo CD/);
+  input.predictedLiveState=JSON.stringify({...live,spec:{...live.spec,ports:[{port:443}]}});
+  value=projectManaged({items:[input]},'rcc-cc1-web').items[0];assert.equal(value.changes.length,1);assert.equal(value.changes[0].path,'/spec/ports');
+});
 test('delivery proof verifies both signatures, actual protected merge and content-bound check', async () => {
   const git = gitFixture(), result = await deliveryProof(git.request);
   assert.equal(result.revision, REV); assert.equal(result.pullNumber, 26); assert.equal(result.signed, true); assert.equal(result.conformance, true);

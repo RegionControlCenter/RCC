@@ -403,6 +403,7 @@ const documents = [
   }),
   doc({
     sourceId: 'help-center/rcc-argocd',
+    version: '2026-10-16',
     title: true,
     path: 'OpenSphere-console/docs/manual/RCC-ARGO-CD.md',
     documentType: 'guide', authorityTier: 2,

@@ -131,10 +131,14 @@ function changedFields(left, right, path = '', out = []) {
 function projectManaged(raw, name) {
   return { items: (raw?.items || []).filter(r => r.kind !== 'Secret' && r.namespace === REGISTRY[name].namespace).slice(0, 300).map(r => {
     const live = parseManifest(r.liveState), desired = parseManifest(r.targetState);
-    const a = normalizeManifest(live), b = normalizeManifest(desired);
+    // Argo already accounts for Kubernetes defaults and configured ignore rules.
+    // Prefer that exact comparison pair; raw live/target remain separate tabs.
+    const normalizedLive = parseManifest(r.normalizedLiveState), predictedLive = parseManifest(r.predictedLiveState);
+    const argoNormalized = normalizedLive !== null && predictedLive !== null;
+    const a = normalizeManifest(argoNormalized ? normalizedLive : live), b = normalizeManifest(argoNormalized ? predictedLive : desired);
     return { group: safeText(r.group, 100), kind: safeText(r.kind, 80), name: safeText(r.name, 253), namespace: safeText(r.namespace, 253),
       live: sanitizeManifest(live), desired: sanitizeManifest(desired), changes: changedFields(a, b),
-      comparison: '정규화된 선언 비교 · 서버 기본값 차이가 포함될 수 있음' };
+      comparison: argoNormalized ? 'Argo CD 정규화 비교 · 서버 기본값과 비교 정책 반영' : '정규화된 선언 비교 · 서버 기본값 차이가 포함될 수 있음' };
   }) };
 }
 
