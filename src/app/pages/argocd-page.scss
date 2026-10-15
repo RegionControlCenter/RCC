@@ -1,5 +1,6 @@
 :host { display: block; --argo-border: var(--os-line, #dedfe3); --argo-surface: var(--os-panel-bg, #fff); --argo-muted: var(--os-text-muted, #66717e); --argo-accent: #0f62fe; color: var(--os-ink, #20262e); }
 .argo-workspace { max-width: 1680px; margin: 0 auto; padding: 1.2rem 1.45rem 1rem; }
+header { background: none; height: auto; color: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--argo-accent); outline-offset: 3px; }
