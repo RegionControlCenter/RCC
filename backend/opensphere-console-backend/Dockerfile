@@ -15,6 +15,7 @@ COPY opensphere-console-backend/kubernetes-read-proxy.js ./kubernetes-read-proxy
 COPY --chown=1001:1001 kubernetes-clusters /app/kubernetes-clusters
 COPY opensphere-console-backend/argocd-status.js ./argocd-status.js
 COPY opensphere-console-backend/argocd-console.js ./argocd-console.js
+COPY opensphere-console-backend/argocd-native.js ./argocd-native.js
 COPY opensphere-console-backend/agent-signature.js ./agent-signature.js
 COPY opensphere-console-backend/host-api.js ./host-api.js
 COPY opensphere-console-backend/prometheus-metrics.js ./prometheus-metrics.js

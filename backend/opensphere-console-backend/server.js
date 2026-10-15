@@ -12,6 +12,7 @@ const { createKubernetesReadProxy } = require('./kubernetes-read-proxy');
 const { createRegistry } = require('../kubernetes-clusters/client');
 const { createArgoStatusApi, STATUS_PATH: ARGOCD_STATUS_PATH } = require('./argocd-status');
 const { createArgoConsole, credentials: argoConsoleCredentials } = require('./argocd-console');
+const { createArgoNativeApi, createArgoClient } = require('./argocd-native');
 const { createHostApi, PLUGIN_API_NAMESPACE: HOST_PLUGIN_API_NAMESPACE } = require('./host-api');
 const {
   createBeszelMetricsApi,
@@ -806,6 +807,15 @@ const argoConsole = createArgoConsole({
   audit: (actor, event) => logAudit(actor, event.action, 'cc1:argocd', 'allowed',
     'RCC-authorized native Argo CD read access', { targetType: 'argocd-console', payloadDigest: toHashHex(JSON.stringify(event)) }),
   log: (event) => console.log(JSON.stringify(event)),
+});
+const argoNativeApi = createArgoNativeApi({
+  verifyReader: verifyConsoleAdmin,
+  argoRequest: createArgoClient(argoConsoleCredentials(process.env.RCC_ARGO_CONSOLE_CREDENTIAL_DIR)),
+  k8sRequest, restRequest, giteaRequest,
+  publicOrigin: process.env.CONSOLE_PUBLIC_URL || 'https://rcc.opl.io.kr',
+  audit: (actor, event) => logAudit(actor, event.action, 'cc1:argocd:' + event.target, 'allowed',
+    event.reason || 'RCC native Argo CD management', { targetType: 'argocd-application',
+      payloadDigest: toHashHex(JSON.stringify(event)) }),
 });
 
 const { createHostMetricsRouter } = require('./host-metrics-router');
@@ -2535,6 +2545,7 @@ const server = http.createServer(async (req, res) => {
   const p = url.pathname;
   try {
     if (await argoConsole.handle(req, res)) return undefined;
+    if (await argoNativeApi.handle(req, res)) return undefined;
     if (p === '/healthz') { res.writeHead(200); return res.end('ok'); }
     if (p === '/readyz') {
       try { return json(res, 200, await requireSupabase()); }

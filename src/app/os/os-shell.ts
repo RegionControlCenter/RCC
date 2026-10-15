@@ -14,7 +14,6 @@ import UserAdmin16 from '@carbon/icons/es/user--admin/16';
 import Grid16 from '@carbon/icons/es/grid/16';
 import Kubernetes16 from '@carbon/icons/es/kubernetes/16';
 import { MANAGEMENT_CARBON_ICONS } from './management-carbon-icons';
-import ContinuousDeployment16 from '@carbon/icons/es/continuous-deployment/16';
 import ChatBot16 from '@carbon/icons/es/chat-bot/16';
 import Settings16 from '@carbon/icons/es/settings/16';
 import ChevronLeft16 from '@carbon/icons/es/chevron--left/16';
@@ -414,7 +413,7 @@ export class OsShell {
   readonly iconChevLeft = ChevronLeft16;
   readonly iconChevRight = ChevronRight16;
   readonly iconDirectus = Application16;
-  readonly iconArgoCd = ContinuousDeployment16;
+  readonly iconArgoCd = MANAGEMENT_CARBON_ICONS['deploy'];
   readonly iconKubernetes = MANAGEMENT_CARBON_ICONS.kubernetes;
   readonly iconLinuxHosts = MANAGEMENT_CARBON_ICONS['bare-metal-server'];
   /** nav 항목 → Carbon 아이콘(접힘 레일 필수). 경로 키워드 매핑, 기본 Grid. */

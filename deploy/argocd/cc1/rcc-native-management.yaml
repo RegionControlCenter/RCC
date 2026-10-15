@@ -1,0 +1,25 @@
+# Telegram 48027: existing registered deliveries only; no application CRUD.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rcc-argocd-reviewed-dispatch
+  namespace: argocd
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [rcc-cc1-web, rcc-cc1-pilot]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rcc-argocd-reviewed-dispatch
+  namespace: argocd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: rcc-argocd-reviewed-dispatch
+subjects:
+  - kind: ServiceAccount
+    name: polyon-rcc-backend
+    namespace: polyon-rcc

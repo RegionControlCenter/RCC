@@ -1,0 +1,117 @@
+<div class="argo-workspace">
+  <header class="workspace-heading">
+    <div class="heading-icon"><os-cicon [icon]="icons['deploy']" [size]="28" /></div>
+    <div><span class="eyebrow">중앙 배포 관리</span><h1>Argo CD <span>관리</span></h1><p>Git 선언에서 실행 자원까지, 배포 상태와 변경 경로를 한곳에서 확인합니다.</p></div>
+    <div class="heading-actions"><span class="live-indicator" [class.stale]="!!error()">{{ error() ? '조회 확인 필요' : '30초 자동 갱신' }}</span><button type="button" class="btn btn-outline btn-sm" (click)="refresh()" [disabled]="busy()"><os-cicon [icon]="icons['restart']" />{{ busy() ? '조회 중' : '새로고침' }}</button></div>
+  </header>
+  <div class="workspace-meta"><span>Argo CD (Continuous Delivery) · 중앙 제어 서버 CC1</span><time>{{ checkedAt() ? time(checkedAt()) : '첫 조회 대기' }}</time></div>
+  @if (error()) { <div class="notice danger" role="alert">{{ error() }} @if (applications().length) { <span>아래는 이전 조회 결과입니다.</span> }</div> }
+  <section class="summary-grid" aria-label="배포 현황 요약" [class.stale-data]="!!error()">
+    <article><os-cicon [icon]="icons['application']" [size]="22" /><div><span>관리 애플리케이션</span><strong>{{ summary().observed }}<small> / {{ summary().total }}</small></strong><em>현재 조회된 대상</em></div></article>
+    <article><os-cicon [icon]="icons['task-complete']" [size]="22" /><div><span>정상 상태</span><strong>{{ summary().healthy }}<small> / {{ summary().total }}</small></strong><em>최근 비교가 유효한 대상</em></div></article>
+    <article><os-cicon [icon]="icons['arrows-horizontal']" [size]="22" /><div><span>Git과 일치</span><strong>{{ summary().synced }}<small> / {{ summary().total }}</small></strong><em>선언과 현재 실행 구성</em></div></article>
+    <article [class.attention]="summary().attention > 0"><os-cicon [icon]="icons['flag']" [size]="22" /><div><span>확인 필요</span><strong>{{ summary().attention }}</strong><em>진행 중인 배포 {{ summary().active }}개</em></div></article>
+  </section>
+
+  <section class="application-catalog" aria-labelledby="app-catalog-heading">
+    <div class="section-heading"><div><h2 id="app-catalog-heading">애플리케이션</h2><span>관리할 배포 대상을 선택하십시오.</span></div><span class="result-count">{{ filtered().length }}개 표시</span></div>
+    <div class="catalog-filters">
+      <label class="search-control"><os-cicon [icon]="icons['application']" /><input class="clr-input" type="search" aria-label="애플리케이션 검색" placeholder="이름, 프로젝트, 네임스페이스 검색" [ngModel]="search()" (ngModelChange)="search.set($event)" /></label>
+      <label>프로젝트<select class="clr-select" aria-label="프로젝트 필터" [ngModel]="project()" (ngModelChange)="project.set($event)"><option value="">전체 프로젝트</option>@for (item of projects(); track item) { <option [value]="item">{{ item }}</option> }</select></label>
+      <label>상태<select class="clr-select" aria-label="동기화 상태 필터" [ngModel]="stateFilter()" (ngModelChange)="stateFilter.set($event)"><option value="">전체 상태</option><option value="Synced">Git과 일치</option><option value="OutOfSync">Git과 불일치</option><option value="attention">확인 필요</option></select></label>
+    </div>
+    <div class="application-grid" [attr.aria-busy]="busy()">
+      @for (app of filtered(); track app.name) {
+        <button type="button" class="application-card" [class.selected]="selected() === app.name" [attr.aria-pressed]="selected() === app.name" (click)="choose(app)">
+          <div class="app-card-heading"><os-cicon [icon]="icons[app.managedBy === 'agent-release-control' ? 'container-runtime' : 'application']" [size]="22" /><strong>{{ app.label }}</strong><span class="selection-mark" aria-hidden="true">{{ selected() === app.name ? '●' : '○' }}</span></div>
+          <code>{{ app.name }}</code>
+          <div class="app-state-row"><span class="status" [class]="'status ' + tone(app.health || app.state)">{{ label(app.health || app.state) }}</span><span class="status" [class]="'status ' + tone(app.sync)">{{ label(app.sync) }}</span>@if (app.freshness && app.freshness !== 'Fresh') { <span class="stale-label">비교 지연</span> }</div>
+          <div class="app-card-footer"><span>{{ app.destinationNamespace || '대상 조회 안 됨' }}</span><span>{{ short(app.deployedRevision) }}</span></div>
+          @if (!app.available) { <p class="card-error">{{ app.detail }}</p> }
+        </button>
+      } @empty { <div class="empty-state">{{ busy() ? '관리 대상을 조회하고 있습니다.' : error() ? '관리 대상 목록을 읽지 못했습니다.' : '검색 조건에 맞는 애플리케이션이 없습니다.' }}</div> }
+    </div>
+  </section>
+
+  @if (active(); as app) {
+    <section class="application-workspace" aria-labelledby="active-app-heading">
+      <header class="application-heading"><div><span class="eyebrow">{{ app.project || '조회 대기' }}</span><h2 id="active-app-heading">{{ app.label }}</h2><code>{{ app.name }}</code></div><div class="app-actions">
+        <button type="button" class="btn btn-outline btn-sm" (click)="compare(false)" [disabled]="comparing() || !detail() || !!detailError() || !!error()">비교 갱신</button>
+        <button type="button" class="btn btn-outline btn-sm" (click)="compare(true)" [disabled]="comparing() || !detail() || !!detailError() || !!error()" title="원본 저장소 캐시를 갱신하고 다시 비교합니다. 배포를 실행하지 않습니다.">캐시 새로 비교</button>
+        @if (app.syncEnabled) { <button type="button" class="btn btn-primary btn-sm" (click)="openSync()" [disabled]="!detail() || detailBusy() || app.pendingOperation || !!detailError() || !!error()"><os-cicon [icon]="icons['deploy']" />동기화</button> }
+      </div></header>
+      @if (!app.syncEnabled && app.available) { <div class="scope-note"><os-cicon [icon]="icons['manage-protection']" />이 대상의 버전·복구 변경은 22 릴리스 관리 경로를 사용합니다. 여기서는 배포 상태를 확인합니다.</div> }
+      @if (detailError()) { <div class="notice danger" role="alert">{{ detailError() }} @if (detail()) { <span>이전 상세 조회 결과입니다.</span> }</div> }
+      @if (syncResult()) { <div class="notice good" role="status">{{ syncResult() }}</div> }
+      <nav class="detail-tabs" role="tablist" aria-label="애플리케이션 상세">
+        @for (item of tabs; track item.id) { <button type="button" role="tab" [id]="'argo-tab-' + item.id" [attr.aria-selected]="tab() === item.id" aria-controls="argo-detail-panel" [class.active]="tab() === item.id" (click)="selectTab(item.id)"><os-cicon [icon]="icons[item.icon]" />{{ item.label }}</button> }
+      </nav>
+      <div id="argo-detail-panel" class="detail-body" role="tabpanel" [attr.aria-labelledby]="'argo-tab-' + tab()" [attr.aria-busy]="detailBusy() || sectionBusy()">
+        @if (detailBusy() || sectionBusy()) { <p class="loading-line" role="status">현재 {{ app.label }} 정보를 조회하고 있습니다…</p> }
+        @if (sectionError()) { <div class="notice danger" role="alert">{{ sectionError() }}</div> }
+        @if (detail()) {
+          @switch (tab()) {
+            @case ('overview') {
+              <div class="overview-status">
+                <article><span>건강 상태</span><strong [class]="tone(app.health)"><span class="state-dot"></span>{{ label(app.health) }}</strong><small>최근 비교 {{ time(app.comparedAt) }}</small></article>
+                <article><span>동기화</span><strong [class]="tone(app.sync)"><os-cicon [icon]="icons['arrows-horizontal']" [size]="20" />{{ label(app.sync) }}</strong><small>{{ app.autoSync ? '자동 동기화' : '수동 동기화' }} · {{ app.prune ? '삭제 반영 사용' : '자동 삭제 안 함' }}</small></article>
+                <article><span>최근 작업</span><strong [class]="tone(app.operation?.phase)">{{ label(app.operation?.phase) }}</strong><small>{{ time(app.operation?.finishedAt || app.operation?.startedAt) }}</small></article>
+              </div>
+              @if (app.operation?.message) { <p class="operation-message">{{ app.operation?.message }}</p> }
+              @for (condition of app.conditions || []; track $index) { <div class="notice warning"><strong>{{ condition.type }}</strong><span>{{ condition.message }}</span></div> }
+              <div class="overview-grid">
+                <section class="detail-card"><h3><os-cicon [icon]="icons['document-configuration']" />배포 선언</h3><dl><div><dt>저장소</dt><dd>{{ app.repository }}</dd></div><div><dt>경로</dt><dd><code>{{ app.path }}</code></dd></div><div><dt>기준 브랜치</dt><dd>{{ app.targetRevision }}</dd></div><div><dt>Git 기준 개정</dt><dd><code>{{ app.desiredRevision || '확인 안 됨' }}</code></dd></div><div><dt>적용된 개정</dt><dd><code>{{ app.deployedRevision || '확인 안 됨' }}</code></dd></div></dl></section>
+                <section class="detail-card"><h3><os-cicon [icon]="icons['deployment-pattern']" />실행 대상</h3><dl><div><dt>클러스터</dt><dd>CC1 · 중앙 관리 클러스터</dd></div><div><dt>네임스페이스</dt><dd>{{ app.destinationNamespace }}</dd></div><div><dt>프로젝트</dt><dd>{{ app.project }}</dd></div><div><dt>직접 관리 자원</dt><dd>{{ app.resources?.length || 0 }}개 · 연관 파드 {{ pods().length }}개</dd></div><div><dt>자동 복구</dt><dd>{{ app.selfHeal ? '사용' : '사용 안 함' }}</dd></div></dl><button type="button" class="text-button" (click)="selectTab('resources')">자원 관계 확인 →</button></section>
+              </div>
+              <section class="detail-card image-card"><h3><os-cicon [icon]="icons['container-software']" />배포 이미지</h3>@for (image of app.images || []; track image) { <code>{{ image }}</code> } @empty { <p class="muted">관측된 이미지 정보가 없습니다.</p> }</section>
+            }
+            @case ('resources') {
+              <div class="section-toolbar"><div><h3>자원 관계</h3><p>들여쓰기는 소유 관계입니다. 자원을 선택하면 상태를 확인합니다.</p></div><input class="clr-input" aria-label="자원 검색" type="search" placeholder="자원 이름 또는 종류" [ngModel]="resourceSearch()" (ngModelChange)="resourceSearch.set($event)" /></div>
+              @if (detail()?.tree?.truncated) { <div class="notice warning">자원이 많아 최대 600개를 표시합니다. 검색은 현재 조회 범위에 적용됩니다.</div> }
+              <div class="resource-layout"><div class="resource-tree" role="list" aria-label="배포 자원 소유 관계">
+                <div class="tree-origin"><os-cicon [icon]="icons['application']" [size]="20" /><strong>{{ app.name }}</strong><span>Application</span></div>
+                @for (row of treeRows(); track row.node.uid) { <div class="tree-row" role="listitem" [style.--depth]="row.depth"><button type="button" class="tree-node" [class.selected]="selectedNode()?.uid === row.node.uid" (click)="inspectNode(row.node)"><os-cicon [icon]="icons[row.node.kind === 'Pod' ? 'kubernetes-pod' : row.node.kind === 'Service' ? 'network-3' : row.node.kind === 'ReplicaSet' ? 'replicate' : 'deployment-pattern']" [size]="20" /><div><strong>{{ row.node.name }}</strong><small>{{ row.node.kind }} · {{ row.node.namespace }}</small></div><span [class]="'status ' + tone(row.node.health)">{{ label(row.node.health) }}</span></button></div> } @empty { <div class="empty-state">표시할 자원 관계가 없습니다.</div> }
+              </div><aside class="resource-inspector" aria-label="선택한 자원 상세">
+                @if (selectedNode(); as node) { <span class="eyebrow">{{ node.kind }}</span><h3>{{ node.name }}</h3><span [class]="'status ' + tone(node.health)">{{ label(node.health) }}</span><dl><div><dt>네임스페이스</dt><dd>{{ node.namespace }}</dd></div><div><dt>생성 시각</dt><dd>{{ time(node.createdAt) }}</dd></div>@for (info of node.info; track info.name) { <div><dt>{{ info.name === 'Containers' ? '컨테이너' : info.name === 'Node' ? '노드' : info.name === 'Revision' ? '개정' : '상태' }}</dt><dd>{{ info.value }}</dd></div> }</dl>@if (node.message) { <p>{{ node.message }}</p> }@if (node.kind === 'Pod') { <button type="button" class="btn btn-outline btn-sm" (click)="openNodeLogs(node)">파드 로그 보기</button> }@else { <button type="button" class="text-button" (click)="selectTab('diff')">직접 관리 자원의 선언·차이 →</button> } }
+                @else { <os-cicon [icon]="icons['assembly-cluster']" [size]="32" /><p>왼쪽 자원을 선택하십시오.</p><small>관측값이 없는 자원은 정상으로 간주하지 않습니다.</small> }
+              </aside></div>
+            }
+            @case ('diff') {
+              <div class="section-toolbar"><div><h3>실행값과 Git 선언</h3><p>민감 설정은 보호됩니다. 서버 기본값 차이가 포함될 수 있습니다.</p></div><label>자원<select class="clr-select" [ngModel]="selectedResource() || (resource() ? key(resource()!) : '')" (ngModelChange)="selectedResource.set($event)" aria-label="선언 비교 자원">@for (item of managed(); track key(item)) { <option [value]="key(item)">{{ item.kind }} / {{ item.name }}</option> }</select></label></div>
+              @if (resource(); as item) {
+                <div class="diff-summary"><strong>{{ item.kind }} · {{ item.name }}</strong><span>{{ item.changes.length }}개 필드 차이</span><small>{{ item.comparison }}</small></div>
+                <details class="field-differences" [open]="item.changes.length > 0"><summary>필드별 차이</summary><div class="table-scroll"><table class="native-table"><thead><tr><th>필드</th><th>현재 실행값</th><th>Git 선언값</th></tr></thead><tbody>@for (change of item.changes; track change.path) { <tr><td><code>{{ change.path }}</code></td><td class="diff-live"><pre>{{ json(change.live) }}</pre></td><td class="diff-desired"><pre>{{ json(change.desired) }}</pre></td></tr> } @empty { <tr><td colspan="3">비교 가능한 필드 차이가 없습니다.</td></tr> }</tbody></table></div></details>
+                <div class="manifest-toolbar" role="group" aria-label="자원 선언 선택"><button type="button" [class.active]="manifestMode() === 'live'" (click)="manifestMode.set('live')">현재 실행값</button><button type="button" [class.active]="manifestMode() === 'desired'" (click)="manifestMode.set('desired')">Git 선언값</button></div><pre class="manifest-content" tabindex="0" [attr.aria-label]="manifestMode() === 'live' ? '현재 실행 자원 선언' : 'Git 목표 자원 선언'">{{ json(manifestMode() === 'live' ? item.live : item.desired) }}</pre>
+              } @else if (!sectionBusy() && !sectionError()) { <div class="empty-state">직접 관리 중인 자원 선언이 없습니다.</div> }
+            }
+            @case ('events') {
+              <div class="section-toolbar"><div><h3>배포 이벤트</h3><p>Argo CD가 기록한 최근 이벤트입니다.</p></div><button type="button" class="btn btn-outline btn-sm" (click)="loadSection()" [disabled]="sectionBusy()">이벤트 갱신</button></div>
+              <div class="event-list">@for (event of events(); track $index) { <article><span class="event-marker" [class.warning]="event.type === 'Warning'"></span><div><header><strong>{{ event.reason }}</strong><time>{{ time(event.at) }}</time></header><p>{{ event.message }}</p><small>{{ event.type === 'Warning' ? '주의' : '일반' }} · {{ event.count === null ? '횟수 확인 안 됨' : event.count + '회' }}</small></div></article> } @empty { @if (!sectionBusy() && !sectionError()) { <div class="empty-state">기록된 최근 이벤트가 없습니다.</div> } }</div>
+            }
+            @case ('logs') {
+              <div class="section-toolbar"><div><h3>파드 로그</h3><p>최근 1시간, 최대 300줄을 요청할 때만 읽습니다. 실시간 수집은 하지 않습니다.</p></div></div>
+              <div class="log-filters"><label>파드<select class="clr-select" aria-label="로그 파드" [ngModel]="pod()" (ngModelChange)="pod.set($event); logs.set([]); logsLoaded.set(false)">@for (node of pods(); track node.uid) { <option [value]="node.name">{{ node.name }}</option> } @empty { <option value="">실행 파드 없음</option> }</select></label><label>컨테이너<input class="clr-input" aria-label="로그 컨테이너" placeholder="기본 컨테이너" [ngModel]="container()" (ngModelChange)="container.set($event)" /></label><label class="checkbox-label"><input type="checkbox" [ngModel]="previous()" (ngModelChange)="previous.set($event)" />이전 컨테이너</label><button type="button" class="btn btn-outline btn-sm" [disabled]="!pod() || sectionBusy()" (click)="loadLogs()">로그 조회</button></div>
+              <div class="log-viewer" tabindex="0" aria-label="파드 로그 내용">@for (line of logs(); track $index) { <div><time>{{ time(line.at) }}</time><code>{{ line.text }}</code></div> } @empty { <p>{{ sectionBusy() ? '로그를 읽고 있습니다.' : logsLoaded() ? '선택한 조건의 로그가 없습니다.' : sectionError() ? '로그 조회를 완료하지 못했습니다.' : '파드를 선택하고 로그 조회를 누르십시오.' }}</p> }</div>
+            }
+            @case ('history') {
+              <div class="section-toolbar"><div><h3>배포 이력</h3><p>완료된 적용 기록과 중앙에서 요청한 동기화를 구분합니다.</p></div><a class="btn btn-outline btn-sm" routerLink="/manage/change-control">Git 변경 관리</a></div>
+              <div class="table-scroll"><table class="native-table"><thead><tr><th>적용 번호</th><th>Git 개정</th><th>시작</th><th>완료</th><th>실행 경로</th></tr></thead><tbody>@for (entry of app.history || []; track entry.id) { <tr><td>#{{ entry.id }}</td><td><code [title]="entry.revision || ''">{{ short(entry.revision) }}</code></td><td>{{ time(entry.startedAt) }}</td><td>{{ time(entry.deployedAt) }}</td><td>{{ entry.actor }}</td></tr> } @empty { <tr><td colspan="5">완료된 적용 기록이 없습니다.</td></tr> }</tbody></table></div>
+              <h3 class="journal-heading">중앙 동기화 요청</h3><div class="operation-journal">@for (operation of operations(); track operation.id) { <article><header><code>{{ short(operation.revision) }}</code><span [class]="'status ' + tone(operation.state)">{{ label(operation.state) }}</span><time>{{ time(operation.createdAt) }}</time></header><p>{{ operation.reason }}</p><small>{{ operation.message }}</small><code class="operation-id">요청 {{ operation.id }}</code></article> } @empty { @if (!sectionBusy() && !sectionError()) { <div class="empty-state small">이 화면에서 생성된 동기화 요청이 없습니다.</div> } }</div>
+              <p class="policy-note">복구·선언 변경은 검토된 Git 변경으로 처리합니다. 이 화면의 동기화는 현재 승인된 개정만 적용하며 자원을 강제로 덮어쓰거나 삭제하지 않습니다.</p>
+            }
+          }
+        } @else if (!detailBusy() && !detailError()) { <div class="empty-state">대상 상세 정보를 조회하십시오.</div> }
+      </div>
+    </section>
+  }
+  <footer class="workspace-footer"><span>동기화 상태와 서비스의 실제 정상 동작은 별개입니다.</span><a routerLink="/cc/kubernetes">Kubernetes 관리</a><a routerLink="/manual" [queryParams]="{ doc: 'help-center/rcc-argocd' }">운영 안내</a></footer>
+</div>
+
+<clr-modal [clrModalOpen]="syncOpen()" (clrModalOpenChange)="!$event && closeSync()" [clrModalClosable]="!syncBusy()" [clrModalSize]="'lg'">
+  <h3 class="modal-title">검토된 배포 동기화</h3><div class="modal-body">
+    <p>대상 <strong>{{ selected() }}</strong>에 현재 검토·병합된 배포 선언을 적용합니다.</p>
+    @if (syncBusy() && !proof()) { <p role="status">서명·검토·배포 검사 상태를 확인하고 있습니다.</p> }
+    @if (proof(); as delivery) { <div class="sync-proof"><span class="status good">서명 검증</span><span class="status good">보호된 병합</span><span class="status good">배포 검사 통과</span><dl><div><dt>Git 개정</dt><dd><code>{{ delivery.revision }}</code></dd></div><div><dt>변경안</dt><dd>#{{ delivery.pullNumber }} · 필수 검토 {{ delivery.requiredApprovals }}건</dd></div><div><dt>병합 시각</dt><dd>{{ time(delivery.mergedAt) }}</dd></div></dl></div><p class="scope-note">강제 덮어쓰기·자동 삭제 없이 적용합니다. 요청 후 실제 결과는 배포 이력에서 확인합니다.</p><label class="reason-label" for="argo-sync-reason">동기화 사유 · 8자 이상</label><textarea id="argo-sync-reason" class="clr-textarea" rows="3" maxlength="500" [ngModel]="syncReason()" (ngModelChange)="syncReason.set($event)" [disabled]="syncBusy() || syncFrozen()" placeholder="이 배포를 적용하는 사유를 입력하십시오."></textarea> }
+    @if (syncError()) { <div class="notice danger" role="alert">{{ syncError() }}</div> }
+  </div><div class="modal-footer"><button type="button" class="btn btn-outline" (click)="closeSync()" [disabled]="syncBusy()">닫기</button><button type="button" class="btn btn-primary" (click)="submitSync()" [disabled]="syncBusy() || !proof() || syncReason().trim().length < 8">{{ syncBusy() ? '처리 중…' : '추가 인증 후 동기화' }}</button></div>
+</clr-modal>

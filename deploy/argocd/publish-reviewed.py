@@ -14,7 +14,7 @@ directory = Path(__file__).resolve().parent
 kube = str(directory.parent / 'rcc/kubectl-cc1')
 payload = json.loads(Path(sys.argv[1]).read_text())
 authorization = payload.get('authorization', {})
-if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852', '47910', '47948', '47958', '47975', '48014', 'attachment-ded54423-2ddd-47a9-9015-441a62ff1979']:
+if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852', '47910', '47948', '47958', '47975', '48014', '48027', 'attachment-ded54423-2ddd-47a9-9015-441a62ff1979']:
     raise SystemExit('Explicit bootstrap or read-only RCC status UI authorization is required')
 if authorization.get('sourceMessage') == '47598' and authorization.get('scope') != 'RCC Argo CD read-only management menu and status':
     raise SystemExit('Read-only status UI authorization does not permit another delivery scope')
@@ -66,6 +66,12 @@ if authorization.get('sourceMessage') == '48014' and (
         any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'RCC22-VOICE-TELEGRAM.md']
             for file in payload.get('files', []))):
     raise SystemExit('Voice connection update may replace only the reviewed RCC web deployment and voice documentation; existing bots and agent authority must remain unchanged')
+if authorization.get('sourceMessage') == '48027' and (
+        authorization.get('requester') != '7506104055' or
+        authorization.get('scope') != 'RCC native Argo CD management workspace' or
+        any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'ARGOCD-NATIVE-WORKSPACE.md']
+            for file in payload.get('files', []))):
+    raise SystemExit('Native Argo management may publish only the reviewed RCC web image and its documentation; other delivery ownership and approval policies remain unchanged')
 if authorization.get('sourceMessage') == 'attachment-ded54423-2ddd-47a9-9015-441a62ff1979' and (
         authorization.get('requester') != '7506104055' or
         authorization.get('sourceImageSHA256') != 'cf07212d917c7571b2b0cf881f5d4070663b469217c9954da27b04bd15b14119' or
