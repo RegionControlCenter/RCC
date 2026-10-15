@@ -88,7 +88,11 @@ class Worker {
    const meta=await this.telegram('getFile',{file_id:job.fileId});
    if(!/^[A-Za-z0-9_./-]{1,240}$/.test(meta.file_path||'')||meta.file_path.split('/').includes('..'))throw Error('invalid-telegram-file');
    let response;try{response=await this.fetch(`https://api.telegram.org/file/bot${this.remote.botToken}/${meta.file_path}`,{signal:AbortSignal.timeout(20000)});}catch{throw Error('audio-download-failed');}
-   const input=path.join(dir,'voice.ogg'),wav=path.join(dir,'voice.wav');fs.writeFileSync(input,await limitedAudio(response),{mode:0o600});
+   const bytes=await limitedAudio(response);
+   // Telegram recorded voice is Ogg/Opus. Refuse playlists or other local-file
+   // reference formats before handing untrusted media to the decoder.
+   if(bytes.subarray(0,4).toString('ascii')!=='OggS')throw Error('recorded-voice-format-required');
+   const input=path.join(dir,'voice.ogg'),wav=path.join(dir,'voice.wav');fs.writeFileSync(input,bytes,{mode:0o600});
    await this.run(this.config.ffmpegPath,['-nostdin','-hide_banner','-loglevel','error','-y','-protocol_whitelist','file,pipe','-i',input,'-t',String(MAX_SECONDS),'-ar','16000','-ac','1',wav],{timeout:30000,maxBuffer:64*1024});
    await this.run(this.config.whisperPath,[wav,'--model','small','--language','ko','--task','transcribe','--fp16','False','--threads','3','--output_format','json','--output_dir',dir,'--verbose','False','--condition_on_previous_text','False'],{timeout:120000,maxBuffer:128*1024,env:{...process.env,OMP_NUM_THREADS:'3',OPENBLAS_NUM_THREADS:'3'}});
    const value=JSON.parse(fs.readFileSync(path.join(dir,'voice.json'),'utf8'));const text=String(value.text||'').trim().slice(0,MAX_TEXT);

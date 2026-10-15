@@ -64,3 +64,7 @@ test('temporary audio folders are removed even when recognition fails',async t=>
  let dir;const w=worker(t,{run:async(_cmd,args)=>{dir=path.dirname(args[args.indexOf('-i')+1]);throw Error('decoder failed');},fetchImpl:async()=>new Response(Buffer.from('OggS'))});
  w.telegram=async()=>({file_path:'voice/synthetic.oga'});await assert.rejects(w.transcribe(job(w,{voice:true,fileId:'safe'})));assert.ok(dir);assert.equal(fs.existsSync(dir),false);
 });
+test('playlists and local file references are refused before invoking the audio decoder',async t=>{
+ let decoded=false;const w=worker(t,{run:async()=>{decoded=true;},fetchImpl:async()=>new Response('#EXTM3U\nfile:///private/audio.wav')});w.telegram=async()=>({file_path:'voice/upload.oga'});
+ await assert.rejects(w.transcribe(job(w,{voice:true,fileId:'safe'})),/recorded-voice-format-required/);assert.equal(decoded,false);
+});
