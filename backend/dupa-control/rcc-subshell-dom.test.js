@@ -1633,6 +1633,85 @@ test('the SSH ban tab submits one exact address and exposes no jail or command f
   }
 });
 
+test('unban exposes every current address in a bounded searchable list and withdraws hidden selections', async () => {
+  const addresses = [...Array.from({ length: 127 }, (_, i) => `198.51.100.${i + 1}`), '2001:db8::feed'];
+  const host = hostDetail();
+  host.sshBan = { ...host.sshBan, bannedAddresses: addresses, currentlyBanned: addresses.length };
+  const { dom, node, calls } = await mount({ host });
+  try {
+    node.connectedCallback();
+    await node.refresh();
+    await node.select('node-a');
+    node._section = 'sshban';
+    node.render();
+
+    const headings = node.descendants().filter((n) => n.tagName === 'H4').map((n) => n.textContent);
+    assert.ok(headings.indexOf('IP 주소 차단 해제') < headings.indexOf('현재 차단 주소'),
+      'both controls must precede long address and event tables');
+    const picker = fieldControl(node, '차단된 IP 주소');
+    assert.equal(picker.getAttribute('size'), '8', 'use a scrolling list, not an off-screen native popup');
+    assert.deepEqual(picker.children.map((n) => n.value), addresses, 'no UI-only slice may hide the tail');
+    assert.match(node.textContent, /표시 128개 \/ 수집된 현재 차단 주소 128개/);
+
+    const search = inputByPlaceholder(node, '차단 주소 검색');
+    search.value = 'DB8::FEED';
+    search.dispatch('input');
+    assert.deepEqual(picker.children.map((n) => n.value), ['2001:db8::feed']);
+    picker.value = '2001:db8::feed';
+    picker.dispatch('change');
+    const confirm = fieldControl(node, '이 주소의 SSH 접속을 복원해도 됨을 확인했습니다');
+    tick(confirm);
+    search.value = 'not-an-address';
+    search.dispatch('input');
+    assert.equal(node._sshUnbanAddress, '', 'a hidden address must not remain selected');
+    assert.equal(confirm.checked, false, 'a different target needs a new confirmation');
+    assert.equal(picker.disabled, true);
+    assert.match(node.textContent, /검색 결과 없음/);
+    findButton(node, '차단 해제 요청').dispatch('click');
+    await settle();
+    assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
+
+    // Clearing the query restores the entire live list, not just its first page.
+    node.render();
+    const restored = fieldControl(node, '차단된 IP 주소');
+    assert.deepEqual(restored.children.map((n) => n.value), addresses);
+    restored.value = '2001:db8::feed';
+    restored.dispatch('change');
+    inputByPlaceholder(node, '이 주소의 접속을 복원하는 사유').value = 'restore the verified administrative source';
+    tick(fieldControl(node, '이 주소의 SSH 접속을 복원해도 됨을 확인했습니다'));
+    findButton(node, '차단 해제 요청').dispatch('click');
+    await settle();
+    const posts = calls.filter((c) => c.method === 'POST');
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].body.operation, 'ssh.unban');
+    assert.deepEqual(posts[0].body.parameters, { address: '2001:db8::feed' });
+  } finally {
+    dom.restore();
+  }
+});
+
+test('searching the complete ban list never enables a read-only host operation', async () => {
+  const host = hostDetail({ operations: {
+    'ssh.unban': { supported: false, permitted: false, reason: 'read-only host' },
+  } });
+  const { dom, node, calls } = await mount({ host });
+  try {
+    node.connectedCallback();
+    await node.refresh();
+    await node.select('node-a');
+    node._section = 'sshban';
+    node.render();
+    const search = inputByPlaceholder(node, '차단 주소 검색');
+    search.value = '198.51';
+    search.dispatch('input');
+    assert.equal(fieldControl(node, '차단된 IP 주소').children.length, 1);
+    assert.equal(findButton(node, '차단 해제 요청').disabled, true);
+    assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
+  } finally {
+    dom.restore();
+  }
+});
+
 test('the SSH protection page turns an uninstalled provider into a governed setup workflow', async () => {
   const { dom, node, calls } = await mount({
     host: hostDetail({

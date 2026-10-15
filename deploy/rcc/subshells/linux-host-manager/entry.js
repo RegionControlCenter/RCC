@@ -524,6 +524,9 @@ function styleText() {
     ${ELEMENT_TAG} .os-readiness li { display: grid; grid-template-columns: 7rem 1fr; gap: 0.6rem; padding: 0.45rem 0.65rem; border-bottom: 1px solid var(--clr-color-neutral-300, #e8e8e8); }
     ${ELEMENT_TAG} .os-readiness li:last-child { border-bottom: 0; }
     ${ELEMENT_TAG} .os-security-actions { display: grid; grid-template-columns: repeat(2, minmax(18rem, 1fr)); gap: 0.75rem; }
+    ${ELEMENT_TAG} .os-ssh-unban-list { display: block; width: 100%; max-width: 28rem; height: 12rem; overflow-y: auto; font: inherit; border: 1px solid var(--clr-color-neutral-400, #cccccc); background: var(--clr-color-neutral-0, #ffffff); color: inherit; }
+    ${ELEMENT_TAG} .os-ssh-unban-list option { padding: 0.2rem 0.4rem; }
+    ${ELEMENT_TAG} .os-ssh-unban-search { width: 100%; max-width: 28rem; }
     ${ELEMENT_TAG} .os-metrics-toolbar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.75rem; }
     ${ELEMENT_TAG} .os-metrics-source { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
     ${ELEMENT_TAG} .os-metric-summary { display: grid; grid-template-columns: repeat(5, minmax(8rem, 1fr)); gap: 0.5rem; margin: 0.75rem 0; }
@@ -2718,6 +2721,9 @@ function createElementClass(ctx) {
         ? `차단 ${state.banTimeSeconds === -1 ? '영구' : duration(state.banTimeSeconds)}`
         : '5회·10분 탐지, 1시간 차단');
       container.appendChild(summary);
+      // Keep the actionable controls above long address/event tables.
+      const securityActionsSlot = el('div');
+      container.appendChild(securityActionsSlot);
 
       if (externalProfile) {
         const external = el('div', 'alert alert-warning');
@@ -2959,18 +2965,56 @@ function createElementClass(ctx) {
       const unbanGate = this._capability('ssh.unban');
       const unban = el('form', 'os-op-form');
       unban.appendChild(el('h4', null, 'IP 주소 차단 해제'));
-      const unbanTarget = select(
-        [{ value: '', label: '현재 차단 주소 선택' },
-          ...banned.map((address) => ({ value: address, label: address }))],
-        this._sshUnbanAddress,
-      );
-      unbanTarget.addEventListener('change', () => { this._sshUnbanAddress = unbanTarget.value; });
+      unban.appendChild(el('p', 'os-host-empty',
+        '선택한 호스트의 현재 차단 주소입니다. 목록 안에서 스크롤하거나 주소로 검색하십시오. '
+        + '이미 해제되거나 차단 시간이 만료된 주소는 포함하지 않습니다.'));
+      const unbanSearch = input('search', '',
+        { placeholder: '차단 주소 검색', 'aria-label': '차단 주소 검색', autocomplete: 'off' });
+      unbanSearch.classList.add('os-ssh-unban-search');
+      const unbanCount = el('p', 'os-host-empty');
+      unbanCount.setAttribute('aria-live', 'polite');
+      // A native popup can extend below the viewport and conceal the rest of
+      // a long ban list. Keep every reported address in a bounded listbox;
+      // filtering never fetches another host or widens unban authority.
+      const unbanTarget = select([], '');
+      unbanTarget.className = 'os-ssh-unban-list';
+      unbanTarget.setAttribute('size', '8');
+      unbanTarget.setAttribute('aria-label', '현재 차단 주소 목록');
       const unbanReason = input('text', this._sshUnbanReason,
         { placeholder: '이 주소의 접속을 복원하는 사유', maxlength: String(MAX_REASON) });
       unbanReason.addEventListener('change', () => { this._sshUnbanReason = unbanReason.value; });
       const unbanConfirmed = input('checkbox', '');
       unbanConfirmed.checked = this._sshUnbanConfirmed;
       unbanConfirmed.addEventListener('change', () => { this._sshUnbanConfirmed = unbanConfirmed.checked; });
+      const selectUnbanAddress = (address) => {
+        if (this._sshUnbanAddress !== address) {
+          this._sshUnbanConfirmed = false;
+          unbanConfirmed.checked = false;
+        }
+        this._sshUnbanAddress = address;
+      };
+      const filterUnbanAddresses = () => {
+        const query = unbanSearch.value.trim().toLowerCase();
+        const matches = banned.filter((address) => address.toLowerCase().includes(query));
+        unbanTarget.replaceChildren();
+        for (const address of matches) {
+          const option = el('option', null, address);
+          option.value = address;
+          unbanTarget.appendChild(option);
+        }
+        const selected = matches.includes(this._sshUnbanAddress) ? this._sshUnbanAddress : '';
+        unbanTarget.value = selected;
+        selectUnbanAddress(selected);
+        unbanTarget.disabled = matches.length === 0;
+        unbanCount.textContent = `표시 ${matches.length}개 / 수집된 현재 차단 주소 ${banned.length}개`
+          + (state.truncated ? ' · 일부 목록만 수집됨' : '')
+          + (query && !matches.length ? ' · 검색 결과 없음' : '');
+      };
+      unbanSearch.addEventListener('input', filterUnbanAddresses);
+      unbanTarget.addEventListener('change', () => selectUnbanAddress(unbanTarget.value));
+      filterUnbanAddresses();
+      unban.appendChild(field('차단 주소 검색', unbanSearch));
+      unban.appendChild(unbanCount);
       unban.appendChild(field('차단된 IP 주소', unbanTarget));
       unban.appendChild(field('사유', unbanReason, `최소 ${MIN_REASON}자이며 감사 이력에 기록됩니다.`));
       unban.appendChild(field('이 주소의 SSH 접속을 복원해도 됨을 확인했습니다', unbanConfirmed));
@@ -3001,7 +3045,7 @@ function createElementClass(ctx) {
       unban.appendChild(unbanActions);
       unban.addEventListener('submit', (event) => event.preventDefault());
       securityActions.appendChild(unban);
-      container.appendChild(securityActions);
+      securityActionsSlot.appendChild(securityActions);
 
       container.appendChild(el('h4', null, 'SSH 보호 작업 이력'));
       const activity = this._operations.filter((operation) =>

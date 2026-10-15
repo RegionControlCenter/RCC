@@ -14,7 +14,7 @@ directory = Path(__file__).resolve().parent
 kube = str(directory.parent / 'rcc/kubectl-cc1')
 payload = json.loads(Path(sys.argv[1]).read_text())
 authorization = payload.get('authorization', {})
-if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852', '47910']:
+if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852', '47910', '47948']:
     raise SystemExit('Explicit bootstrap or read-only RCC status UI authorization is required')
 if authorization.get('sourceMessage') == '47598' and authorization.get('scope') != 'RCC Argo CD read-only management menu and status':
     raise SystemExit('Read-only status UI authorization does not permit another delivery scope')
@@ -42,6 +42,12 @@ if authorization.get('sourceMessage') == '47910' and (
         any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'MAIN-MANAGEMENT-NAV.md']
             for file in payload.get('files', []))):
     raise SystemExit('Main navigation update may replace only the reviewed RCC web deployment and navigation documentation')
+if authorization.get('sourceMessage') == '47948' and (
+        authorization.get('requester') != '7506104055' or
+        authorization.get('scope') != 'RCC SSH ban list visibility and top placement' or
+        any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'SSH-BAN-LIST.md']
+            for file in payload.get('files', []))):
+    raise SystemExit('SSH ban list update may replace only the reviewed RCC web deployment and its documentation')
 if not payload.get('conformance', {}).get('payloadDigest'):
     raise SystemExit('Content-bound conformance evidence is required')
 if not payload.get('policy'):
