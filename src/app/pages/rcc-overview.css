@@ -2,7 +2,7 @@
 .fleet-home { margin: -1.5rem; min-height: calc(100% + 3rem); padding: 2rem; color: var(--os-ink, #203047); background: var(--os-overview-bg, #f5f7fa); }
 .fleet-heading { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; margin-bottom: 1.5rem; }
 /* Main-shell header rules are global; dashboard semantic headers own their size and surface. */
-.fleet-heading, .cluster-heading { height: auto; min-height: 0; background: transparent; color: inherit; position: static; grid-area: auto; box-shadow: none; }
+.fleet-heading, .cluster-heading { flex: 0 0 auto; height: auto; min-height: 0; background: transparent; color: inherit; position: static; grid-area: auto; box-shadow: none; }
 .eyebrow { margin: 0 0 .4rem; font-size: .72rem; letter-spacing: .11em; color: var(--os-accent, #4c6fff); font-weight: 700; }
 h1 { margin: 0; font-size: 2rem; line-height: 1.2; font-weight: 500; letter-spacing: -.04em; }
 .lead { margin: .6rem 0 0; font-size: .85rem; color: var(--os-ink-muted, #5c6b7d); }
