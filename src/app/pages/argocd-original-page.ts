@@ -19,6 +19,8 @@ import { PerspectiveService } from '../core/perspective.service';
 import { AuthStepUpService, StepUpCancelled } from '../core/auth-step-up.service';
 import { AgentApiError } from '../core/agent.service';
 import { argoLegacyDestination } from './argocd-original-routing';
+import { CarbonIcon } from '../os/carbon-icon';
+import { MANAGEMENT_CARBON_ICONS } from '../os/management-carbon-icons';
 
 const SESSION = '/api/platform/argocd/console-session';
 const INTENTS = '/api/platform/argocd/console-intents';
@@ -85,9 +87,17 @@ async function originalModule(): Promise<NativeMount> {
 
 @Component({
   selector: 'os-argocd-original-page',
-  imports: [RouterLink, FormsModule, ClarityModule],
+  imports: [RouterLink, FormsModule, ClarityModule, CarbonIcon],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: ` @if (error()) {
+  template: `
+    <nav class="argo-view-navigation" aria-label="Argo CD 화면 전환">
+      <a class="btn btn-outline btn-sm argo-summary-link" routerLink="/argocd/summary">
+        <os-cicon [icon]="summaryIcon" [size]="16" />
+        RCC 요약으로 돌아가기
+      </a>
+      <span class="argo-view-label">원본 전체 관리</span>
+    </nav>
+    @if (error()) {
       <section class="argo-connection-error" role="alert">
         <h1>Argo CD 연결 확인</h1>
         <p>{{ error() }}</p>
@@ -142,7 +152,8 @@ async function originalModule(): Promise<NativeMount> {
     </clr-modal>`,
   styles: `
     :host {
-      display: block;
+      display: flex;
+      flex-direction: column;
       height: calc(100% + 3rem);
       min-height: 35rem;
       min-width: 0;
@@ -150,9 +161,45 @@ async function originalModule(): Promise<NativeMount> {
       position: relative;
     }
     .argo-original-host {
-      height: 100%;
+      flex: 1 1 0;
+      min-height: 0;
       width: 100%;
       min-width: 0;
+    }
+    .argo-view-navigation {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 44px;
+      padding: 6px 16px;
+      border-bottom: 1px solid var(--clr-color-neutral-300, #d8d8d8);
+      background: var(--clr-color-neutral-0, #fff);
+    }
+    .argo-summary-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 0;
+      text-transform: none;
+    }
+    .argo-summary-link:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 2px;
+    }
+    .argo-view-label {
+      color: var(--clr-color-neutral-700, #575757);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    @media (max-width: 640px) {
+      .argo-view-navigation {
+        padding-inline: 8px;
+      }
+      .argo-view-label {
+        display: none;
+      }
     }
     .argo-connection-error {
       padding: 2rem;
@@ -162,7 +209,7 @@ async function originalModule(): Promise<NativeMount> {
     }
     .argo-connecting {
       position: absolute;
-      inset: 1rem auto auto 2rem;
+      inset: 64px auto auto 16px;
       z-index: 1;
     }
     textarea {
@@ -181,6 +228,7 @@ async function originalModule(): Promise<NativeMount> {
   `,
 })
 export class ArgoCdOriginalPage implements AfterViewInit, OnDestroy {
+  readonly summaryIcon = MANAGEMENT_CARBON_ICONS['dashboard'];
   private readonly http = inject(HttpService);
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);

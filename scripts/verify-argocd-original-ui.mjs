@@ -404,6 +404,22 @@ try {
     },
   );
   await page.screenshot({ path: path.join(root, 'rcc-original-desktop.png') });
+  await check('the persistent summary button and original link switch views without writes', async () => {
+    const before = state.writes.length;
+    const link = page.getByRole('link', { name: 'RCC 요약으로 돌아가기', exact: true });
+    assert.ok(await link.isVisible());
+    assert.equal(await link.getAttribute('href'), '/argocd/summary');
+    await link.click();
+    await page.waitForURL(origin + '/argocd/summary');
+    await page.locator('os-argocd-page').waitFor();
+    await page.waitForFunction(() => !document.querySelector('os-argocd-original-page'));
+    await page.waitForTimeout(300);
+    assert.equal(streams.size, 0);
+    await page.getByRole('link', { name: '원본 전체 관리 화면으로 이동', exact: true }).click();
+    await page.waitForURL(origin + '/argocd/applications');
+    await page.locator('os-argocd-original-page').getByText('Applications', { exact: true }).first().waitFor();
+    assert.equal(state.writes.length, before);
+  });
   await page
     .locator('os-argocd-original-page')
     .getByText('Settings', { exact: true })
@@ -448,6 +464,10 @@ try {
       });
       assert.ok(scroll.top > 500, JSON.stringify(scroll));
       assert.equal(scroll.outer, 0);
+      const link = page.getByRole('link', { name: 'RCC 요약으로 돌아가기', exact: true });
+      const linkRect = await link.boundingBox();
+      assert.ok(await link.isVisible());
+      assert.ok(linkRect && linkRect.y >= 0 && linkRect.y + linkRect.height < 1080);
     },
   );
   await page.goto(origin + '/argocd/applications?new=%7B%7D');
@@ -493,7 +513,19 @@ try {
       assert.equal(await page.locator('os-argocd-original-page').count(), 0);
     },
   );
-
+  await check('the summary button stays reachable in a narrow viewport', async () => {
+    await page.goto(origin + '/argocd/settings');
+    await page.getByText('Repository certificates and known hosts', { exact: true }).first().waitFor();
+    await page.setViewportSize({ width: 760, height: 900 });
+    const link = page.getByRole('link', { name: 'RCC 요약으로 돌아가기', exact: true });
+    const rect = await link.boundingBox();
+    assert.ok(await link.isVisible());
+    assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= 760 && rect.y >= 0 && rect.y + rect.height <= 900, JSON.stringify(rect));
+    await page.screenshot({ path: path.join(root, 'rcc-original-return-narrow.png') });
+    await link.click();
+    await page.waitForURL(origin + '/argocd/summary');
+    await page.setViewportSize({ width: 1600, height: 1080 });
+  });
   await page.goto(origin + '/argocd/applications/argocd/rcc-cc1-pilot?deploy=true');
   await page.getByRole('button', { name: 'Synchronize', exact: true }).waitFor();
   await check('cancelling native management preparation dispatches no operation', async () => {
