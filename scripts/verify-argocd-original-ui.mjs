@@ -103,6 +103,13 @@ const server = http.createServer((req, res) => {
       groups: state.admin ? ['console-admins'] : [],
       permissions: state.admin ? ['console.git.change'] : [],
     });
+  if (req.method === 'GET' && p === '/api/platform/argocd/applications')
+    return send({ checkedAt: new Date().toISOString(), applications: projected.applications });
+  const summary = p.match(/^\/api\/platform\/argocd\/applications\/([^/]+)(?:\/(resources|events|logs))?$/);
+  if (req.method === 'GET' && summary) {
+    const value = summary[2] ? projected[summary[2]]?.[summary[1]] : projected.details[summary[1]];
+    return value ? send(value) : send({ error: 'isolated summary fixture missing' }, 404);
+  }
   if (p === '/api/platform/argocd/console-session') {
     state.consoleCalls++;
     read(req).then((input) => {
@@ -389,13 +396,16 @@ const check = async (name, action) => {
 try {
   await check('default Argo entry and RCC menu open the RCC summary, not the original frontend', async () => {
     await page.goto(origin + '/argocd');
-    await page.waitForURL(origin + '/argocd/summary');
+    await page.waitForURL(url => url.pathname === '/argocd/summary');
     await page.locator('os-argocd-page').waitFor();
+    await page.locator('.application-card').first().waitFor();
+    assert.equal(await page.locator('.application-card').count(), projected.applications.length);
+    assert.equal(await page.locator('.notice.danger').count(), 0);
     assert.equal(await page.locator('os-argocd-original-page').count(), 0);
     assert.equal(state.consoleCalls, 0);
     await page.screenshot({ path: path.join(root, 'rcc-argocd-default-desktop.png') });
     await page.goto(origin + '/argocd/');
-    await page.waitForURL(origin + '/argocd/summary');
+    await page.waitForURL(url => url.pathname === '/argocd/summary');
     await page.getByRole('link', { name: '원본 전체 관리 화면으로 이동', exact: true }).click();
     await page.waitForURL(origin + '/argocd/applications');
   });
@@ -422,7 +432,7 @@ try {
     assert.ok(await link.isVisible());
     assert.equal(await link.getAttribute('href'), '/argocd/summary');
     await link.click();
-    await page.waitForURL(origin + '/argocd/summary');
+    await page.waitForURL(url => url.pathname === '/argocd/summary');
     await page.locator('os-argocd-page').waitFor();
     await page.waitForFunction(() => !document.querySelector('os-argocd-original-page'));
     await page.waitForTimeout(300);
@@ -503,7 +513,7 @@ try {
       await page.waitForTimeout(300);
       assert.equal(streams.size, 0);
       await page.locator('.os-nav a[href="/argocd"]').click();
-      await page.waitForURL(origin + '/argocd/summary');
+      await page.waitForURL(url => url.pathname === '/argocd/summary');
       await page.locator('os-argocd-page').waitFor();
       assert.equal(await page.locator('os-argocd-original-page').count(), 0);
       await page.getByRole('link', { name: '원본 전체 관리 화면으로 이동', exact: true }).click();
@@ -544,7 +554,7 @@ try {
     assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= 760 && rect.y >= 0 && rect.y + rect.height <= 900, JSON.stringify(rect));
     await page.screenshot({ path: path.join(root, 'rcc-original-return-narrow.png') });
     await link.click();
-    await page.waitForURL(origin + '/argocd/summary');
+    await page.waitForURL(url => url.pathname === '/argocd/summary');
     await page.setViewportSize({ width: 1600, height: 1080 });
   });
   await page.goto(origin + '/argocd/applications/argocd/rcc-cc1-pilot?deploy=true');
