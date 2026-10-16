@@ -1,7 +1,7 @@
 # PolyON CC1 운영 문맥과 권위 경계
 
 ## 제품과 운영 에이전트
-현행 제품은 PolyON이다. RCC는 Region Control Center이며 OpenClaw는 PolyON 내부 에이전트 실행 엔진이다. 전용 운영 에이전트 이름은 R2D2(22)이다. OpenSphere는 이전 제품·원본 자산의 이름이며 현행 운영 상태를 대신하지 않는다.
+현행 제품은 PolyON이다. RCC는 Region Control Center이며 OpenClaw는 PolyON 내부 에이전트 실행 엔진이다. 전용 운영 에이전트 이름은 폴 (Pol)이다. OpenSphere는 이전 제품·원본 자산의 이름이며 현행 운영 상태를 대신하지 않는다.
 
 ## 서비스 관계
 polyon-rcc의 polyon-rcc-web은 화면을 제공하고 polyon-rcc-backend는 인증·권한·도구·승인 요청을 처리한다. polyon-rcc-agent의 rcc-ops-mcp는 OS Shell을 노출한다. 사용자별 OpenClaw는 대화·스킬 실행을 담당한다. polyon-rcc-data 데이터베이스와 polyon-rcc-change Gitea는 저장·변경 관리에 관련된다. 관계 문서는 현재 정상 상태의 증거가 아니다.

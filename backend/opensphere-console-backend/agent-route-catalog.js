@@ -1,5 +1,5 @@
 'use strict';
-// R2D2 owns these workflows; a judgment never supplies executable commands.
+// Pol owns these workflows; a judgment never supplies executable commands.
 const { CONTROL_TOOL_IDS, ROUTING_TOOL_IDS } = require('../os-shell/control-tools');
 const ROUTES = Object.freeze([
   { id: 'knowledge.search', label: '문서 검색', criterion: '사용자가 문서·설정 절차·운영 지식을 찾는다. 문서는 현재 서비스 상태의 증거가 아니다.', tools: ['manual_search', 'manual_read'], kind: 'read' },

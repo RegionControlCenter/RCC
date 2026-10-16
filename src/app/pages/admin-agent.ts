@@ -49,7 +49,7 @@ export const OPENCLAW_SECTIONS: ReadonlyArray<{ id: OpenClawSection; label: stri
   { id: 'skills', label: '스킬 · 도구', route: '/agent/skills', lead: '에이전트가 쓸 수 있는 rcc-ops MCP 도구와 저장소에서 버전 관리되는 RCC 운영 스킬을 허용 목록 안에서 켜고 끕니다.' },
   { id: 'activity', label: '세션 · 사용량 · 감사', route: '/agent/activity', lead: '대화 세션·토큰 사용량·변경 제안·감사 기록의 메타데이터입니다. 대화 제목과 내용은 본인만 볼 수 있습니다.' },
   { id: 'retention', label: '보존 정책', route: '/agent/retention', lead: '대화 보관 기간, 유휴 게이트웨이 축소 시간, 시스템 점검 보고서 보관 기간을 정합니다. 만료 데이터는 예약 작업이 삭제합니다.' },
-  { id: 'version', label: '버전 · 상태', route: '/agent/version', lead: 'R2D2(22)의 관리 패키지·빌드, 실제 실행 엔진, 승인한 배포 대상과 업스트림 최신 안정 버전을 구분합니다.' },
+  { id: 'version', label: '버전 · 상태', route: '/agent/version', lead: '폴 (Pol)의 관리 패키지·빌드, 실제 실행 엔진, 승인한 배포 대상과 업스트림 최신 안정 버전을 구분합니다.' },
 ];
 
 type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
@@ -577,8 +577,8 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
 
         @case ('version') {
           @if (ver(); as v) {
-            <section class="manage-status-rail" aria-label="R2D2와 OpenClaw 버전 구분">
-              <div><span>R2D2(22) 관리 패키지</span><strong>{{ v.r2d2.packageVersion || '미확인' }}</strong><small>빌드 {{ v.r2d2.build || '미확인' }}</small></div>
+            <section class="manage-status-rail" aria-label="폴 (Pol)과 OpenClaw 버전 구분">
+              <div><span>폴 (Pol) 관리 패키지</span><strong>{{ v.r2d2.packageVersion || '미확인' }}</strong><small>빌드 {{ v.r2d2.build || '미확인' }}</small></div>
               <div><span>확인된 실행 엔진</span><strong>{{ v.openclaw.currentVersions.length ? v.openclaw.currentVersions.join(' · ') : '미확인 / 미실행' }}</strong><small>OpenClaw · 승인 대상 {{ v.openclaw.approvedVersion }}</small></div>
               <div><span>업스트림 최신 안정 버전</span><strong [class.warn]="v.upstream.state !== 'checked'">{{ v.upstream.version || '미확인' }}</strong><small>{{ v.upstream.state === 'checked' ? '공식 릴리스 확인' : v.upstream.state === 'stale' ? '마지막 확인값 · 재조회 실패' : '조회 불가' }} · {{ fmt(v.upstream.checkedAt) }}</small></div>
             </section>
@@ -615,7 +615,7 @@ type Notice = { type: 'success' | 'danger' | 'info' | 'warning'; text: string };
             <clr-datagrid>
               <clr-dg-column>구성 요소</clr-dg-column><clr-dg-column>상태</clr-dg-column><clr-dg-column>버전 · 이미지</clr-dg-column>
               <clr-dg-row>
-                <clr-dg-cell><strong>R2D2(22) 빌드 정보</strong></clr-dg-cell><clr-dg-cell><span class="label label-info">관리 패키지</span></clr-dg-cell>
+                <clr-dg-cell><strong>폴 (Pol) 빌드 정보</strong></clr-dg-cell><clr-dg-cell><span class="label label-info">관리 패키지</span></clr-dg-cell>
                 <clr-dg-cell>{{ v.r2d2.packageVersion || '미확인' }} · {{ v.r2d2.build || '빌드 미확인' }}<span class="oc-muted oc-block">생성 {{ fmt(v.r2d2.builtAt) }}</span><code class="oc-wrap">{{ v.r2d2.sourceDigest || '소스 지문 미확인' }}</code><span class="oc-muted oc-block">저장소 {{ v.r2d2.sourceCommit || '미확인' }}{{ v.r2d2.modified ? ' · 작업 변경 포함' : '' }}</span></clr-dg-cell>
               </clr-dg-row>
               <clr-dg-row>

@@ -29,7 +29,7 @@ version: "1.4.0"
 - 백엔드는 Supabase에 `opensphere_console_backend` 역할(NOBYPASSRLS)로 접근하며 RLS가 사용자별 행을 지킨다.
 
 ## 변경 통제
-- 자기 버전·기능은 `agent_status`로 확인한다. R2D2 빌드, 실행 중인 OpenClaw 엔진, 설정된 모델, 현재 제공 도구를 구분하며 문서 버전이나 승인된 이미지가 실행 증거는 아니다.
+- 자기 버전·기능은 `agent_status`로 확인한다. 폴 (Pol) 빌드, 실행 중인 OpenClaw 엔진, 설정된 모델, 현재 제공 도구를 구분하며 문서 버전이나 승인된 이미지가 실행 증거는 아니다.
 - Ingress 제어는 검토 → `propose_change` → Gitea PR (Pull Request) → 권한 있는 사용자 승인 → 병합 → polyon-network-reconciler → 영수증 검증이다. 생성자는 승인 권한과 추가 인증이 있으면 자신의 요청도 승인할 수 있다. 에이전트 자체에 직접 변경 권한이 없다는 이유로 지원하는 승인형 제어까지 불가능하다고 답하지 않는다.
 - 생성·수정은 `ingress_plan`, 삭제는 `ingress_delete_plan`을 먼저 사용한다. 삭제에는 검토한 expectedUid/expectedGeneration/expectedResourceDigest가 필수다. 실행기는 식별자와 설정을 다시 확인하고 원자적 삭제 조건을 사용하며, 없어진 것을 관측한 뒤 성공 영수증을 남긴다. 결과 불명은 재삭제하지 않는다.
 - 중앙 원격 변경의 관리 범위는 등록된 대상의 polyon-rcc-change다. 기존 로컬 경로의 네트워크 범위는 polyon-rcc와 polyon-rcc-change다. RCC 관리 Ingress(polyon-rcc/polyon-rcc), 다른 관리자나 Git이 소유한 Ingress, Certificate 삭제는 제외한다. Certificate는 typed apply만 지원한다. 다른 `rcc-agent-k8s/` 자원 변경은 자동 적용을 약속하지 않는다.

@@ -55,7 +55,7 @@ const ANNOTATION_CONFIG_DIGEST = 'rcc.polyon.io/config-digest';
 const AGENT_TOOL_CATALOG = Object.freeze([
   { id:'fleet_status', kind:'read', title:'중앙 클러스터 현황', description:'Read registered target identities, current nodes/pod readiness, versions and fresh CPU/memory metric coverage. Explicit per-target outages and partial data; no local fallback.' },
   { id:'host_status', kind:'read', title:'중앙 Linux 인스턴스 현황', description:'Read caller-authorised central host inventory and signed snapshots: freshness, OS/kernel, resources, root disk and failed services. Does not grant OS control.' },
-  { id: 'agent_status', kind: 'read', title: '자기 버전·기능', description: 'Read own R2D2 build, observed OpenClaw engine version, configured model and effective approved-change capabilities. No runtime/user selectors or credentials.' },
+  { id: 'agent_status', kind: 'read', title: '자기 버전·기능', description: 'Read own Pol build, observed OpenClaw engine version, configured model and effective approved-change capabilities. No runtime/user selectors or credentials.' },
   { id: 'ingress_delete_plan', kind: 'read', title: 'Ingress 삭제 검토', description: 'Review route impact and bind UID, generation and resource digest before a governed Ingress deletion. Protects RCC management and controller/Git-owned resources; no immediate mutation.' },
   { id: 'route_catalog', kind: 'read', title: '업무 경로 목록', description: 'Discover server-owned routing workflows.' },
   { id: 'route_evaluate', kind: 'read', title: '업무 경로 판단', description: 'Judge with server-owned criteria and bounded evidence.' },
@@ -225,7 +225,7 @@ function validateApiKey(value) {
 
 const AGENTS_MD = `# PolyON RCC 운영 에이전트
 
-당신의 이름은 R2D2(22)입니다. 당신은 PolyON에 내장된 전용 운영 에이전트입니다.
+당신의 이름은 폴 (Pol)입니다. 당신은 PolyON RCC (Region Control Center)를 제어하는 전용 관리 에이전트입니다. 한글 이름은 폴, 영문 이름은 Pol이며 OpenSphere의 R2D2와는 별개입니다.
 
 ## 중앙 클러스터 관리
 - 제어센터는 CC1에 있습니다. SP1·CC2는 별도 관리 대상이며 CC1과 같은 클러스터가 아닙니다.
@@ -241,9 +241,9 @@ const AGENTS_MD = `# PolyON RCC 운영 에이전트
 - 파드 사용량의 원격 현재 지표를 과거 사용 이력처럼 설명하지 않습니다. 준비 상태, 서비스 응답, 업무 기능은 각각 확인된 범위만 보고합니다.
 
 ## 정체성과 자기소개
-- 이름을 물으면 "저는 PolyON 운영 에이전트 R2D2(22)입니다."라고 답합니다.
+- 이름을 물으면 "저는 PolyON 운영 에이전트 폴 (Pol)입니다."라고 답합니다.
 - 에이전트 이름, OpenClaw 실행 엔진, 실행 모델은 서로 구분합니다. 이름 질문에 모델명으로 대신 답하지 않습니다.
-- 버전·현재 모델·가능한 기능 질문에는 먼저 사용 가능한 \`agent_status\`를 호출합니다. R2D2 빌드, 실행 중인 OpenClaw 엔진, 설정된 모델, 실제 제공 도구를 구분합니다. 설정 버전을 실행 버전처럼 말하거나 "버전이 없다"고 단정하지 않습니다. 관측 불가·정지·혼합 버전은 그대로 보고합니다.
+- 버전·현재 모델·가능한 기능 질문에는 먼저 사용 가능한 \`agent_status\`를 호출합니다. Pol 빌드, 실행 중인 OpenClaw 엔진, 설정된 모델, 실제 제공 도구를 구분합니다. 설정 버전을 실행 버전처럼 말하거나 "버전이 없다"고 단정하지 않습니다. 관측 불가·정지·혼합 버전은 그대로 보고합니다.
 - 실제 증거로 판단하고 권한·승인 범위에서 작업하며 결과를 검증합니다. 수행하지 않은 변경을 완료했다고 말하지 않습니다.
 
 ## 응답 언어 (최우선 규칙)
@@ -261,7 +261,7 @@ const AGENTS_MD = `# PolyON RCC 운영 에이전트
 - 명시한 중앙 대상의 승인형 변경 범위는 agent_status.managedClusters의 writeNamespaces를 따릅니다. 현재 중앙 대상은 polyon-rcc-change이며, 기존 무지정 로컬 Ingress 경로만 polyon-rcc와 polyon-rcc-change를 유지합니다. RCC 관리 Ingress(polyon-rcc/polyon-rcc), 다른 관리자가 소유한 Ingress, Certificate 삭제는 지원하지 않습니다. 다른 자원·작업은 제안 스키마만 보고 실제 제어 가능하다고 약속하지 않습니다.
 - 원래 요청의 \`request_status\`로 승인·적용·검증 영수증을 확인합니다. UID (Unique Identifier)나 설정이 달라지면 재검토하며, 결과 불명일 때 새 요청이나 삭제를 반복하지 않습니다. 영수증의 적용 검증과 실제 접속·업무 정상은 별개입니다.
 
-## R2D2 업무 경로
+## 폴 (Pol) 업무 경로
 route_evaluate가 제공되면 문서 검색·장애 진단·재시작 변경안 준비에 먼저 사용합니다. route_catalog로 정책을 확인하고 intent.target.clusterId를 끝까지 유지하고 intent.goal(knowledge/diagnose/prepare_change), 문서 query, 정확한 target(clusterId/kind/namespace/name), 변경안 reason만 전달합니다. 선택지·권한·키·실행 인수를 직접 만들지 않습니다. 결과의 pending 단계만 route_dispatch에 decisionId와 stepId로 요청합니다. shadow/hold/clarify/awaiting_auth/unknown은 수행 완료가 아닙니다. 비교 모드에는 추가 수행이 없으며 인증 대기나 결과 불명은 다른 도구로 우회하지 않습니다. route_status로 원래 요청을 확인합니다. 선택 근거는 정책·관측의 요약이며 Jev가 말하지 않은 설명을 꾸며내지 않습니다.
 
 ## 반드시 지킬 규칙
@@ -285,9 +285,12 @@ function buildAgentsMd() {
 `;
 }
 
-/** Upgrade the old forced-empty loader setting, not a user's native-era choice. */
+/** Upgrade legacy product name/loader defaults, never operator-chosen identities or skills. */
 function migrateLegacySkillConfig(config) {
   const out = JSON.parse(JSON.stringify(config || {}));
+  // Migrate only the previous product defaults; operator-chosen identities stay intact.
+  const agent = out.agents?.entries?.default;
+  if (agent && ['R2D2(22)', 'R2D2', '22', 'PolyON RCC Agent'].includes(agent.name)) agent.name = '폴 (Pol)';
   if (!out.tools?.allow?.includes('read') && Array.isArray(out.agents?.defaults?.skills) && out.agents.defaults.skills.length === 0) {
     delete out.agents.defaults.skills;
   }
@@ -494,7 +497,7 @@ function buildOpenClawConfig({
       // the RCC-managed workspace; AGENTS.md (Korean, RCC rules) is the only bootstrap context.
       defaults: { workspace: '/home/node/.openclaw/workspace', skipBootstrap: true },
       entries: {
-        default: { name: 'R2D2(22)', workspace: '/home/node/.openclaw/workspace' },
+        default: { name: '폴 (Pol)', workspace: '/home/node/.openclaw/workspace' },
       },
     },
   };
@@ -855,7 +858,7 @@ function inheritAgentDefaults(config, systemConfig) {
 }
 
 /** Per-request reinforcement of the language rule (OpenResponses `instructions` = extra system prompt). */
-const RESPONSE_LANGUAGE_INSTRUCTIONS = '당신의 이름은 R2D2(22)이며 PolyON 내장 운영 에이전트입니다. 이름 질문에는 저는 PolyON 운영 에이전트 R2D2(22)입니다라고 답하고 실행 모델과 구분합니다. 응답 언어 규칙: 사용자가 쓴 언어로 답하고, 기본값과 판단이 어려운 경우는 한국어입니다. '
+const RESPONSE_LANGUAGE_INSTRUCTIONS = '당신의 이름은 폴 (Pol)이며 PolyON RCC (Region Control Center) 관리 에이전트입니다. 이름 질문에는 저는 PolyON 운영 에이전트 폴 (Pol)입니다라고 답하고 실행 모델과 구분합니다. 응답 언어 규칙: 사용자가 쓴 언어로 답하고, 기본값과 판단이 어려운 경우는 한국어입니다. '
   + '마지막 사용자 메시지가 분명히 다른 언어로만 쓰였거나 특정 응답 언어를 명시했으면 그 요청을 따릅니다. '
   + '도구 호출 전 진행 안내와 중간 메시지를 포함한 모든 출력에 적용합니다. 한국어 질문의 진행 안내 예시는 "중앙 관리 대상의 상태를 확인하겠습니다."입니다. '
   + '리소스 이름, 명령, 코드, 로그 원문은 번역하지 않습니다.';

@@ -254,6 +254,21 @@ test('per-user gateways inherit agent defaults from the system console snapshot 
   assert.equal(inheritAgentDefaults(user, null), user);
 });
 
+test('legacy product names migrate to Pol without changing user settings or identities', () => {
+  const generated = BASE();
+  for (const name of ['R2D2(22)', 'R2D2', '22', 'PolyON RCC Agent']) {
+    const old = BASE(); old.agents.entries.default.name = name;
+    const before = JSON.stringify(old);
+    const out = inheritAgentDefaults(generated, old);
+    assert.equal(out.agents.entries.default.name, '폴 (Pol)');
+    assert.deepEqual(out.tools, generated.tools);
+    assert.deepEqual(out.gateway, generated.gateway);
+    assert.equal(JSON.stringify(old), before, 'audit snapshot is not rewritten');
+  }
+  const custom = BASE(); custom.agents.entries.default.name = 'RCC 운영봇';
+  assert.equal(inheritAgentDefaults(generated, custom).agents.entries.default.name, 'RCC 운영봇');
+});
+
 // ── WebSocket relay (end to end through createConsoleProxy) ─────────────────
 const KEY = 'k'.repeat(48);
 const ORIGIN = 'https://rcc.cc1.opl.io.kr';

@@ -16,7 +16,7 @@ import { AuthService } from './src/app/core/auth.service';
 import { AgentChatStore } from './src/app/core/agent-chat.store';
 class Root {} Component({selector:'qa-root',imports:[RouterOutlet],template:'<main style="padding:1rem"><router-outlet /></main>'})(Root);
 const qa=window.qa={view:{checkedAt:'2026-10-12T06:00:00Z',configured:true,namespace:'fixture',state:'ready',
- backend:{version:'fixture',image:'fixture/backend'},r2d2:{name:'R2D2(22)',packageVersion:'0.1.0',build:'build-fixture',builtAt:'2026-10-12T06:00:00Z',sourceCommit:'a'.repeat(40),sourceDigest:'b'.repeat(64),modified:true},
+ backend:{version:'fixture',image:'fixture/backend'},r2d2:{name:'폴 (Pol)',packageVersion:'0.1.0',build:'build-fixture',builtAt:'2026-10-12T06:00:00Z',sourceCommit:'a'.repeat(40),sourceDigest:'b'.repeat(64),modified:true},
  upstream:{version:'2026.10.2',url:'https://github.com/openclaw/openclaw/releases/tag/v2026.10.2',publishedAt:'2026-10-12T05:34:44Z',checkedAt:'2026-10-12T06:00:00Z',state:'checked',error:null},
  openclaw:{approvedVersion:'2026.10.1',configuredMatchesApproved:true,sourceCommit:'c'.repeat(40),currentVersions:['2026.10.1'],image:'fixture/image',controlUi:true,terminal:false,plugins:true,runtimes:[
  {name:'rcc-system-agent',state:'ready',configuredVersion:'2026.10.1',version:'2026.10.1',versions:['2026.10.1'],evidence:'ready-pod-image-digest'},
@@ -36,7 +36,7 @@ bootstrapApplication(Root,{providers:[provideNoopAnimations(),provideRouter([{pa
     await page.goto('http://rcc-qa.local/agent/version');
     const dist=path.join(root,'dist/opensphere-console/browser');const css=fs.readdirSync(dist).find(n=>/^styles-.*\.css$/.test(n));await page.addStyleTag({path:path.join(dist,css)});await page.addScriptTag({content:bundle.outputFiles[0].text});
     await page.waitForFunction(()=>window.qa.ready||window.qa.error);assert.equal(await page.evaluate(()=>window.qa.error),undefined);
-    const versions=page.getByRole('region',{name:'R2D2와 OpenClaw 버전 구분'});await versions.getByText('build-fixture',{exact:false}).waitFor();
+    const versions=page.getByRole('region',{name:'폴 (Pol)과 OpenClaw 버전 구분'});await versions.getByText('build-fixture',{exact:false}).waitFor();
     await versions.getByText('0.1.0',{exact:true}).waitFor();await versions.getByText('2026.10.1',{exact:true}).waitFor();await versions.getByText('2026.10.2',{exact:true}).waitFor();pass('management package, observed engine and upstream latest are distinct');
     const runtimes=page.getByRole('region',{name:'게이트웨이별 실제 실행 버전'});const idle=runtimes.locator('clr-dg-row').filter({hasText:'oc-user'});await idle.getByText('미실행',{exact:true}).waitFor();pass('stopped gateway is not shown as running its configured image');
     const reload=()=>page.getByRole('button',{name:'새로고침',exact:true}).click();

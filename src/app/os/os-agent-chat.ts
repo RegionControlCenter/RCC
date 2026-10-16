@@ -22,7 +22,7 @@ import { CarbonIcon } from './carbon-icon';
     @if (agent.health(); as health) {
       <button type="button" class="os-agent-trigger" [class.active]="store.panelOpen()" (click)="toggle()" title="AI 에이전트 (Ctrl/⌘+J)" aria-label="AI 에이전트 패널 열기/닫기" [attr.aria-expanded]="store.panelOpen()">
         <os-cicon [icon]="iconChat" [size]="18" />
-        <span class="os-agent-trigger-label">R2D2(22)</span>
+        <span class="os-agent-trigger-label">폴 (Pol)</span>
         @if (health.status === 'llm-key-missing') {
           <span class="os-agent-dot" aria-hidden="true"></span>
         }

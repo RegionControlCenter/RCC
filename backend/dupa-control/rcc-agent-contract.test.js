@@ -366,7 +366,7 @@ test('chat UX: header AI 에이전트 button toggles the right panel (only entry
   assert.match(store, /togglePanel\(\): void \{\s*if \(this\.panelOpen\(\)\) \{ this\.panelOpen\.set\(false\); return; \}\s*this\.openPanel\(\);/);
   const chat = read('src/app/os/os-agent-chat.ts');
   assert.match(chat, /inject\(AgentChatStore\)/);
-  assert.match(chat, /os-agent-trigger-label">R2D2\(22\)</, 'header icon carries a text label');
+  assert.match(chat, /os-agent-trigger-label">폴 \(Pol\)</, 'header icon carries a text label');
   assert.match(chat, /\(click\)="toggle\(\)"[^>]*\[attr\.aria-expanded\]="store\.panelOpen\(\)"/);
   const dock = read('src/app/os/os-agent-dock.ts');
   assert.doesNotMatch(dock, /routerLink="\/agent"/, 'panel no longer links to a full page');
@@ -707,7 +707,7 @@ test('agent answers default to Korean (AGENTS.md first rule + per-turn instructi
   const md = oc.buildAgentsMd([]);
   assert.match(md, /^# PolyON RCC 운영 에이전트/);
   assert.match(md, /## 응답 언어 \(최우선 규칙\)/);
-  assert.match(md, /R2D2\(22\)/);
+  assert.match(md, /폴 \(Pol\)/);
   assert.match(oc.RESPONSE_LANGUAGE_INSTRUCTIONS, /기본값과 판단이 어려운 경우는 한국어/);
   assert.match(read('backend/opensphere-console-backend/agent-api.js'), /instructions: agentOpenClaw.responseInstructions\(message\) \+ capabilityContext, input/);
   assert.match(md, /도구 설명의 언어를 진행 안내의 언어로 복사하지 않습니다/);

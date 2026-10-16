@@ -48,7 +48,7 @@ try {
     if (values['kube-wrapper']) args.push('--kube-wrapper', path.resolve(values['kube-wrapper']));
     await command('engine', args, 1500000);
     probe = JSON.parse(await readFile(path.join(out, 'engine-probe/probe.json'), 'utf8'));
-    if (sourceHash !== await fingerprint()) throw new Error('R2D2 source changed during validation; rerun before review');
+    if (sourceHash !== await fingerprint()) throw new Error('Pol source changed during validation; rerun before review');
     candidate.promotionGates.isolatedEngineProbe = probe.state;
     candidate.promotionGates.r2d2ContractTests = contracts.state;
     const state = contracts.state === 'passed' && probe.state === 'technical-probe-passed' ? 'technical-candidate-awaiting-review' : 'candidate-blocked';
@@ -57,7 +57,7 @@ try {
   }
   if (JSON.stringify(pinBefore) !== JSON.stringify(await loadPin(root))) throw new Error('Approved pin changed during validation; evidence is not promotable');
   await atomicJson(path.join(out, 'proposal.json'), { schema: 'polyon.r2d2.upstream-proposal/v1', at: new Date().toISOString(), state: candidate.state, approved: pinBefore.approved, candidate: candidate.candidate, analysis: candidate.analysis, promotionGates: candidate.promotionGates, productionChanged: false, promotionReady: false });
-  await writeFile(path.join(out, 'status.md'), `# R2D2 업스트림 상태\n\n- 운영 승인: ${pinBefore.approved.version}\n- 후보: ${candidate.candidate.version}\n- 결과: ${candidate.state}\n- 계약 시험: ${contracts ? `${contracts.passed}/${contracts.tests} 통과` : '미실행'}\n- 엔진 시험: ${probe ? `${probe.checks.filter(c => c.ok).length}/${probe.checks.length} 통과` : '미실행'}\n- 운영 엔진 변경 없음\n- 기능/권한 검토·상태 마이그레이션/복구·시험 게이트웨이 검증·운영 반영은 별도 단계\n`, { mode: 0o600 });
+  await writeFile(path.join(out, 'status.md'), `# Pol 업스트림 상태\n\n- 운영 승인: ${pinBefore.approved.version}\n- 후보: ${candidate.candidate.version}\n- 결과: ${candidate.state}\n- 계약 시험: ${contracts ? `${contracts.passed}/${contracts.tests} 통과` : '미실행'}\n- 엔진 시험: ${probe ? `${probe.checks.filter(c => c.ok).length}/${probe.checks.length} 통과` : '미실행'}\n- 운영 엔진 변경 없음\n- 기능/권한 검토·상태 마이그레이션/복구·시험 게이트웨이 검증·운영 반영은 별도 단계\n`, { mode: 0o600 });
   console.log(JSON.stringify({ state: candidate.state, approved: pinBefore.approved.version, candidate: candidate.candidate.version, tests: contracts, engine: probe?.state || 'not-run', productionChanged: false, report: out }));
   if (candidate.state === 'candidate-blocked') process.exitCode = 1;
 } catch (error) {

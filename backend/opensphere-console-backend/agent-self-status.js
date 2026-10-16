@@ -8,7 +8,7 @@ function selfStatus({ info, policy, actor, build, pin, catalog, network, checked
   const has = id => effective.some(t => t.id === id);
   const executable = network?.status?.readyReplicas > 0 && network.spec?.template?.spec?.containers?.some(c => c.env?.some(e => e.name === 'EXECUTION_ENABLED' && e.value === 'true'));
   const deletionInstalled = executable && network?.spec?.template?.metadata?.annotations?.['rcc.polyon.io/network-delete-contract'] === 'reviewed-ingress-delete/v1';
-  return { schema: 'polyon.agent.self-status/v1', checkedAt, agent: { name: 'R2D2(22)', packageVersion: build?.packageVersion || null, build: build?.id || null, sourceCommit: build?.sourceCommit || null, builtAt: build?.builtAt || null },
+  return { schema: 'polyon.agent.self-status/v1', checkedAt, agent: { name: '폴 (Pol)', packageVersion: build?.packageVersion || null, build: build?.id || null, sourceCommit: build?.sourceCommit || null, builtAt: build?.builtAt || null },
     engine: runtimeRelease(info, pin), model: { configuredAlias: info.config?.agents?.defaults?.model?.primary || null, evidence: 'own-runtime-config; per-response fallback is not observable here' },
     tools: { evidence: 'current-policy intersect own-runtime allow and MCP filter; not a claim every external dependency is healthy', effective: effective.map(t => ({ id: t.id, kind: t.kind, description: t.description })) },
     changes: { process: 'plan → proposal → authorised operator approval → assigned reconciler → verified receipt', canPropose: has('propose_change'), requesterMayApprove: true,

@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "name": "R2D2(22)",
+  "name": "폴 (Pol)",
   "packageName": "polyon-region-control-center",
   "packageVersion": "0.1.0",
-  "id": "rcc-r2d2-central-fleet-20261015-r4",
-  "builtAt": "2026-10-15T02:22:42.286Z",
-  "sourceCommit": "da59725dc2d97aeaac0aa05a21a57671771f7246",
-  "modified": false,
-  "sourceDigest": "439248546decbd10f48d252a18eef006f8528019ca93042e5e977af40e870e84",
+  "id": "rcc-pol-20261016-48078",
+  "builtAt": "2026-10-16T11:46:57.619Z",
+  "sourceCommit": "64d3a32b93a64704e747182ed3a7cae4e8baab3a",
+  "modified": true,
+  "sourceDigest": "8bcfc0fcf2ea856f3308eccfd716a972afa8b9e6ee8ee7b708b4c1298bf69710",
   "upstream": null
 }

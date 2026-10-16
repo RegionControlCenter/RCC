@@ -21,7 +21,7 @@ function requestId(bot,update,message) {
 const error = (code,msg,extra={})=>({code,msg,...extra});
 function privateIdentity(body, config) {
   const bot=String(body.botId||''), sender=String(body.senderId||''), chat=String(body.chatId||'');
-  if (!config?.enabled || bot!==config.bot_id) throw error(409,'22 Telegram 연결이 설정되지 않았거나 변경됐습니다.');
+  if (!config?.enabled || bot!==config.bot_id) throw error(409,'폴 Telegram 연결이 설정되지 않았거나 변경됐습니다.');
   if (!ID.test(sender) || sender!==chat || !config.allowed_senders?.includes(sender)) throw error(403,'허용된 Telegram 개인 대화가 아닙니다.');
   return {bot,sender,chat};
 }
@@ -64,9 +64,9 @@ function createAgentTelegram({restRequest,runtime,resolveActor,can,stepUp,readRa
     if(!TOKEN.test(token)||senders.length<1||senders.length>10||senders.some(v=>!ID.test(v)))throw error(400,'전용 봇 토큰과 허용할 Telegram 사용자 식별자를 확인해 주세요.');
     const bot=await telegram(token,'getMe');
     if(!bot?.is_bot||String(bot.id)!==token.split(':')[0]||!/^[A-Za-z0-9_]{5,32}$/.test(bot.username||''))throw error(400,'유효한 Telegram 봇이 아닙니다.');
-    if(reservedBotIds.includes(String(bot.id)))throw error(409,'주피터 또는 기존 연결의 봇입니다. 22 전용 새 봇을 사용해 주세요.');
+    if(reservedBotIds.includes(String(bot.id)))throw error(409,'주피터 또는 기존 연결의 봇입니다. 폴 전용 새 봇을 사용해 주세요.');
     const webhook=await telegram(token,'getWebhookInfo');
-    if(webhook?.url)throw error(409,'이 봇은 다른 웹훅에서 사용 중입니다. 주피터·알림 봇이 아닌 22 전용 봇을 사용해 주세요.');
+    if(webhook?.url)throw error(409,'이 봇은 다른 웹훅에서 사용 중입니다. 주피터·알림 봇이 아닌 폴 전용 봇을 사용해 주세요.');
     const before=await config();
     const fp=`sha256:${digest(token).slice(0,16)}`;
     await runtime.writeTelegramSecret(token,{fingerprint:fp});
@@ -86,7 +86,7 @@ function createAgentTelegram({restRequest,runtime,resolveActor,can,stepUp,readRa
   }
   async function link(actor) {
     need(actor,'console.agent.use'); stepUp(actor); const c=await config();
-    if(!c?.enabled)throw error(409,'먼저 관리자가 22 전용 Telegram 봇을 설정해야 합니다.');
+    if(!c?.enabled)throw error(409,'먼저 관리자가 폴 전용 Telegram 봇을 설정해야 합니다.');
     const current=await resolveActor(actor.sub); need(current,'console.agent.use');
     const existing=await first('agent_telegram_binding',`select=id&${ownerQuery(actor)}&status=eq.active`);
     if(existing)throw error(409,'이미 연결된 계정이 있습니다. 연결 해제 후 새로 연결해 주세요.');
@@ -122,7 +122,7 @@ function createAgentTelegram({restRequest,runtime,resolveActor,can,stepUp,readRa
     const l=rows?.[0]||await first('agent_telegram_link',`select=*&${query}&pending_sender_id=eq.${who.sender}&pending_chat_id=eq.${who.chat}`);
     if(!l)throw error(409,'연결 코드가 만료됐거나 이미 사용됐습니다. RCC에서 다시 시작해 주세요.');
     // Claim alone confers no authority. AAL2 confirmation stays in RCC.
-    return {state:'pending-confirmation',message:'RCC의 22 연결 설정에서 Telegram 사용자 식별자를 확인하고 연결을 확정해 주세요.'};
+    return {state:'pending-confirmation',message:'RCC의 폴 연결 설정에서 Telegram 사용자 식별자를 확인하고 연결을 확정해 주세요.'};
   }
   async function eventFor(body,c,{create=false}={}) {
     const {who,binding,actor}=await bound(body,c);

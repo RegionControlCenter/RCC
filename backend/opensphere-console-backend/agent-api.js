@@ -1556,7 +1556,7 @@ function createAgentApi({
       namespace: settings.namespace,
       state: llmState(policy),
       backend: { version: env.APP_VERSION || null, image: env.RCC_BACKEND_IMAGE || null },
-      r2d2: { name: 'R2D2(22)', packageVersion: r2d2Build?.packageVersion || null, build: r2d2Build?.id || null,
+      r2d2: { name: '폴 (Pol)', packageVersion: r2d2Build?.packageVersion || null, build: r2d2Build?.id || null,
         builtAt: r2d2Build?.builtAt || null, sourceCommit: r2d2Build?.sourceCommit || null,
         sourceDigest: r2d2Build?.sourceDigest || null, modified: r2d2Build?.modified ?? null },
       upstream,

@@ -38,13 +38,13 @@ import { AGENT_VOICE_ICONS } from './agent-voice-icons';
     <div class="dk-head">
       <span class="dk-mark" aria-hidden="true">✦</span>
       <div class="dk-title">
-        <strong>R2D2(22)</strong>
+        <strong>폴 (Pol)</strong>
         <span class="dk-sub" [title]="store.sessionTitle()">{{ store.sessionTitle() }}</span>
       </div>
       <button type="button" class="dk-icon" (click)="newChat()" [disabled]="store.busy()" title="새 대화" aria-label="새 대화">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
       </button>
-      <button type="button" class="dk-icon" (click)="store.connectionsOpen.update(toggle)" title="22 Telegram 연결 설정" aria-label="22 Telegram 연결 설정" [attr.aria-expanded]="store.connectionsOpen()"><os-cicon [icon]="voiceIcons.connection" /></button>
+      <button type="button" class="dk-icon" (click)="store.connectionsOpen.update(toggle)" title="폴 Telegram 연결 설정" aria-label="폴 Telegram 연결 설정" [attr.aria-expanded]="store.connectionsOpen()"><os-cicon [icon]="voiceIcons.connection" /></button>
       <clr-dropdown class="dk-history">
         <button type="button" class="dk-icon" clrDropdownTrigger (click)="store.loadSessions()" title="대화 기록" aria-label="대화 기록">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4v4l2.5 1.5" /><circle cx="8" cy="8" r="5.5" /></svg>

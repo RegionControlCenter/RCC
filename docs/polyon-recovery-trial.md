@@ -1,10 +1,10 @@
-# PolyON R2D2 복구 시험 — 진행 보고
+# PolyON 폴 (Pol) 복구 시험 — 진행 보고
 
 ## 완료한 범위
 
 - polyon-rcc-change에 시험 전용 r2d2-recovery-trial Deployment/Service/NetworkPolicy를 생성했다. 기존 운영 서비스를 수정하지 않았다. 시험 컨테이너에는 서비스계정 토큰이 없고 자원 제한은 100m/96Mi이다.
 - 프로세스 메모리에만 장애를 주입했다. 이후 HTTP 503 및 Ready=False가 발생한다. 새 Pod로 재시작하면 초기 정상 상태로 돌아오는 시험이다.
-- 실제 로그인 Chrome의 R2D2가 상태·로그·이벤트를 읽고 CONTROLLED_FAULT 및 준비 상태 실패로 원인을 정확히 진단했다. 복구 계획에서 고유 식별자와 generation을 확인했다.
+- 실제 로그인 Chrome의 폴 (Pol)가 상태·로그·이벤트를 읽고 CONTROLLED_FAULT 및 준비 상태 실패로 원인을 정확히 진단했다. 복구 계획에서 고유 식별자와 generation을 확인했다.
 - 복구 제안은 로그인 인증 수준 부족으로 서버가 거부했다. proposal 7c1f9a2e-4b6d-4e58-9f0a-3d2c1b7e6a45, failed, change_request_id=null. 에이전트는 원요청 상태를 조회하고 중복 재제출하지 않았다.
 
 ## Pod 지표 보강·검증 완료
@@ -15,7 +15,7 @@
 - 도구 카탈로그 22개. migration0046은 기존 표준 전체 도구 정책에만 새 읽기 도구를 추가하며 제한된 사용자 정의 정책은 확장하지 않는다.
 - 관련 회귀589/589 통과, 배포 스크립트 구문 및 git diff check 통과.
 - backend recovery-20261011-r2, MCP recovery-20261011-r1 배포. 운영 스킬·공통 지식 문서도 최신 도구에 맞춰 갱신했다.
-- 실제 R2D2 대화에서 pod_metrics 성공. UID ad3a0300-6d9b-4f91-9e6d-54ddf6f1dc88, fresh, 관측 working-set 약10~12MiB, CPU 0.001cores 미만. 첫5분 CPU null을 미제공으로 해석하고 OOM을 단정하지 않았다. Ready=False도 별도 상태 조회로 확인했다.
+- 실제 폴 (Pol) 대화에서 pod_metrics 성공. UID ad3a0300-6d9b-4f91-9e6d-54ddf6f1dc88, fresh, 관측 working-set 약10~12MiB, CPU 0.001cores 미만. 첫5분 CPU null을 미제공으로 해석하고 OOM을 단정하지 않았다. Ready=False도 별도 상태 조회로 확인했다.
 
 ## 대기 중 — 완료로 보고하지 않는 범위
 

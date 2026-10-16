@@ -27,7 +27,7 @@ import { AgentChatStore, ChatTurn } from '../core/agent-chat.store';
           <article class="ta-turn ta-ai">
             <div class="ta-role">
               <span class="ta-avatar" aria-hidden="true">AI</span>
-              <strong>R2D2(22)</strong>
+              <strong>폴 (Pol)</strong>
               @if (turn.status === 'complete' && turn.text && store.voice.canSpeak) {
                 <button type="button" class="btn btn-sm btn-link" (click)="store.readAloud(turn.text)" aria-label="이 답변 한국어로 읽기">읽기</button>
               }

@@ -146,7 +146,7 @@ class Worker {
    if(job.rejected){await this.reply(job,[job.rejected]);return;}
    const start=/^\/start(?:@[A-Za-z0-9_]+)?\s+rcc22_([A-Za-z0-9_-]{43})$/.exec(job.text||'');
    if(start){const r=await this.bridge('claim',{botId:job.botId,senderId:job.senderId,chatId:job.chatId,token:start[1]});delete job.text;job.notice=r.message;job.phase='notice';this.save(job);}
-   else if(/^\/(start|help)(?:@[A-Za-z0-9_]+)?$/.test(job.text||'')){delete job.text;job.notice=`22 전용 대화입니다. RCC의 22 연결 설정에서 내 Telegram을 연결한 뒤 글 또는 한국어 음성 메시지를 보내 주세요.\n${this.config.rccOrigin}`;job.phase='notice';this.save(job);}
+   else if(/^\/(start|help)(?:@[A-Za-z0-9_]+)?$/.test(job.text||'')){delete job.text;job.notice=`폴 전용 대화입니다. RCC의 폴 연결 설정에서 내 Telegram을 연결한 뒤 글 또는 한국어 음성 메시지를 보내 주세요.\n${this.config.rccOrigin}`;job.phase='notice';this.save(job);}
    else if(job.voice){await this.transcribe(job);}else{job.phase='agent';this.save(job);}
   }
   if(job.phase==='notice'){await this.reply(job,[job.notice]);return;}
@@ -164,7 +164,7 @@ class Worker {
     return this.reply(job,[job.notice]);
    }
    if(e.code>=400&&e.code<500){
-    job.phase='notice';job.notice=`RCC 계정 연결 또는 권한을 확인해야 합니다. RCC의 22 연결 설정에서 확인해 주세요.\n${this.config.rccOrigin}`;delete job.text;this.save(job);return this.reply(job,[job.notice]);
+    job.phase='notice';job.notice=`RCC 계정 연결 또는 권한을 확인해야 합니다. RCC의 폴 연결 설정에서 확인해 주세요.\n${this.config.rccOrigin}`;delete job.text;this.save(job);return this.reply(job,[job.notice]);
    }
    throw e;
   }
@@ -199,6 +199,6 @@ class Worker {
 if(require.main===module){
  const file=process.argv[process.argv.indexOf('--config')+1];
  try{if(!file||!process.argv.includes('--config'))throw Error('config-required');const worker=new Worker(JSON.parse(loadProtected(file)));worker.loop(process.argv.includes('--once')).catch(()=>{process.exitCode=1;});}
- catch{process.stderr.write('RCC22 voice worker configuration unavailable.\n');process.exitCode=1;}
+ catch{process.stderr.write('Pol voice worker configuration unavailable.\n');process.exitCode=1;}
 }
 module.exports={Worker,inbound,speakable,replyParts,atomicJson,validateConfig,loadProtected,limitedAudio};

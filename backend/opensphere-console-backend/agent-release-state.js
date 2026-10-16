@@ -48,7 +48,7 @@ function createUpstreamVersionReader({ fetchImpl = fetch, now = () => Date.now()
     pending = (async () => {
       try {
         const response = await fetchImpl(RELEASE_API, { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-          headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'PolyON-R2D2-version' } });
+          headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'PolyON-Pol-version' } });
         if (!response.ok) throw new Error('Upstream request failed');
         let text;
         if (response.body?.getReader) {

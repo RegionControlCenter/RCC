@@ -10,7 +10,7 @@ import { OsPageHeader } from '../os/os-page-header';
   selector: 'os-agent-routing',
   imports: [FormsModule, ClarityModule, OsPageHeader],
   template: `
-    <os-page-header title="판단 · 업무 경로" tag="R2D2"><p>Jev가 평가할 선택지·기준과 실제 수행 경로를 관리합니다. 판단은 실행 승인이 아닙니다.</p></os-page-header>
+    <os-page-header title="판단 · 업무 경로" tag="폴 (Pol)"><p>Jev가 평가할 선택지·기준과 실제 수행 경로를 관리합니다. 판단은 실행 승인이 아닙니다.</p></os-page-header>
     @if (notice()) { <clr-alert [clrAlertType]="error() ? 'danger' : 'info'" [clrAlertClosable]="true" (clrAlertClosedChange)="notice.set('')"><clr-alert-item>{{ notice() }}</clr-alert-item></clr-alert> }
     @if (view(); as v) {
       @if (!v.installed) { <p>라우팅 저장 구조가 아직 설치되지 않았습니다. 운영 설정은 변경하지 않았습니다.</p> }

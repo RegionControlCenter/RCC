@@ -10,7 +10,7 @@ import { KstDateTimePipe } from '../core/kst-date-time.pipe';
   template:`
     <section class="connections" aria-labelledby="rcc22-connections-title">
       <header><h3 id="rcc22-connections-title">22 · Telegram 연결</h3><button type="button" (click)="load()" [disabled]="busy()">새로고침</button></header>
-      <p>기존 주피터 대화와 별개인 22 전용 봇입니다. 내 RCC 계정의 권한과 대화 기록을 사용합니다.</p>
+      <p>기존 주피터 대화와 별개인 폴 전용 봇입니다. 내 RCC 계정의 권한과 대화 기록을 사용합니다.</p>
       @if(error()) { <p class="error" role="alert">{{error()}}</p> }
       @if(view();as v) {
         @if(v.configured) {
@@ -29,11 +29,11 @@ import { KstDateTimePipe } from '../core/kst-date-time.pipe';
               <button type="button" (click)="confirm()" [disabled]="busy()">이 계정으로 연결 확정</button></div>
             }
           }
-        } @else {<p>22 전용 Telegram 봇이 아직 설정되지 않았습니다.</p>}
+        } @else {<p>폴 전용 Telegram 봇이 아직 설정되지 않았습니다.</p>}
         <p class="help">연결 후 한국어 음성 메시지를 보내면 글과 음성으로 답합니다. 2분 이내의 음성을 지원합니다. 변경 승인·추가 인증은 RCC 화면에서 진행합니다.</p>
         @if(v.canAdmin) {
           <details><summary>관리자 · 전용 봇 설정</summary>
-            <p>BotFather에서 만든 22 전용 봇을 사용하세요. 이미 다른 웹훅에서 사용 중인 봇은 바꾸지 않습니다.</p>
+            <p>BotFather에서 만든 폴 전용 봇을 사용하세요. 이미 다른 웹훅에서 사용 중인 봇은 바꾸지 않습니다.</p>
             <form (ngSubmit)="configure()" autocomplete="off">
               <label>전용 봇 토큰<input type="password" name="rcc22-bot-token" [(ngModel)]="botToken" autocomplete="new-password" maxlength="130" [disabled]="busy()" /></label>
               <label>허용할 Telegram 사용자 식별자<input name="rcc22-senders" [(ngModel)]="senderIds" inputmode="numeric" placeholder="숫자 식별자 · 여러 개는 쉼표로 구분" maxlength="220" [disabled]="busy()" /></label>
@@ -75,7 +75,7 @@ export class OsAgentConnections implements OnDestroy {
     catch(e){if(!this.destroyed&&epoch===this.epoch)this.error.set((e as Error).message);}
     finally{if(!this.destroyed&&epoch===this.epoch)this.busy.set(false);}
   }
-  configure():Promise<void>{const token=this.botToken.trim(),senders=this.senderIds.split(/[\s,]+/).filter(Boolean);return this.run(()=>this.agent.configureTelegram(token,senders),'22 전용 Telegram 봇 설정').finally(()=>{this.botToken='';});}
+  configure():Promise<void>{const token=this.botToken.trim(),senders=this.senderIds.split(/[\s,]+/).filter(Boolean);return this.run(()=>this.agent.configureTelegram(token,senders),'폴 전용 Telegram 봇 설정').finally(()=>{this.botToken='';});}
   link():Promise<void>{const epoch=this.epoch;return this.run(async()=>{const result=await this.agent.linkTelegram();if(epoch===this.epoch&&!this.destroyed)this.linkUrl.set(result.url);},'내 Telegram 계정 연결');}
   confirm():Promise<void>{return this.run(async()=>{await this.agent.confirmTelegram();this.linkUrl.set('');},'Telegram 사용자 연결 확정');}
   unlink():Promise<void>{return this.run(async()=>{await this.agent.unlinkTelegram();this.linkUrl.set('');},'내 Telegram 계정 연결 해제');}

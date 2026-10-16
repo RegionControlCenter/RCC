@@ -50,7 +50,7 @@ try {
   const fixtureHost = kubeWrapper ? '127.0.0.1' : 'host.docker.internal';
   const profile = { id: 'legacy', provider: 'openai-compatible', api: 'openai-completions', authMode: 'api-key', baseUrl: `http://${fixtureHost}:${port}/v1`, model: 'primary-fixture' };
   config = engine.buildOpenClawConfig({ subject: actor, trustedProxyCidrs: kubeWrapper ? '10.42.0.0/16' : '172.16.0.0/12,192.168.65.0/24', llm: profile, codingLlm: { ...profile, id: codingId, model: 'coding-fixture' }, mcpUrl: `http://${fixtureHost}:${port}/mcp`, enabledTools: ['cluster_summary'], controlUi: { basePath: '/api/agent/console/me', allowedOrigin: 'https://r2d2.fixture.invalid', scopes: ['operator.read', 'operator.write'] } });
-  if (!config.agents?.entries?.['rcc-coding']) throw new Error('R2D2 coding target is missing from the tested source');
+  if (!config.agents?.entries?.['rcc-coding']) throw new Error('Pol coding target is missing from the tested source');
   config.logging = { level: 'debug', consoleLevel: 'debug', file: '/tmp/upstream-probe.log' };
   if (values['restored-state-archive']) config.session.maintenance.mode = 'warn';
   // Use the real RCC seed/home layout. OpenClaw requires writable ~/.cache
@@ -202,7 +202,7 @@ try {
   const sourceFiles = ['agent-openclaw.js', 'agent-console-policy.js', 'agent-console-methods.js', 'agent-llm-profiles.js', 'agent-llm-consumers.js'];
   const sourceHashes = {};
   for (const f of sourceFiles) try { sourceHashes[f] = sha256(await readFile(path.join(root, 'backend/opensphere-console-backend', f))); } catch {}
-  const result = { schema: 'polyon.r2d2.engine-probe/v1', at: new Date().toISOString(), ...base, state: probeResultState(checks, Boolean(restoredState)), checks, sourceHashes, contract, promotionReady: false, remainingGates: ['R2D2 contract suite', 'new feature/permission review', 'persistent-state migration/restore', 'staging canary', 'explicit operator promotion'] };
+  const result = { schema: 'polyon.r2d2.engine-probe/v1', at: new Date().toISOString(), ...base, state: probeResultState(checks, Boolean(restoredState)), checks, sourceHashes, contract, promotionReady: false, remainingGates: ['Pol contract suite', 'new feature/permission review', 'persistent-state migration/restore', 'staging canary', 'explicit operator promotion'] };
   await atomicJson(path.join(out, 'probe.json'), result);
   await rm(temp, { recursive: true, force: true });
   console.log(JSON.stringify({ state: result.state, checksPassed: checks.filter(c => c.ok).length, checksFinished: checks.length, productionChanged: false }));
