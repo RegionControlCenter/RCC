@@ -5,7 +5,7 @@
   <span class="resource-count">{{ view() === 'tree' ? graph().matches : rows().length }} / {{ nodes().length }}개</span>
 </div>
 @if (view() === 'tree') {
-  <section class="graph-shell" [style.width.px]="canvasWidth() + 2" aria-label="애플리케이션 자원 관계 트리">
+  <section class="graph-shell" [style.min-width.px]="canvasWidth() + 2" aria-label="애플리케이션 자원 관계 트리">
     <div class="graph-tools" role="group" aria-label="자원 트리 조작">
       <button type="button" aria-label="모든 자원 펼치기" title="모두 펼치기" (click)="expandAll()"><os-cicon [icon]="icons['arrows-horizontal']" /></button>
       <button type="button" aria-label="하위 자원 접기" title="하위 자원 접기" (click)="collapseAll()"><os-cicon [icon]="icons['replicate']" /></button>
@@ -13,7 +13,7 @@
       <button type="button" aria-label="자원 트리 확대" (click)="setZoom(zoom() * 1.2)" [disabled]="zoom() >= 1.6">+</button>
       <button type="button" aria-label="자원 트리 원래 크기" (click)="setZoom(1)">{{ (zoom() * 100).toFixed(zoom() < .1 ? 1 : 0) }}%</button>
     </div>
-    <div #viewport class="graph-viewport" [style.width.px]="canvasWidth()" [style.height.px]="canvasHeight()" tabindex="0" aria-label="자원 관계 캔버스 · 전체 트리 높이로 확장 · 기본 100%" (wheel)="wheel($event)" (keydown)="keydown($event)">
+    <div #viewport class="graph-viewport" [style.min-width.px]="canvasWidth()" [style.height.px]="canvasHeight()" tabindex="0" aria-label="자원 관계 캔버스 · 전체 트리 높이로 확장 · 기본 100%" (wheel)="wheel($event)" (keydown)="keydown($event)">
         <div class="graph-world" [style.width.px]="graph().width" [style.height.px]="graph().height" [style.transform]="'translate(16px,16px) scale(' + zoom() + ')'">
           <svg class="graph-edges" [attr.width]="graph().width" [attr.height]="graph().height" aria-hidden="true">@for (edge of graph().edges; track edge.from + ':' + edge.to) { <path [attr.d]="edge.path" [class.managed-edge]="edge.managed" /> }</svg>
           @for (item of graph().nodes; track item.node.uid) {

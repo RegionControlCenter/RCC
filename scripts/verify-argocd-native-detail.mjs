@@ -449,6 +449,21 @@ try {
     });
     assert.equal(result.canvas.overflow,'visible');assert.equal(result.canvas.scrollTop,0);assert.equal(result.canvas.scrollLeft,0);assert.ok(result.canvas.extraY<=1);assert.ok(result.canvas.extraX<=1);geometry.push(result);return result;
   };
+  await check('canvas fills the entire available page width on wide screens and does not contract with filtered resources',async()=>{
+    const widths=[];
+    for(const size of [{width:2560,height:1440},{width:1920,height:1080},{width:1600,height:1080}]){
+      await page.setViewportSize(size);await noScroll();
+      const bounds=await graph.evaluate(el=>{const body=el.closest('.detail-body'),r=body.getBoundingClientRect(),style=getComputedStyle(body),shell=el.querySelector('.graph-shell').getBoundingClientRect(),v=el.querySelector('.graph-viewport').getBoundingClientRect();return{available:body.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight),right:r.right-parseFloat(style.paddingRight),shell:shell.toJSON(),viewport:v.toJSON(),world:el.querySelector('.graph-world').offsetWidth};});
+      assert.ok(Math.abs(bounds.shell.width-bounds.available)<=2,JSON.stringify(bounds));assert.ok(Math.abs(bounds.shell.right-bounds.right)<=2,JSON.stringify(bounds));assert.ok(Math.abs(bounds.viewport.width-(bounds.shell.width-2))<=1,JSON.stringify(bounds));
+      if(size.width===2560){assert.ok(bounds.shell.width>bounds.world+400,JSON.stringify(bounds));await page.screenshot({path:root+'/full-width-canvas-2560.png'});}
+      widths.push({size,...bounds});
+    }
+    await page.setViewportSize({width:2560,height:1440});await noScroll();const before=(await graph.locator('.graph-shell').boundingBox()).width;
+    await graph.getByRole('combobox',{name:'상세 자원 종류'}).selectOption('Service');await waitCount(currentTree.filter(n=>n.kind==='Service').length+1);await noScroll();
+    assert.ok(Math.abs((await graph.locator('.graph-shell').boundingBox()).width-before)<=1);
+    await graph.getByRole('combobox',{name:'상세 자원 종류'}).selectOption('');await waitCount(currentTree.length+1);await page.setViewportSize({width:1600,height:1080});
+    fs.writeFileSync(path.join(root,'full-width-geometry.json'),JSON.stringify(widths,null,2)+'\n');
+  });
   await check('canvas height contains every 100-percent node at desktop, short, narrow and mobile viewport sizes',async()=>{
     for(const size of [{width:1600,height:1080},{width:1280,height:800},{width:760,height:900},{width:390,height:844}]){
       await page.setViewportSize(size);await noScroll();if(size.width===390)await page.getByRole('button',{name:'메뉴 접기/펼치기',exact:true}).click();await page.screenshot({path:root+'/natural-canvas-'+size.width+'.png'});
