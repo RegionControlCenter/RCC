@@ -130,7 +130,7 @@ interface NavBand {
           }
           @if (psp.isAdmin()) {
             <a clrVerticalNavLink routerLink="/argocd" routerLinkActive="active" ariaCurrentWhenActive="page">
-              <os-cicon clrVerticalNavIcon [icon]="iconArgoCd" [size]="20" />Argo CD 관리
+              <img clrVerticalNavIcon class="argocd-product-logo" src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="20" height="20" />Argo CD 관리
             </a>
           }
           <a clrVerticalNavLink routerLink="/studio/directus" routerLinkActive="active">
@@ -189,8 +189,9 @@ interface NavBand {
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
-      /* 1단 OpenClaw 제품 메뉴: 원본 제품 로고. */
-      .openclaw-product-logo { width:20px; height:20px; object-fit:contain; }
+      /* 제품 메뉴는 해당 제품 로고를 원래 비율·색상으로 표시한다. */
+      .openclaw-product-logo, .argocd-product-logo { width:20px; height:20px; object-fit:contain; }
+      .os-nav .argocd-product-logo { flex:0 0 20px;min-width:20px;min-height:20px; }
       /* 관리 그룹: 그룹 머리 아이콘을 다른 1단 링크와 같은 크기·간격으로. */
       .os-agent-nav-section { padding: 0.5rem 0 0.15rem 2.6rem; font-size: 0.62rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--os-ink-subtle, #8d8d8d); }
       .os-agent-nav os-cicon.nav-icon { width: 20px !important; height: 20px !important; margin-right: 13px !important; }
@@ -413,7 +414,6 @@ export class OsShell {
   readonly iconChevLeft = ChevronLeft16;
   readonly iconChevRight = ChevronRight16;
   readonly iconDirectus = Application16;
-  readonly iconArgoCd = MANAGEMENT_CARBON_ICONS['deploy'];
   readonly iconKubernetes = MANAGEMENT_CARBON_ICONS.kubernetes;
   readonly iconLinuxHosts = MANAGEMENT_CARBON_ICONS['bare-metal-server'];
   /** nav 항목 → Carbon 아이콘(접힘 레일 필수). 경로 키워드 매핑, 기본 Grid. */

@@ -68,5 +68,11 @@
     "product": "microsoft-teams",
     "catalog": "https://logos.opl.io.kr/logo/microsoft-teams",
     "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/microsoft-teams.svg"
+  },
+  {
+    "product": "argocd",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/argocd-2.svg",
+    "originUrl": "https://raw.githubusercontent.com/openplatform-labs/logos/main/logos/argocd-2.svg",
+    "sha256": "946ce9ce2e6a2513846c2ec90095fd1938ee079d8aa0f5ac2039db7cb37532bb"
   }
 ]
