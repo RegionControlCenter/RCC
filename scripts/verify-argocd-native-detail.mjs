@@ -438,45 +438,29 @@ try {
   });
   const geometry = [];
   const noScroll = async (fullSize = true) => {
-    await page.waitForFunction(({fullSize}) => {
-      const v=document.querySelector('.graph-viewport'), main=document.querySelector('main.content-area');
-      if(!v || !main || v.clientHeight < 100)return false;
-      const scale=new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.graph-world')).transform).a;
-      return !fullSize || Math.abs(scale-1)<.0001;
+    await page.waitForFunction(({fullSize})=>{
+      const v=document.querySelector('.graph-viewport'), world=document.querySelector('.graph-world');if(!v||!world)return false;
+      const r=v.getBoundingClientRect(),scale=new DOMMatrixReadOnly(getComputedStyle(world).transform).a;
+      return (!fullSize||Math.abs(scale-1)<.0001)&&[...document.querySelectorAll('.graph-node')].every(el=>{const n=el.getBoundingClientRect();return n.left>=r.left&&n.top>=r.top&&n.right<=r.right+1&&n.bottom<=r.bottom+1;});
     },{fullSize});
-    const result=await page.evaluate(() => {
-      const v=document.querySelector('.graph-viewport'), main=document.querySelector('main.content-area');
-      v.scrollTo(200,200);main.scrollTo(200,200);
-      const rect=v.getBoundingClientRect();
-      return {size:{width:innerWidth,height:innerHeight},canvas:{width:rect.width,height:rect.height,bottom:rect.bottom,overflow:getComputedStyle(v).overflow,scrollTop:v.scrollTop,scrollLeft:v.scrollLeft},
-        page:{scrollTop:main.scrollTop,scrollLeft:main.scrollLeft,extraY:main.scrollHeight-main.clientHeight,extraX:main.scrollWidth-main.clientWidth},
-        document:{extraY:document.documentElement.scrollHeight-innerHeight,extraX:document.documentElement.scrollWidth-innerWidth},transform:getComputedStyle(document.querySelector('.graph-world')).transform};
+    const result=await page.evaluate(()=>{
+      const v=document.querySelector('.graph-viewport'),main=document.querySelector('main.content-area');v.scrollTo(200,200);
+      return {size:{width:innerWidth,height:innerHeight},canvas:{...v.getBoundingClientRect().toJSON(),overflow:getComputedStyle(v).overflow,scrollTop:v.scrollTop,scrollLeft:v.scrollLeft,extraY:v.scrollHeight-v.clientHeight,extraX:v.scrollWidth-v.clientWidth},page:{scrollTop:main.scrollTop,scrollLeft:main.scrollLeft,scrollHeight:main.scrollHeight,clientHeight:main.clientHeight},transform:getComputedStyle(document.querySelector('.graph-world')).transform};
     });
-    assert.equal(result.canvas.overflow,'clip');assert.equal(result.canvas.scrollTop,0);assert.equal(result.canvas.scrollLeft,0);
-    assert.ok(result.canvas.bottom<=result.size.height,result);
-    assert.equal(result.page.scrollTop,0);assert.equal(result.page.scrollLeft,0);
-    assert.ok(result.page.extraY<=1,JSON.stringify(result));assert.ok(result.page.extraX<=1,JSON.stringify(result));
-    assert.ok(result.document.extraY<=1,JSON.stringify(result));assert.ok(result.document.extraX<=1,JSON.stringify(result));
-    geometry.push(result);return result;
+    assert.equal(result.canvas.overflow,'visible');assert.equal(result.canvas.scrollTop,0);assert.equal(result.canvas.scrollLeft,0);assert.ok(result.canvas.extraY<=1);assert.ok(result.canvas.extraX<=1);geometry.push(result);return result;
   };
-  await check('Tree opens and resizes at 100 percent without automatic shrink or canvas/page scroll across four viewports',async()=>{
+  await check('canvas height contains every 100-percent node at desktop, short, narrow and mobile viewport sizes',async()=>{
     for(const size of [{width:1600,height:1080},{width:1280,height:800},{width:760,height:900},{width:390,height:844}]){
-      await page.setViewportSize(size);await noScroll();if(size.width===390)await page.getByRole('button',{name:'메뉴 접기/펼치기',exact:true}).click();await noScroll();await page.screenshot({path:root+'/tree-100-percent-'+size.width+'.png'});
+      await page.setViewportSize(size);await noScroll();if(size.width===390)await page.getByRole('button',{name:'메뉴 접기/펼치기',exact:true}).click();await page.screenshot({path:root+'/natural-canvas-'+size.width+'.png'});
     }
     await page.setViewportSize({width:1600,height:1080});await noScroll();
   });
-  await check('Tree manual zoom, wheel, drag and keyboard move only the canvas; Home restores 100 percent',async()=>{
-    const viewport=graph.locator('.graph-viewport'), world=graph.locator('.graph-world');
-    const first=(await noScroll()).transform;
-    await graph.getByRole('button',{name:'자원 트리 확대',exact:true}).click();await page.waitForFunction(t=>getComputedStyle(document.querySelector('.graph-world')).transform!==t,first);await noScroll(false);
-    const before=await world.evaluate(el=>getComputedStyle(el).transform), box=await viewport.boundingBox();
-    await page.mouse.move(box.x+5,box.y+box.height-5);await page.mouse.down();await page.mouse.move(box.x+65,box.y+box.height-35);await page.mouse.up();
-    await page.waitForFunction(t=>getComputedStyle(document.querySelector('.graph-world')).transform!==t,before);await noScroll(false);
-    const moved=await world.evaluate(el=>getComputedStyle(el).transform);await page.mouse.wheel(40,60);
-    await page.waitForFunction(t=>getComputedStyle(document.querySelector('.graph-world')).transform!==t,moved);await noScroll(false);
-    await viewport.focus();const wheeled=await world.evaluate(el=>getComputedStyle(el).transform);await page.keyboard.press('ArrowRight');
-    await page.waitForFunction(t=>getComputedStyle(document.querySelector('.graph-world')).transform!==t,wheeled);await noScroll(false);
-    await page.keyboard.press('Home');await noScroll();
+  await check('normal wheel scrolls only the outer page while the full-height canvas and 100-percent scale remain intact',async()=>{
+    const v=graph.locator('.graph-viewport'),main=page.locator('main.content-area');await v.scrollIntoViewIfNeeded();
+    const before=await main.evaluate(el=>el.scrollTop),box=await v.boundingBox();await page.mouse.move(box.x+100,Math.max(100,box.y+30));await page.mouse.wheel(0,300);
+    await page.waitForFunction(n=>document.querySelector('main.content-area').scrollTop>n,before);await noScroll();
+    await graph.getByRole('button',{name:'자원 트리 확대',exact:true}).click();await page.waitForFunction(()=>document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent.trim()!=='100%');await noScroll(false);
+    await graph.getByRole('button',{name:'자원 트리 원래 크기'}).click();await noScroll();
     fs.writeFileSync(path.join(root,'tree-viewport-geometry.json'),JSON.stringify(geometry,null,2)+'\n');
   });
   await check('graph collapse/expand never auto-shrink and explicit zoom/reset controls operate at real size',async()=>{
@@ -485,24 +469,16 @@ try {
     const percentage=()=>graph.getByRole('button',{name:'자원 트리 원래 크기'}).innerText();const prior=parseFloat(await percentage());
     await graph.getByRole('button',{name:'자원 트리 확대',exact:true}).click();await page.waitForFunction(n=>parseFloat(document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent)>n,prior);assert.ok(parseFloat(await percentage())>prior);
     await graph.getByRole('button',{name:'자원 트리 원래 크기'}).click();await page.waitForFunction(()=>document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent.trim()==='100%');assert.equal(parseFloat(await percentage()),100);
-    await graph.getByRole('button',{name:'트리 시작 위치로 이동'}).click();await page.waitForFunction(()=>parseFloat(document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent)===100);assert.equal(parseFloat(await percentage()),100);
+    await graph.getByRole('button',{name:'자원 트리 원래 크기'}).click();await page.waitForFunction(()=>parseFloat(document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent)===100);assert.equal(parseFloat(await percentage()),100);
   });
   await check('resource name/kind filtering retains observed ancestors and reports empty results honestly',async()=>{
-    await graph.getByRole('button',{name:'자원 검색·필터 열기'}).click();
-    const pod=currentTree.find(n=>n.kind==='Pod');assert.ok(pod);
+        const pod=currentTree.find(n=>n.kind==='Pod');assert.ok(pod);
     await graph.getByRole('searchbox',{name:'상세 자원 검색'}).fill(pod.name);await graph.locator('.context-node').first().waitFor();assert.ok(await graph.locator('.node-card').count()>=2);assert.ok(await graph.locator('.context-node').count()>=1);
     await graph.getByRole('searchbox',{name:'상세 자원 검색'}).fill('not-an-existing-resource');await waitCount(1);assert.equal(await graph.locator('.node-card').count(),1);
     await graph.getByRole('searchbox',{name:'상세 자원 검색'}).fill('');await graph.getByRole('combobox',{name:'상세 자원 종류'}).selectOption('Service');await waitCount(currentTree.filter(n=>n.kind==='Service').length+1);assert.equal(await graph.locator('.node-card').count(),currentTree.filter(n=>n.kind==='Service').length+1);
     await graph.getByRole('combobox',{name:'상세 자원 종류'}).selectOption('');await waitCount(currentTree.length+1);await noScroll();
   });
-  const revealNode=async(locator)=>{
-    const viewport=graph.locator('.graph-viewport'), rect=await viewport.boundingBox(), target=await locator.boundingBox();
-    const uid=await locator.evaluate(el=>el.closest('.graph-node').getAttribute('data-node-uid'));
-    // A real canvas wheel interaction, not DOM scroll or a forced hidden click.
-    await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height-5);
-    await page.mouse.wheel(target.x+target.width/2-rect.x-rect.width/2,target.y+target.height/2-rect.y-(rect.height+58)/2);
-    await page.waitForFunction(uid=>{const node=[...document.querySelectorAll('.graph-node')].find(n=>n.getAttribute('data-node-uid')===uid),v=document.querySelector('.graph-viewport').getBoundingClientRect(),r=node.getBoundingClientRect();return Math.abs(r.x+r.width/2-v.x-v.width/2)<2&&Math.abs(r.y+r.height/2-v.y-(v.height+58)/2)<2;},uid);
-  };
+  const revealNode=async(locator)=>{await locator.scrollIntoViewIfNeeded();assert.equal(await graph.locator('.graph-viewport').evaluate(el=>el.scrollTop),0);};
   const clickNode=async(uid)=>{const locator=graph.locator('[data-node-uid="'+uid+'"] .node-card');await revealNode(locator);await locator.click();};
   const fullLabels=async()=>{
     await page.waitForFunction(()=>[...document.querySelectorAll('.graph-node')].every(el=>{const label=el.querySelector('.node-text'),card=el.querySelector('.node-card');return card.clientHeight>=label.offsetHeight+24 && label.scrollWidth<=label.clientWidth+1;}));
@@ -520,15 +496,13 @@ try {
       fs.writeFileSync(path.join(root,'complete-names-geometry.json'),JSON.stringify({labels,boxes},null,2)+'\n');
     }finally{rs.name=original;await page.reload();await ready();await fullLabels();}
   });
-  await check('expanded canvas adds real viewport area at 100 percent and every full-size node is reachable without scroll',async()=>{
-    const before=await graph.locator('.graph-viewport').boundingBox();await graph.getByRole('button',{name:'캔버스 크게 보기'}).click();
-    await page.waitForFunction(before=>{const r=document.querySelector('.graph-viewport').getBoundingClientRect();return r.width>before.width&&r.height>before.height;},before);await noScroll();
-    const after=await graph.locator('.graph-viewport').boundingBox();assert.ok(after.width>before.width&&after.height>before.height);
-    for(const item of [{uid:'application:'+appName},...currentTree]){
-      const card=graph.locator('[data-node-uid="'+item.uid+'"] .node-card');await revealNode(card);const n=await card.boundingBox(),v=await graph.locator('.graph-viewport').boundingBox();assert.ok(n.x>=v.x-1&&n.x+n.width<=v.x+v.width+1&&n.y>=v.y+58-1&&n.y+n.height<=v.y+v.height+1);await noScroll();
-    }
-    await graph.getByRole('button',{name:'트리 시작 위치로 이동'}).click();await page.screenshot({path:root+'/full-size-expanded-canvas.png'});
-    await graph.getByRole('button',{name:'캔버스 크게 보기'}).click();await page.waitForFunction(before=>{const r=document.querySelector('.graph-viewport').getBoundingClientRect();return Math.abs(r.width-before.width)<1&&Math.abs(r.height-before.height)<1;},before);await noScroll();
+  await check('the real canvas height grows to the last node, follows collapsed topology, and is reached by outer-page scrolling',async()=>{
+    const canvas=graph.locator('.graph-viewport'),full=await canvas.evaluate(el=>el.clientHeight);assert.ok(full>1080,'the canvas itself, not zoom or clipping, must grow beyond the window');
+    await graph.getByRole('button',{name:'하위 자원 접기',exact:true}).click();await page.waitForFunction(h=>document.querySelector('.graph-viewport').clientHeight<h,full);await noScroll();
+    await graph.getByRole('button',{name:'모든 자원 펼치기'}).click();await page.waitForFunction(h=>document.querySelector('.graph-viewport').clientHeight===h,full);await noScroll();
+    const uid=await graph.locator('.graph-node').evaluateAll(nodes=>nodes.reduce((last,el)=>el.offsetTop>last.offsetTop?el:last).getAttribute('data-node-uid'));
+    const last=graph.locator('[data-node-uid="'+uid+'"] .node-card');await last.scrollIntoViewIfNeeded();const box=await last.boundingBox();assert.ok(box.y>=58&&box.y+box.height<=1080);assert.ok(await page.locator('main.content-area').evaluate(el=>el.scrollTop>0));await noScroll();
+    await page.setViewportSize({width:1700,height:2400});await noScroll();await page.screenshot({path:root+'/complete-canvas-100-percent.png'});await page.setViewportSize({width:1600,height:1080});
   });
   const deployment=currentTree.find(n=>n.kind==='Deployment');
   await check('resource node opens a native UID-bound inspector with real protected live and desired manifests',async()=>{
@@ -569,8 +543,8 @@ try {
     await page.locator('input[name="step-up-code"]').fill('111111');await page.locator('os-step-up-modal').getByRole('button',{name:'인증',exact:true}).click();await page.getByText(/동기화 요청을 수락했습니다/).first().waitFor();assert.equal(state.writes.length,1);assert.equal(state.writes[0].path,'/api/platform/argocd/applications/'+appName+'/sync');assert.ok(state.writes[0].headers.key);
   });
   await check('native graphical resource view and closeable inspector remain usable at a narrow viewport',async()=>{
-    await page.goto(origin+detailPath+'?view=tree');await ready();await page.setViewportSize({width:760,height:900});await graph.getByRole('button',{name:'트리 시작 위치로 이동'}).click();
-    const rect=await graph.boundingBox();assert.ok(rect.width>300&&rect.x+rect.width<=760);await page.screenshot({path:root+'/native-tree-narrow.png'});await clickNode(deployment.uid);const drawer=page.getByRole('dialog',{name:'자원 상세 패널'});await drawer.waitFor();assert.ok((await drawer.boundingBox()).width<=760);await drawer.getByRole('button',{name:'자원 상세 닫기'}).click();await page.setViewportSize({width:1600,height:1080});
+    await page.goto(origin+detailPath+'?view=tree');await ready();await page.setViewportSize({width:760,height:900});await graph.getByRole('button',{name:'자원 트리 원래 크기'}).click();
+    const rect=await graph.boundingBox();assert.ok(rect.width>300);await noScroll();await page.screenshot({path:root+'/native-tree-narrow.png'});await clickNode(deployment.uid);const drawer=page.getByRole('dialog',{name:'자원 상세 패널'});await drawer.waitFor();assert.ok((await drawer.boundingBox()).width<=760);await drawer.getByRole('button',{name:'자원 상세 닫기'}).click();await page.setViewportSize({width:1600,height:1080});
   });
   await check('invalid application, foreign namespace and unavailable resource show native errors, not an original fallback',async()=>{
     await page.goto(origin+'/argocd/applications/argocd/not-registered?view=tree');await page.getByRole('alert').filter({hasText:/isolated summary fixture missing/}).first().waitFor();assert.equal(await graph.count(),0);

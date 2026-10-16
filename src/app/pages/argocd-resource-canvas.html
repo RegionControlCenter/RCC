@@ -1,24 +1,20 @@
-<div class="resource-filters" [hidden]="view() === 'tree' && !filtersOpen()">
+<div class="resource-filters">
   <label class="resource-search">자원 검색<input type="search" aria-label="상세 자원 검색" placeholder="이름·종류·네임스페이스" [ngModel]="query()" (ngModelChange)="query.set($event)" /></label>
   <label>종류<select aria-label="상세 자원 종류" [ngModel]="kind()" (ngModelChange)="kind.set($event)"><option value="">전체</option>@for (item of kinds(); track item) { <option [value]="item">{{ item }}</option> }</select></label>
   <label>상태<select aria-label="상세 자원 상태" [ngModel]="health()" (ngModelChange)="health.set($event)"><option value="">전체</option><option value="Healthy">정상</option><option value="Progressing">준비 중</option><option value="Degraded">확인 필요</option><option value="Unknown">확인 안 됨</option></select></label>
   <span class="resource-count">{{ view() === 'tree' ? graph().matches : rows().length }} / {{ nodes().length }}개</span>
 </div>
 @if (view() === 'tree') {
-  @if (expanded()) { <header class="canvas-heading"><strong>{{ application().name }}</strong><button type="button" (click)="toggleExpanded()">상세 화면으로 돌아가기</button></header> }
-  <section class="graph-shell" aria-label="애플리케이션 자원 관계 트리">
+  <section class="graph-shell" [style.width.px]="canvasWidth() + 2" aria-label="애플리케이션 자원 관계 트리">
     <div class="graph-tools" role="group" aria-label="자원 트리 조작">
-      <button type="button" aria-label="자원 검색·필터 열기" [attr.aria-expanded]="filtersOpen()" (click)="filtersOpen.set(!filtersOpen())">검색</button>
-      <button type="button" aria-label="캔버스 크게 보기" [attr.aria-expanded]="expanded()" (click)="toggleExpanded()">{{ expanded() ? '영역 복귀' : '화면 확장' }}</button>
       <button type="button" aria-label="모든 자원 펼치기" title="모두 펼치기" (click)="expandAll()"><os-cicon [icon]="icons['arrows-horizontal']" /></button>
       <button type="button" aria-label="하위 자원 접기" title="하위 자원 접기" (click)="collapseAll()"><os-cicon [icon]="icons['replicate']" /></button>
-      <button type="button" aria-label="트리 시작 위치로 이동" (click)="resetView()">시작 위치</button>
       <button type="button" aria-label="자원 트리 축소" (click)="setZoom(zoom() / 1.2)" [disabled]="zoom() <= .0001">−</button>
       <button type="button" aria-label="자원 트리 확대" (click)="setZoom(zoom() * 1.2)" [disabled]="zoom() >= 1.6">+</button>
       <button type="button" aria-label="자원 트리 원래 크기" (click)="setZoom(1)">{{ (zoom() * 100).toFixed(zoom() < .1 ? 1 : 0) }}%</button>
     </div>
-    <div #viewport class="graph-viewport" tabindex="0" aria-label="자원 관계 캔버스 · 빈 곳 끌기·방향키로 이동, Control+휠로 확대·축소" (wheel)="wheel($event)" (pointerdown)="pointerDown($event)" (pointermove)="pointerMove($event)" (pointerup)="pointerUp($event)" (pointercancel)="pointerUp($event)" (keydown)="keydown($event)">
-        <div class="graph-world" [style.width.px]="graph().width" [style.height.px]="graph().height" [style.transform]="'translate(' + pan().x + 'px,' + pan().y + 'px) scale(' + zoom() + ')'">
+    <div #viewport class="graph-viewport" [style.width.px]="canvasWidth()" [style.height.px]="canvasHeight()" tabindex="0" aria-label="자원 관계 캔버스 · 전체 트리 높이로 확장 · 기본 100%" (wheel)="wheel($event)" (keydown)="keydown($event)">
+        <div class="graph-world" [style.width.px]="graph().width" [style.height.px]="graph().height" [style.transform]="'translate(16px,16px) scale(' + zoom() + ')'">
           <svg class="graph-edges" [attr.width]="graph().width" [attr.height]="graph().height" aria-hidden="true">@for (edge of graph().edges; track edge.from + ':' + edge.to) { <path [attr.d]="edge.path" [class.managed-edge]="edge.managed" /> }</svg>
           @for (item of graph().nodes; track item.node.uid) {
             <div class="graph-node" [class.context-node]="item.context" [class.application-root]="item.root" [style.left.px]="item.x" [style.top.px]="item.y" [style.height.px]="item.height" [attr.data-node-uid]="item.node.uid">
@@ -31,7 +27,7 @@
           }
         </div>
     </div>
-    <p class="graph-legend">연결선은 자원 소유 관계, 점선은 애플리케이션의 관리 범위입니다. 기본 배율 100%. 전체 관계를 담은 캔버스를 빈 곳 끌기·방향키로 이동합니다. 화면 확장으로 영역을 넓힐 수 있습니다.</p>
+    <p class="graph-legend">연결선은 자원 소유 관계, 점선은 애플리케이션의 관리 범위입니다. 기본 배율 100%. 전체 트리 높이만큼 캔버스를 늘려 모든 자원을 표시합니다. 긴 화면은 페이지에서 이동하며 캔버스 내부 스크롤은 없습니다.</p>
   </section>
 } @else {
   <div class="resource-table-scroll"><table class="resource-table"><thead><tr><th>종류</th><th>이름</th><th>네임스페이스</th><th>상태</th><th>Git 비교</th><th>상세</th></tr></thead><tbody>
