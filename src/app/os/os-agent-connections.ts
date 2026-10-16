@@ -9,7 +9,7 @@ import { KstDateTimePipe } from '../core/kst-date-time.pipe';
   selector:'os-agent-connections',imports:[FormsModule,KstDateTimePipe],changeDetection:ChangeDetectionStrategy.Eager,
   template:`
     <section class="connections" aria-labelledby="rcc22-connections-title">
-      <header><h3 id="rcc22-connections-title">22 · Telegram 연결</h3><button type="button" (click)="load()" [disabled]="busy()">새로고침</button></header>
+      <header><h3 id="rcc22-connections-title">폴 (Pol) · Telegram 연결</h3><button type="button" (click)="load()" [disabled]="busy()">새로고침</button></header>
       <p>기존 주피터 대화와 별개인 폴 전용 봇입니다. 내 RCC 계정의 권한과 대화 기록을 사용합니다.</p>
       @if(error()) { <p class="error" role="alert">{{error()}}</p> }
       @if(view();as v) {
@@ -22,7 +22,7 @@ import { KstDateTimePipe } from '../core/kst-date-time.pipe';
           } @else {
             <ol><li>연결 시작을 누른 뒤 Telegram에서 봇의 시작 버튼을 누르세요.</li><li>이 화면으로 돌아와 식별자를 확인한 뒤 연결을 확정하세요.</li></ol>
             <button type="button" (click)="link()" [disabled]="busy()">내 Telegram 연결 시작</button>
-            @if(linkUrl()) {<p><a [href]="linkUrl()" target="_blank" rel="noopener noreferrer">Telegram에서 22 시작하기 ↗</a><small>10분 이내에 사용 · 주소를 공유하지 마세요.</small></p>}
+            @if(linkUrl()) {<p><a [href]="linkUrl()" target="_blank" rel="noopener noreferrer">Telegram에서 폴 시작하기 ↗</a><small>10분 이내에 사용 · 주소를 공유하지 마세요.</small></p>}
             @if(v.pending?.senderId) {
               <div class="confirm"><p>연결을 요청한 Telegram 사용자: <strong>{{v.pending!.senderId}}</strong></p>
               <p>본인의 식별자가 맞을 때만 확정하세요.</p>
