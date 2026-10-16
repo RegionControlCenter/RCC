@@ -13,7 +13,7 @@ files.push('backend/os-shell/evidence.js');
 for (const dir of await readdir(path.join(root, 'backend/agent-skills'), { withFileTypes:true })) {
   if (dir.isDirectory()) files.push(`backend/agent-skills/${dir.name}/SKILL.md`);
 }
-files.push('src/app/pages/argocd-page.ts', 'src/app/core/auth.service.ts', 'nginx/rcc.conf.template', 'src/app/core/console-admin.guard.ts',
+files.push('src/app/pages/argocd-page.html', 'src/app/pages/argocd-page.scss', 'src/app/pages/argocd-resource-canvas.ts', 'src/app/pages/argocd-resource-canvas.html', 'src/app/pages/argocd-resource-canvas.scss', 'src/app/pages/argocd-resource-graph.ts', 'integration/argocd-original/runtime.ts', 'src/app/pages/argocd-page.ts', 'src/app/core/auth.service.ts', 'nginx/rcc.conf.template', 'src/app/core/console-admin.guard.ts',
   'src/app/os/os-shell.ts', 'src/app/core/search.service.ts');
 for (const dir of ['backend/opensphere-console-backend', 'src/app/pages/openclaw', 'backend/os-shell/domains', 'backend/network-reconciler']) {
   for (const file of await readdir(path.join(root, dir))) if (/\.(?:js|ts|json)$/.test(file) && !file.includes('.test.') && file !== 'r2d2-build.json') files.push(`${dir}/${file}`);

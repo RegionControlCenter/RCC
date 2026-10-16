@@ -30,6 +30,6 @@ export function argoLegacyDestination(pathname: string, search: string): string 
   }
   const suffix = value.slice(OLD.length);
   return /^\/(applications|applicationsets|settings|user-info|help)(\/|\?|$)/.test(suffix)
-    ? UI + suffix
+    ? UI + '/original' + suffix
     : null;
 }

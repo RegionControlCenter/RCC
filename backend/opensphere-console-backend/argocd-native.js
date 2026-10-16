@@ -256,7 +256,7 @@ function createArgoNativeApi({ verifyReader, argoRequest, k8sRequest, restReques
       if (!['GET', 'POST'].includes(req.method) || mutation && !['refresh', 'sync'].includes(section)) { send(405, { error: '지원하지 않는 관리 동작입니다.' }, { allow: 'GET, POST' }); return true; }
       const actor = await verifyReader(req, { requireAal2: false });
       if (mutation && (req.headers.origin !== origin || req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) fail(403, 'RCC 관리 화면에서 다시 실행하십시오.');
-      exactQuery(url, section === 'logs' ? ['pod', 'namespace', 'container', 'previous'] : []);
+      exactQuery(url, section === 'logs' ? ['pod', 'namespace', 'container', 'previous'] : section === 'resource' ? ['uid'] : []);
       let data;
       if (!name && req.method === 'GET') {
         const all = await Promise.allSettled(Object.keys(REGISTRY).map(async name => projectApp(name, await app(name))));
@@ -268,6 +268,20 @@ function createArgoNativeApi({ verifyReader, argoRequest, k8sRequest, restReques
         data = { checkedAt: new Date().toISOString(), application: projectApp(name, object), tree: projectTree(tree, name) };
       } else if (section === 'resources' && req.method === 'GET') {
         await app(name); data = projectManaged(await argoRequest(appPath(name) + '/managed-resources'), name);
+      } else if (section === 'resource' && req.method === 'GET') {
+        await app(name);
+        const uid = url.searchParams.get('uid');
+        if (!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,127}$/.test(uid || '')) fail(400, '조회할 자원 식별자를 확인하십시오.');
+        const tree = projectTree(await argoRequest(appPath(name) + '/resource-tree'), name);
+        const node = tree.nodes.find(n => n.uid === uid);
+        if (!node) fail(404, '이 애플리케이션에 속한 자원이 아닙니다.');
+        const query = new URLSearchParams({ appNamespace: 'argocd', namespace: node.namespace, resourceName: node.name, group: node.group, version: node.version, kind: node.kind });
+        const response = await argoRequest(appPath(name) + '/resource?' + query);
+        let manifest;
+        try { manifest = JSON.parse(response.manifest); } catch { fail(502, '실행 자원 선언을 해석하지 못했습니다.'); }
+        if (manifest?.kind !== node.kind || manifest.metadata?.name !== node.name || manifest.metadata?.namespace !== node.namespace || manifest.metadata?.uid !== uid) fail(409, '조회 중 자원이 변경됐습니다. 최신 자원 관계를 다시 조회하십시오.');
+        data = { node, manifest: sanitizeManifest(manifest), checkedAt: new Date().toISOString() };
+        await audit(actor, { action: 'argocd-resource-read', target: name, resourceUid: uid, kind: node.kind, namespace: node.namespace });
       } else if (section === 'events' && req.method === 'GET') {
         await app(name); const events = await argoRequest(appPath(name) + '/events');
         data = { items: (events.items || []).slice(-100).reverse().map(e => ({ type: safeText(e.type, 30), reason: safeText(e.reason, 80), message: safeText(e.message, 1000),

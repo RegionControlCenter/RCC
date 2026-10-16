@@ -1,6 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, OnDestroy, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, HostListener, OnDestroy, signal, untracked } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { combineLatest } from 'rxjs';
+import { ArgoResourceCanvas, ResourceView } from './argocd-resource-canvas';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { HttpService } from '../core/http.service';
@@ -17,7 +19,7 @@ import { ARGO_TABS, ArgoApplication, ArgoDetail, ArgoEvent, ArgoManaged, ArgoNod
 const API = '/api/platform/argocd/applications';
 @Component({
   selector: 'os-argocd-page',
-  imports: [CommonModule, FormsModule, RouterLink, ClarityModule, CarbonIcon],
+  imports: [CommonModule, FormsModule, RouterLink, ClarityModule, CarbonIcon, ArgoResourceCanvas],
   templateUrl: './argocd-page.html', styleUrl: './argocd-page.scss', changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ArgoCdPage implements OnDestroy {
@@ -27,11 +29,14 @@ export class ArgoCdPage implements OnDestroy {
   private readonly stepUp = inject(AuthStepUpService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  readonly detailPage = this.route.snapshot.data['argoMode'] === 'detail';
+  readonly listPage = this.route.snapshot.data['argoMode'] === 'list';
+  readonly resourceView = signal<ResourceView>(['tree','list','pods'].includes(this.route.snapshot.queryParamMap.get('view') || '') ? this.route.snapshot.queryParamMap.get('view') as ResourceView : 'tree');
   readonly icons = MANAGEMENT_CARBON_ICONS;
   readonly applications = signal<ArgoApplication[]>([]);
   readonly checkedAt = signal(''); readonly busy = signal(false); readonly error = signal('');
-  readonly selected = signal(this.route.snapshot.queryParamMap.get('app') || '');
-  readonly tab = signal<ArgoTab>(ARGO_TABS.includes(this.route.snapshot.queryParamMap.get('tab') as ArgoTab) ? this.route.snapshot.queryParamMap.get('tab') as ArgoTab : 'overview');
+  readonly selected = signal(this.detailPage ? this.route.snapshot.paramMap.get('name') || '' : this.route.snapshot.queryParamMap.get('app') || '');
+  readonly tab = signal<ArgoTab>(ARGO_TABS.includes(this.route.snapshot.queryParamMap.get('tab') as ArgoTab) ? this.route.snapshot.queryParamMap.get('tab') as ArgoTab : this.detailPage ? 'resources' : 'overview');
   readonly search = signal(''); readonly project = signal(''); readonly stateFilter = signal('');
   readonly projects = computed(() => [...new Set(this.applications().map(a => a.project).filter(Boolean))] as string[]);
   readonly filtered = computed(() => filterApplications(this.applications(), this.search(), this.project(), this.stateFilter()));
@@ -65,16 +70,28 @@ export class ArgoCdPage implements OnDestroy {
   private syncKey = ''; private syncTarget: { name: string; uid: string; generation: number; subject: string } | null = null;
   private syncInput: object | null = null;
   private readonly timer = setInterval(() => { if (!document.hidden && !this.syncOpen()) void this.refresh(); }, 30000);
-  private readonly querySubscription = this.route.queryParamMap.subscribe(params => {
-    const name = params.get('app') || '', tab = params.get('tab') as ArgoTab;
+  readonly nodeBusy = signal(false); readonly nodeError = signal(''); readonly nodeLive = signal<unknown>(null);
+  readonly nodeTab = signal<'summary'|'live'|'desired'|'diff'>('summary');
+  private nodeController: AbortController | null = null; private nodeEpoch = 0;
+  private nodeFocus: HTMLElement | null = null;
+  private readonly querySubscription = combineLatest([this.route.paramMap, this.route.queryParamMap]).subscribe(([path,params]) => {
+    const name = this.detailPage ? path.get('name') || '' : params.get('app') || '';
+    const rawTab = params.get('tab') as ArgoTab;
+    const tab = ARGO_TABS.includes(rawTab) ? rawTab : this.detailPage ? 'resources' : 'overview';
+    const view = params.get('view');
+    this.resourceView.set(['tree','list','pods'].includes(view || '') ? view as ResourceView : 'tree');
     if (name !== this.selected()) { this.closeSync(); this.selected.set(name); this.resetDetail(); if (name) void this.loadDetail(); }
-    if (ARGO_TABS.includes(tab) && this.tab() !== tab) { this.tab.set(tab); void this.loadSection(); }
+    if (this.tab() !== tab) { this.tab.set(tab); if (this.detail()) void this.loadSection(); }
+    this.synchronizeNode();
   });
   constructor() {
     effect(() => {
-      const subject = this.auth.subject(), admin = this.perspective.isAdmin(); this.auth.tokenExp();
+      const subject = this.auth.subject(), admin = this.perspective.isAdmin(), tokenValid = this.auth.hasValidToken(), authorizationReady = this.auth.authorizationReady(); this.auth.tokenExp();
       untracked(() => {
-        const valid = !!subject && admin && this.auth.hasValidToken();
+        // Additional authentication briefly reloads authorization for the same
+        // valid subject. Do not confuse that pending read with actual revocation.
+        if (this.identity === subject && tokenValid && !authorizationReady) return;
+        const valid = !!subject && admin && tokenValid;
         if (this.identity !== subject || this.wasAdmin !== admin || !valid) {
           this.epoch++; this.controller?.abort(); this.applications.set([]); this.checkedAt.set(''); this.error.set(''); this.busy.set(false); this.resetDetail(); this.closeSync();
           this.identity = subject; this.wasAdmin = admin;
@@ -98,7 +115,7 @@ export class ArgoCdPage implements OnDestroy {
       const value = await this.request<{ applications: ArgoApplication[]; checkedAt: string }>('', { signal: controller.signal });
       if (!current()) return;
       this.applications.set(value.applications); this.checkedAt.set(value.checkedAt); this.error.set('');
-      if (!this.selected()) { const first = value.applications[0]; if (first) { this.selected.set(first.name); this.saveQuery(); } }
+      if (!this.detailPage && !this.listPage && !this.selected()) { const first = value.applications[0]; if (first) { this.selected.set(first.name); this.saveQuery(); } }
       if (this.selected()) await this.loadDetail();
     } catch (error) { if (current()) this.error.set(this.message(error)); }
     finally { if (current()) this.busy.set(false); }
@@ -107,22 +124,24 @@ export class ArgoCdPage implements OnDestroy {
     if (app.name === this.selected()) return;
     this.closeSync(); this.selected.set(app.name); this.resetDetail(); this.saveQuery(); void this.loadDetail();
   }
-  selectTab(tab: ArgoTab): void { if (this.tab() === tab) return; this.tab.set(tab); this.saveQuery(); void this.loadSection(); }
+  selectTab(tab: ArgoTab): void { if (this.detailPage) { void this.router.navigate([], { relativeTo: this.route, queryParams: {tab:tab === 'resources' ? null : tab,node:null},queryParamsHandling:'merge'}); return; } if (this.tab() === tab) return; this.tab.set(tab); this.saveQuery(); void this.loadSection(); }
   private saveQuery(): void { void this.router.navigate([], { relativeTo: this.route, queryParams: { app: this.selected() || null, tab: this.tab(), auto: null, nativeReturn: null, view: null }, queryParamsHandling: 'merge', replaceUrl: true }); }
   private resetDetail(): void {
+    this.nodeController?.abort(); this.nodeEpoch++; this.nodeLive.set(null); this.nodeError.set(''); this.nodeBusy.set(false);
     this.detailEpoch++; this.sectionEpoch++; this.detailController?.abort(); this.sectionController?.abort(); this.detail.set(null); this.managed.set([]);
     this.events.set([]); this.operations.set([]); this.logs.set([]); this.proof.set(null); this.selectedResource.set(''); this.selectedNode.set(null);
     this.pod.set(''); this.container.set(''); this.logsLoaded.set(false); this.detailError.set(''); this.sectionError.set(''); this.sectionBusy.set(false); this.detailBusy.set(false); this.resourceSearch.set(''); this.syncResult.set('');
   }
   async loadDetail(): Promise<void> {
     const name = this.selected(); if (!name || this.disposed) return;
+    if(this.detailPage && this.route.snapshot.paramMap.get('appnamespace') && this.route.snapshot.paramMap.get('appnamespace') !== 'argocd') { this.detailError.set('이 애플리케이션 네임스페이스는 관리 대상으로 등록되지 않았습니다.'); return; }
     const epoch = ++this.detailEpoch, subject = this.auth.subject(); this.detailController?.abort(); const controller = new AbortController(); this.detailController = controller;
     const current = () => !this.disposed && epoch === this.detailEpoch && this.selected() === name && this.auth.subject() === subject;
     this.detailBusy.set(true);
     try {
       const value = await this.request<ArgoDetail>('/' + encodeURIComponent(name), { signal: controller.signal });
       if (!current()) return;
-      this.detail.set(value); this.detailError.set('');
+      this.detail.set(value); this.detailError.set(''); this.synchronizeNode();
       if (!this.pods().some(p => p.name === this.pod())) { this.pod.set(this.pods()[0]?.name || ''); this.logs.set([]); this.logsLoaded.set(false); }
       if (this.tab() !== 'logs') await this.loadSection();
     } catch (error) { if (current()) this.detailError.set(this.message(error)); }
@@ -153,7 +172,45 @@ export class ArgoCdPage implements OnDestroy {
     } catch (error) { if (current()) this.sectionError.set(this.message(error)); }
     finally { if (current()) this.sectionBusy.set(false); }
   }
-  inspectNode(node: ArgoNode): void { this.selectedNode.set(node); }
+  inspectNode(node: ArgoNode): void {
+    if (!this.detailPage) { this.selectedNode.set(node); return; }
+    this.nodeFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    void this.router.navigate([], {relativeTo:this.route,queryParams:{node:node.uid},queryParamsHandling:'merge'});
+  }
+  private synchronizeNode(): void {
+    if (!this.detailPage || !this.detail()) return;
+    const uid = this.route.snapshot.queryParamMap.get('node');
+    if (!uid) { this.nodeController?.abort();this.nodeEpoch++;this.selectedNode.set(null);this.nodeBusy.set(false);this.nodeError.set('');this.nodeLive.set(null);return; }
+    const app=this.detail()!.application;
+    const node = uid === 'application:' + app.name ? {uid,group:'argoproj.io',kind:'Application',name:app.name,namespace:'argocd',health:app.health || 'Unknown',parents:[],createdAt:null,message:'',info:[]} as ArgoNode : this.detail()!.tree.nodes.find(n => n.uid === uid);
+    if (!node) { this.nodeController?.abort();this.nodeEpoch++;this.selectedNode.set(null);this.nodeBusy.set(false);this.nodeError.set('선택한 자원이 최신 조회 결과에 없습니다.');return; }
+    if(this.selectedNode()?.uid === node.uid) { this.selectedNode.set(node);return; }
+    this.selectedNode.set(node);this.nodeTab.set('summary');this.nodeLive.set(null);this.nodeError.set('');
+    if(node.kind === 'Application') {this.nodeLive.set(app);return;}
+    void this.loadNode(node);
+  }
+  private async loadNode(node: ArgoNode): Promise<void> {
+    this.nodeController?.abort();const controller=new AbortController();this.nodeController=controller;
+    const epoch=++this.nodeEpoch, name=this.selected(),subject=this.auth.subject();
+    const current=()=>!this.disposed && this.nodeEpoch===epoch && this.selected()===name && this.selectedNode()?.uid===node.uid && this.auth.subject()===subject;
+    this.nodeBusy.set(true);this.managed.set([]);
+    const results=await Promise.allSettled([
+      this.request<{manifest:unknown}>('/'+encodeURIComponent(name)+'/resource?uid='+encodeURIComponent(node.uid),{signal:controller.signal}),
+      this.request<{items:ArgoManaged[]}>('/'+encodeURIComponent(name)+'/resources',{signal:controller.signal})
+    ]);
+    if(!current())return;
+    if(results[0].status==='fulfilled')this.nodeLive.set(results[0].value.manifest);else this.nodeError.set(this.message(results[0].reason));
+    if(results[1].status==='fulfilled'){this.managed.set(results[1].value.items);this.selectedResource.set(resourceKey(node));}
+    else this.nodeError.set([this.nodeError(),'Git 선언: '+this.message(results[1].reason)].filter(Boolean).join(' '));
+    this.nodeBusy.set(false);
+  }
+  readonly nodeManaged = computed(()=>{const node=this.selectedNode();return node ? this.managed().find(r=>resourceKey(r)===resourceKey(node)) : undefined;});
+  refreshNode(): void { const node=this.selectedNode();if(node && node.kind !== 'Application')void this.loadNode(node); }
+  closeNode(): void { void this.router.navigate([], {relativeTo:this.route,queryParams:{node:null},queryParamsHandling:'merge'});requestAnimationFrame(()=>this.nodeFocus?.isConnected && this.nodeFocus.focus()); }
+  @HostListener('document:keydown.escape') escapeNode() { if(this.detailPage && this.selectedNode() && !this.syncOpen())this.closeNode(); }
+  setView(view: ResourceView): void { void this.router.navigate([], {relativeTo:this.route,queryParams:{view,tab:null},queryParamsHandling:'merge'}); }
+  changeApplication(name: string): void { void this.router.navigate(['/argocd/applications','argocd',name],{queryParams:{view:this.resourceView()}}); }
+
   openNodeLogs(node: ArgoNode): void { this.pod.set(node.name); this.logs.set([]); this.logsLoaded.set(false); this.selectTab('logs'); }
   async compare(hard: boolean): Promise<void> {
     const name = this.selected(), epoch = this.epoch; if (!name || this.comparing()) return;
@@ -194,5 +251,5 @@ export class ArgoCdPage implements OnDestroy {
   json(value: unknown): string { return value === undefined ? '—' : JSON.stringify(value, null, 2); }
   short(value: string | null | undefined): string { return value ? value.slice(0, 12) : '—'; }
   private message(error: unknown): string { return error instanceof Error ? error.message : '현재 정보를 읽지 못했습니다. 다시 조회하십시오.'; }
-  ngOnDestroy(): void { this.disposed = true; this.epoch++; this.detailEpoch++; this.sectionEpoch++; this.controller?.abort(); this.detailController?.abort(); this.sectionController?.abort(); this.stepUp.cancel(this); clearInterval(this.timer); this.querySubscription.unsubscribe(); }
+  ngOnDestroy(): void { this.disposed = true; this.epoch++; this.detailEpoch++; this.sectionEpoch++; this.controller?.abort(); this.detailController?.abort(); this.sectionController?.abort(); this.nodeController?.abort();this.nodeEpoch++;this.stepUp.cancel(this); clearInterval(this.timer); this.querySubscription.unsubscribe(); }
 }

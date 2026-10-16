@@ -80,11 +80,18 @@ export const routes: Routes = [
     path: 'argocd',
     canActivate: [authenticatedGuard, consoleAdminGuard],
     children: [
+      { path: 'applications', loadComponent: () => import('./pages/argocd-page').then(module => module.ArgoCdPage), data: {argoMode:'list'} },
+      { path: 'applications/:appnamespace/:name', loadComponent: () => import('./pages/argocd-page').then(module => module.ArgoCdPage), data: {argoMode:'detail'} },
+      { path: 'applications/:name', loadComponent: () => import('./pages/argocd-page').then(module => module.ArgoCdPage), data: {argoMode:'detail'} },
+      { path: 'original', children: [
+        {path:'',redirectTo:'applications',pathMatch:'full'},
+        {path:'**',loadComponent: () => import('./pages/argocd-original-page').then(module => module.ArgoCdOriginalPage)}
+      ] },
       {
         path: '', pathMatch: 'full', canActivate: [argoDefaultGuard],
         loadComponent: () => import('./pages/argocd-page').then(module => module.ArgoCdPage),
       },
-      { path: '**', loadComponent: () => import('./pages/argocd-original-page').then(module => module.ArgoCdOriginalPage) },
+      { path: '**', redirectTo: ({url,queryParams,fragment}) => inject(Router).createUrlTree(['/argocd/original', ...url.map(segment => segment.path)],{queryParams,fragment:fragment || undefined}) },
     ],
   },
   {

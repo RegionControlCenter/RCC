@@ -101,6 +101,29 @@ test('managed manifests distinguish unavailable sides and do not turn hidden sec
   const result = projectManaged({ items: [{ kind: 'Secret', namespace: 'polyon-rcc' }, { kind: 'Deployment', name: 'web', namespace: 'other' }, { kind: 'Service', name: 'web', namespace: 'polyon-rcc', liveState: 'null', targetState: '{"kind":"Service"}' }] }, 'rcc-cc1-web');
   assert.equal(result.items.length, 1); assert.equal(result.items[0].live, null); assert.equal(result.items[0].changes.length, 1);
 });
+test('resource inspection binds UID to the current application tree and protects live values', async () => {
+  const f=fixture({argoRequest:async path=>{
+    if(path.includes('/resource-tree'))return {nodes:[{uid:'pod-uid',kind:'Pod',name:'web-pod',namespace:'polyon-rcc',version:'v1'}]};
+    if(path.includes('/resource?')) {const p=new URL(path,'https://fixture.invalid').searchParams;assert.equal(p.get('resourceName'),'web-pod');assert.equal(p.get('appNamespace'),'argocd');assert.equal(p.get('namespace'),'polyon-rcc');return {manifest:JSON.stringify({kind:'Pod',metadata:{uid:'pod-uid',name:'web-pod',namespace:'polyon-rcc'},spec:{containers:[{env:[{name:'KEY',value:'must-not-export'}]}]}})};}
+    return application();
+  }});
+  const r=await request(f.api,'/rcc-cc1-web/resource?uid=pod-uid');assert.equal(r.code,200);assert.ok(!JSON.stringify(r.body).includes('must-not-export'));assert.equal(f.audits[0].action,'argocd-resource-read');
+});
+test('foreign, removed and secret UIDs never dispatch a live-resource request', async () => {
+  for(const uid of ['foreign','removed','secret-uid']){
+    let reads=0;const f=fixture({argoRequest:async path=>{if(path.includes('/resource-tree'))return {nodes:[{uid:'secret-uid',kind:'Secret',name:'private',namespace:'polyon-rcc'},{uid:'foreign',kind:'Pod',name:'other',namespace:'elsewhere'}]};if(path.includes('/resource?'))reads++;return application();}});
+    assert.equal((await request(f.api,'/rcc-cc1-web/resource?uid='+uid)).code,404);assert.equal(reads,0);
+  }
+});
+test('resource inspection rejects path/query injection and never accepts caller-supplied selectors',async()=>{
+  const f=fixture();for(const q of ['uid=..%2Fsecret','uid=pod-uid&kind=Secret','uid=pod-uid&namespace=other','uid=pod-uid&uid=other',''])assert.equal((await request(f.api,'/rcc-cc1-web/resource?'+q)).code,400);
+});
+test('a recreated or mismatched resource is a conflict rather than an old UID lookup success',async()=>{
+  for(const change of [{uid:'replacement'},{name:'different'},{namespace:'elsewhere'}]){
+    const f=fixture({argoRequest:async path=>path.includes('/resource-tree')?{nodes:[{uid:'pod-uid',kind:'Pod',name:'web-pod',namespace:'polyon-rcc'}]}:path.includes('/resource?')?{manifest:JSON.stringify({kind:'Pod',metadata:{uid:'pod-uid',name:'web-pod',namespace:'polyon-rcc',...change}})}:application()});
+    assert.equal((await request(f.api,'/rcc-cc1-web/resource?uid=pod-uid')).code,409);
+  }
+});
 test('official normalized live/predicted states prevent server defaults from becoming false drift', () => {
   const live = {kind:'Service',spec:{clusterIP:'10.0.0.1',ports:[{port:80}]}}, desired = {kind:'Service',spec:{ports:[{port:80}]}};
   const same = JSON.stringify(live);

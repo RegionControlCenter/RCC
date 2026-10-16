@@ -1,0 +1,555 @@
+#!/usr/bin/env node
+// Empty browser context and loopback responses only; never authenticates to production.
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { parseArgs } from 'node:util';
+const { values } = parseArgs({
+  options: {
+    dist: { type: 'string' },
+    tools: { type: 'string' },
+    snapshot: { type: 'string' },
+    out: { type: 'string' },
+    browser: { type: 'string' },
+  },
+});
+for (const key of ['dist', 'tools', 'snapshot', 'out'])
+  if (!values[key]) throw Error('Missing --' + key);
+const root = path.resolve(values.out),
+  dist = path.resolve(values.dist);
+fs.mkdirSync(root, { recursive: true });
+const assets = path.join(dist, 'argocd-assets/v3.5.5');
+const { chromium } = createRequire(path.join(path.resolve(values.tools), 'package.json'))(
+  'playwright',
+);
+const { actualRead, apps, projects, projected } = JSON.parse(
+  fs.readFileSync(values.snapshot, 'utf8'),
+);
+const resourceManifests = JSON.parse(fs.readFileSync(values.snapshot, 'utf8')).resourceManifests || {};
+const manifest = JSON.parse(fs.readFileSync(path.join(assets, 'manifest.json'), 'utf8'));
+const traces = [],
+  streams = new Set();
+const state = {
+  blockedExistingStyles: [],
+  consoleCalls: 0,
+  manageCalls: 0,
+  preparations: 0,
+  writes: [],
+  admin: true,
+  denyRead: false,
+  errors: [],
+};
+const exp = Math.floor(Date.now() / 1000) + 3600,
+  subject = '00000000-0000-4000-8000-000000000001';
+const token = (aal) =>
+  Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url') +
+  '.' +
+  Buffer.from(JSON.stringify({ sub: subject, exp, aal })).toString('base64url') +
+  '.isolated-fixture-only';
+const user = {
+  id: subject,
+  email: 'fixture@example.invalid',
+  factors: [{ id: 'fixture-totp', factor_type: 'totp', status: 'verified' }],
+};
+const read = (req) =>
+  new Promise((resolve) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks) || '{}'));
+      } catch {
+        resolve({});
+      }
+    });
+  });
+
+const server = http.createServer((req, res) => {
+  res.setHeader(
+    'content-security-policy',
+    "default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+  );
+  const url = new URL(req.url, 'http://127.0.0.1');
+  const p = url.pathname;
+  const send = (body, status = 200) => {
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+  if (p.startsWith('/argocd-assets/v3.5.5/')) {
+    const file = path.resolve(assets, p.slice('/argocd-assets/v3.5.5/'.length));
+    if (!file.startsWith(assets + path.sep) || !fs.existsSync(file))
+      return send({ error: 'fixture missing asset' }, 404);
+    const types = {
+      '.js': 'text/javascript',
+      '.css': 'text/css',
+      '.json': 'application/json',
+      '.woff': 'font/woff',
+      '.woff2': 'font/woff2',
+      '.ttf': 'font/ttf',
+      '.svg': 'image/svg+xml',
+      '.png': 'image/png',
+    };
+    res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' });
+    return fs.createReadStream(file).pipe(res);
+  }
+  if (p === '/extensions.js') {
+    res.writeHead(200, { 'content-type': 'text/javascript' });
+    return res.end('/* isolated fixture: no registered extensions */');
+  }
+  if (p === '/api/identity/session')
+    return send({
+      subject,
+      groups: state.admin ? ['console-admins'] : [],
+      permissions: state.admin ? ['console.git.change'] : [],
+    });
+  if (req.method === 'GET' && p === '/api/platform/argocd/applications')
+    return send({ checkedAt: new Date().toISOString(), applications: projected.applications });
+  const summary = p.match(/^\/api\/platform\/argocd\/applications\/([^/]+)(?:\/(resources|events|logs|operations|delivery|resource))?$/);
+  if (req.method === 'GET' && summary) {
+    if (state.denyRead) return send({error:'조회 권한이 없습니다.'},403);
+    const section=summary[2],name=summary[1];
+    const value = section === 'resource' ? {manifest:resourceManifests[name]?.[url.searchParams.get('uid')]} : section === 'operations' ? {items:[]} : section === 'delivery' ? {revision:'f'.repeat(40),candidate:'f'.repeat(40),pullNumber:33,signed:true,candidateSigned:true,conformance:true,protectedMerge:true,requiredApprovals:1,mergedAt:new Date().toISOString()} : section ? projected[section]?.[name] || {items:[]} : projected.details[name];
+    return value ? send(value) : send({ error: 'isolated summary fixture missing' }, 404);
+  }
+  if (p === '/api/platform/argocd/console-session') {
+    state.consoleCalls++;
+    read(req).then((input) => {
+      if (input.mode === 'manage') {
+        state.manageCalls++;
+        let claims;
+        try {
+          claims = JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url'));
+        } catch {}
+        if (claims?.aal !== 'aal2')
+          return send({ error: '추가 인증이 필요합니다.', reason: 'mfa-required' }, 403);
+      }
+      return send(
+        state.denyRead
+          ? { error: '로그인이 필요합니다.' }
+          : { expiresAt: new Date(Date.now() + 900000).toISOString(), mode: input.mode },
+        state.denyRead ? 401 : 201,
+      );
+    });
+    return;
+  }
+  if (p === '/api/platform/argocd/console-intents') {
+    state.preparations++;
+    read(req).then((input) => {
+      state.lastPrepared = input;
+      return send(
+        {
+          intent: 'isolated-fixture-intent',
+          review: {
+            project: 'rcc-platform',
+            destination: 'rcc-gitops-pilot',
+            uid: apps.items.find((a) => a.metadata.name === 'rcc-cc1-pilot').metadata.uid,
+            revision: 'f'.repeat(40),
+          },
+        },
+        201,
+      );
+    });
+    return;
+  }
+  if (p === '/auth/v1/user') return send(user);
+  if (p.endsWith('/challenge')) return send({ id: 'fixture-challenge' });
+  if (p.endsWith('/verify'))
+    return send({
+      access_token: token('aal2'),
+      refresh_token: 'fixture-only',
+      expires_at: exp,
+      user,
+    });
+  if (p.startsWith('/api/')) {
+    const a = p.startsWith('/api/platform/argocd/console/')
+      ? p.slice('/api/platform/argocd/console'.length)
+      : p;
+    traces.push({ method: req.method, path: a, query: url.search });
+    if (req.method !== 'GET') {
+      if (a.startsWith('/api/platform/argocd/applications/') && a.endsWith('/sync')) {
+        let claims;try {claims=JSON.parse(Buffer.from(req.headers.authorization.split('.')[1],'base64url'));}catch{}
+        if(claims?.aal !== 'aal2')return send({error:'추가 인증이 필요합니다.',reason:'mfa-required'},403);
+      }
+      read(req).then((body) => {
+        state.writes.push({
+          method: req.method,
+          path: a,
+          body,
+          headers: {
+            reason: req.headers['x-rcc-argo-reason'],
+            intent: req.headers['x-rcc-argo-intent'],
+            key: req.headers['x-os-idempotency-key'],
+          },
+        });
+        send({ accepted: true, operationId: 'fixture-only' });
+      });
+      return;
+    }
+    if (a === '/api/version')
+      return send({
+        Version: 'v3.5.5',
+        BuildDate: '2026-10-16T00:00:00Z',
+        GitCommit: 'isolated-source-copy',
+        GoVersion: 'go1.26',
+        Compiler: 'gc',
+        Platform: 'linux/arm64',
+        HelmVersion: 'fixture',
+        KustomizeVersion: 'fixture',
+      });
+    if (a === '/api/v1/settings')
+      return send({
+        url: 'http://127.0.0.1',
+        appLabelKey: 'app.kubernetes.io/instance',
+        resourceOverrides: {},
+        uiBannerContent: '',
+        uiBannerPosition: 'top',
+        uiBannerPermanent: false,
+        help: { chatText: '', chatUrl: '' },
+        resourceHealth: {},
+        kustomizeOptions: {},
+        repos: [],
+      });
+    if (a === '/api/v1/session/userinfo')
+      return send({
+        loggedIn: true,
+        username: 'isolated-visual-fixture',
+        iss: 'fixture-only',
+        groups: [],
+      });
+    if (a === '/api/v1/applications') return send(apps);
+    if (a === '/api/v1/applicationsets') return send(actualRead[a].body);
+    if (a === '/api/v1/projects') return send(projects);
+    if (a === '/api/v1/clusters')
+      return send({
+        items: [
+          {
+            server: 'https://kubernetes.default.svc',
+            name: 'in-cluster',
+            info: {
+              connectionState: { status: 'Successful' },
+              serverVersion: '1.36',
+              applicationsCount: 4,
+            },
+            config: {},
+          },
+        ],
+      });
+    if (a === '/api/v1/repositories')
+      return send({
+        items: [
+          {
+            repo: apps.items[0].spec.source.repoURL,
+            type: 'git',
+            name: 'rcc-gitops',
+            connectionState: { status: 'Successful' },
+          },
+        ],
+      });
+    if (a === '/api/v1/repocreds') return send({ items: [] });
+    if (a === '/api/v1/account')
+      return send({ items: [{ name: 'rcc-console', enabled: true, capabilities: ['apiKey'] }] });
+    if (a.startsWith('/api/v1/account/can-i/')) return send({ value: 'no' });
+    if (a === '/api/v1/certificates' || a === '/api/v1/gpgkeys') return send({ items: [] });
+    if (a === '/api/v1/extensions') return send({ items: [] });
+    const treeStream = a.match(/^\/api\/v1\/stream\/applications\/([^/]+)\/resource-tree$/);
+    if (a === '/api/v1/stream/applications' || a === '/api/v1/stream/applicationsets' || treeStream) {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+      });
+      res.flushHeaders();
+      streams.add(res);
+      res.on('close', () => streams.delete(res));
+      if (a.endsWith('/applications'))
+        for (const application of apps.items)
+          res.write('data: ' + JSON.stringify({ type: 'MODIFIED', application }) + '\n\n');
+      else if (treeStream) {
+        const nodes = projected.details[treeStream[1]]?.tree?.nodes || [];
+        res.write('data: ' + JSON.stringify({nodes: nodes.map(n => ({...n, parentRefs: n.parents.map(uid => ({uid})), health: {status: n.health, message: n.message}}))}) + '\n\n');
+      } else res.write(': fixture heartbeat\n\n');
+      return;
+    }
+    const match = a.match(/^\/api\/v1\/applications\/([^/]+)(?:\/(.*))?$/);
+    if (match) {
+      const app = apps.items.find((x) => x.metadata.name === match[1]);
+      if (!app) return send({ code: 5, message: 'fixture missing application' }, 404);
+      const suffix = match[2];
+      if (!suffix) return send(app);
+      const dto = projected.details[app.metadata.name];
+      if (suffix === 'resource-tree')
+        return send({
+          nodes: (dto?.tree?.nodes || []).map((n) => ({
+            ...n,
+            parentRefs: n.parents.map((uid) => ({ uid })),
+            health: { status: n.health, message: n.message },
+          })),
+        });
+      if (suffix === 'managed-resources')
+        return send({
+          items: (projected.resources[app.metadata.name]?.items || []).map((r) => ({
+            group: r.group,
+            kind: r.kind,
+            name: r.name,
+            namespace: r.namespace,
+            liveState: JSON.stringify(r.live),
+            targetState: JSON.stringify(r.desired),
+            normalizedLiveState: JSON.stringify(r.live),
+            predictedLiveState: JSON.stringify(r.desired),
+          })),
+        });
+      if (suffix === 'syncwindows')
+        return send({ activeWindows: [], assignedWindows: [], canSync: true });
+      if (suffix === 'events') return send({ items: [] });
+      if (suffix === 'links') return send({ items: [] });
+      if (suffix === 'manifests')
+        return send({ manifests: [], revision: app.status?.sync?.revision });
+      if (suffix === 'resource/actions') return send({ actions: [] });
+      if (suffix === 'resource')
+        return send({
+          manifest: JSON.stringify({
+            apiVersion: 'v1',
+            kind: 'Service',
+            metadata: { name: 'fixture' },
+          }),
+        });
+      if (suffix.includes('metadata'))
+        return send({
+          author: 'isolated fixture',
+          message: 'Protected read copy for rendering only',
+        });
+    }
+    if (a.startsWith('/api/v1/clusters/'))
+      return send(actualRead['/api/v1/clusters/https%3A%2F%2Fkubernetes.default.svc'].body);
+    if (false)
+      return send({
+        server: 'https://kubernetes.default.svc',
+        name: 'in-cluster',
+        info: {
+          connectionState: { status: 'Successful' },
+          serverVersion: '1.36',
+          applicationsCount: 4,
+        },
+        config: {},
+        namespaces: [],
+        labels: {},
+        annotations: {},
+      });
+    if (a.startsWith('/api/v1/account/'))
+      return send({ name: 'rcc-console', enabled: true, capabilities: ['apiKey'], tokens: [] });
+    if (a === '/api/v1/projects/rcc-platform/detailed') return send(actualRead[a].body);
+    const project = a.match(/^\/api\/v1\/projects\/([^/]+)$/);
+    if (project) return send(projects.items.find((x) => x.metadata.name === project[1]) || {});
+    return send({ items: [] });
+  }
+  const base = dist;
+  const target = path.resolve(base, '.' + p);
+  const file =
+    target.startsWith(base + path.sep) && fs.existsSync(target) && fs.statSync(target).isFile()
+      ? target
+      : path.join(base, 'index.html');
+  const types = {
+    '.js': 'text/javascript',
+    '.css': 'text/css',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
+    '.ttf': 'font/ttf',
+    '.json': 'application/json',
+  };
+  res.writeHead(200, { 'content-type': types[path.extname(file)] || 'text/html' });
+  return fs.createReadStream(file).pipe(res);
+});
+
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const origin = 'http://127.0.0.1:' + server.address().port;
+const browser = await chromium.launch({
+  executablePath: values.browser || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  headless: true,
+});
+const context = await browser.newContext({
+  viewport: { width: 1600, height: 1080 },
+  timezoneId: 'Asia/Seoul',
+});
+await context.addInitScript(
+  ({ token, user, exp }) =>
+    sessionStorage.setItem(
+      'opensphere.supabase.session',
+      JSON.stringify({ access_token: token, refresh_token: 'fixture-only', expires_at: exp, user }),
+    ),
+  { token: token('aal1'), user, exp },
+);
+await context.route('**/*', (route) =>
+  new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+);
+const page = await context.newPage();
+page.setDefaultTimeout(12000);
+page.on('console', (message) => {
+  if (
+    message.type() === 'error' &&
+    /Content Security Policy|unsafe-eval|wasm-eval/.test(message.text())
+  )
+    (/Loading the stylesheet 'https:\/\/fonts.googleapis.com\/css2\?family=IBM/.test(message.text())
+      ? state.blockedExistingStyles
+      : state.errors
+    ).push(message.text());
+});
+page.on('pageerror', (e) => state.errors.push(e.message));
+const checks = [];
+const check = async (name, action) => {
+  await action();
+  checks.push(name);
+  console.log(name);
+};
+try {
+
+  const appName='rcc-cc1-web', detailPath='/argocd/applications/argocd/'+appName;
+  const currentTree=projected.details[appName].tree.nodes;
+  const graph=page.locator('os-argocd-resource-canvas');
+  const ready=async(view='tree')=>{await page.locator('.native-detail').waitFor();await page.locator('.resource-view-switch button[aria-pressed="true"]').filter({hasText:({tree:'트리',list:'목록',pods:'파드'})[view]}).waitFor();await graph.waitFor();if(view==='tree')await graph.locator('.node-card').first().waitFor();else await graph.locator('tbody tr').first().waitFor();};
+  const waitCount=async(n)=>page.waitForFunction(n=>document.querySelectorAll('os-argocd-resource-canvas .node-card').length===n,n);
+  const nativeOnly=async()=>{assert.equal(state.consoleCalls,0);assert.equal(await page.locator('iframe,os-argocd-original-page').count(),0);assert.equal(await page.evaluate(()=>!!window.RccArgoOriginal),false);};
+  await check('default summary card opens the RCC-native graphical detail without loading the original frontend',async()=>{
+    await page.goto(origin+'/argocd');await page.waitForURL(u=>u.pathname==='/argocd/summary');
+    await page.locator('.application-card').filter({hasText:appName}).getByRole('link').click();await ready();
+    assert.equal(new URL(page.url()).pathname,detailPath);assert.equal(await graph.locator('.node-card').count(),currentTree.length+1);assert.ok(await graph.locator('.graph-edges path').count()>=currentTree.length);
+    await nativeOnly();await page.screenshot({path:root+'/native-tree-desktop.png'});
+  });
+  await check('both reported Tree/List deep links and reload stay inside native RCC components',async()=>{
+    for(const name of ['rcc-cc1-openclaw-personal',appName])for(const view of ['tree','list']){
+      const direct='/argocd/applications/argocd/'+name+'?view='+view;
+      await page.goto(origin+direct);await ready(view);await page.reload();await ready(view);
+      assert.equal(new URL(page.url()).pathname,'/argocd/applications/argocd/'+name);assert.equal(new URL(page.url()).searchParams.get('view'),view);await nativeOnly();
+    }
+  });
+  await check('Tree/List/Pods view changes and browser back/forward preserve the application',async()=>{
+    await page.goto(origin+detailPath+'?view=tree');await ready();
+    const controls=page.getByRole('group',{name:'자원 보기 전환'});
+    await controls.getByRole('button',{name:'목록',exact:true}).click();await ready('list');
+    assert.equal(await graph.locator('tbody tr').count(),currentTree.length);
+    await controls.getByRole('button',{name:'파드',exact:true}).click();await ready('pods');
+    assert.equal(await graph.locator('tbody tr').count(),currentTree.filter(n=>n.kind==='Pod').length);
+    await page.goBack();await ready('list');assert.equal(new URL(page.url()).searchParams.get('view'),'list');
+    await page.goForward();await ready('pods');assert.equal(new URL(page.url()).searchParams.get('view'),'pods');
+    await controls.getByRole('button',{name:'트리',exact:true}).click();await ready();
+  });
+  await check('graph collapse/expand, zoom and fit change the real native drawing',async()=>{
+    const before=await graph.locator('.node-card').count();await graph.getByRole('button',{name:'하위 자원 접기',exact:true}).click();await page.waitForFunction(n=>document.querySelectorAll('os-argocd-resource-canvas .node-card').length<n,before);assert.ok(await graph.locator('.node-card').count()<before);
+    await graph.getByRole('button',{name:'모든 자원 펼치기'}).click();await waitCount(before);assert.equal(await graph.locator('.node-card').count(),before);
+    const percentage=()=>graph.getByRole('button',{name:'자원 트리 원래 크기'}).innerText();const prior=parseInt(await percentage());
+    await graph.getByRole('button',{name:'자원 트리 확대',exact:true}).click();await page.waitForFunction(n=>parseInt(document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent)>n,prior);assert.ok(parseInt(await percentage())>prior);
+    await graph.getByRole('button',{name:'자원 트리 원래 크기'}).click();await page.waitForFunction(()=>document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent.trim()==='100%');assert.equal(parseInt(await percentage()),100);
+    await graph.getByRole('button',{name:'트리 화면에 맞추기'}).click();await page.waitForFunction(()=>parseInt(document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent)<=100);assert.ok(parseInt(await percentage())<=100);
+  });
+  await check('resource name/kind filtering retains observed ancestors and reports empty results honestly',async()=>{
+    const pod=currentTree.find(n=>n.kind==='Pod');assert.ok(pod);
+    await graph.getByRole('searchbox',{name:'상세 자원 검색'}).fill(pod.name);await graph.locator('.context-node').first().waitFor();assert.ok(await graph.locator('.node-card').count()>=2);assert.ok(await graph.locator('.context-node').count()>=1);
+    await graph.getByRole('searchbox',{name:'상세 자원 검색'}).fill('not-an-existing-resource');await waitCount(1);assert.equal(await graph.locator('.node-card').count(),1);
+    await graph.getByRole('searchbox',{name:'상세 자원 검색'}).fill('');await graph.getByRole('combobox',{name:'상세 자원 종류'}).selectOption('Service');await waitCount(currentTree.filter(n=>n.kind==='Service').length+1);assert.equal(await graph.locator('.node-card').count(),currentTree.filter(n=>n.kind==='Service').length+1);
+    await graph.getByRole('combobox',{name:'상세 자원 종류'}).selectOption('');
+  });
+  const deployment=currentTree.find(n=>n.kind==='Deployment');
+  await check('resource node opens a native UID-bound inspector with real protected live and desired manifests',async()=>{
+    await graph.locator('[data-node-uid="'+deployment.uid+'"] .node-card').click();
+    const drawer=page.getByRole('dialog',{name:'자원 상세 패널'});await drawer.waitFor();assert.equal(new URL(page.url()).searchParams.get('node'),deployment.uid);
+    await drawer.getByRole('button',{name:'실행 선언',exact:true}).click();
+    const live=drawer.getByLabel('선택 자원 실행 선언');await live.waitFor();assert.ok((await live.innerText()).includes(deployment.name));
+    await drawer.getByRole('button',{name:'Git 선언',exact:true}).click();await drawer.getByLabel('선택 자원 Git 선언').waitFor();
+    await drawer.getByRole('button',{name:'차이',exact:true}).click();await drawer.getByText(/비교/).first().waitFor();
+    await page.screenshot({path:root+'/native-resource-detail.png'});await nativeOnly();
+  });
+  await check('resource bookmark reload and Escape restore the same native inspector and canvas',async()=>{
+    await page.reload();await ready();const drawer=page.getByRole('dialog',{name:'자원 상세 패널'});await drawer.waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('node'),deployment.uid);await page.keyboard.press('Escape');await drawer.waitFor({state:'detached'});assert.equal(new URL(page.url()).searchParams.has('node'),false);
+  });
+  await check('application root and generated pod resources inspect without fabricating a Git declaration',async()=>{
+    await graph.locator('.application-root .node-card').click();let drawer=page.getByRole('dialog',{name:'자원 상세 패널'});await drawer.waitFor();await drawer.getByRole('button',{name:'실행 선언',exact:true}).click();assert.ok((await drawer.getByLabel('선택 자원 실행 선언').innerText()).includes(appName));await drawer.getByRole('button',{name:'자원 상세 닫기'}).click();await drawer.waitFor({state:'detached'});
+    const pod=currentTree.find(n=>n.kind==='Pod');await graph.locator('[data-node-uid="'+pod.uid+'"] .node-card').click();drawer=page.getByRole('dialog',{name:'자원 상세 패널'});await drawer.waitFor();await drawer.getByRole('button',{name:'Git 선언',exact:true}).click();await drawer.getByText(/Git에서 직접 관리하는 선언이 없습니다/).waitFor();
+    await drawer.getByRole('button',{name:'요약',exact:true}).click();await drawer.getByRole('button',{name:'이 파드 로그 보기'}).click();await page.getByRole('button',{name:'로그 조회',exact:true}).waitFor();assert.equal(await page.getByRole('combobox',{name:'로그 파드'}).inputValue(),pod.name);
+    await page.getByRole('button',{name:'로그 조회',exact:true}).click();await page.getByText('선택한 조건의 로그가 없습니다.',{exact:true}).waitFor();
+  });
+  await check('native details, manifests, events and deployment history keep their own route and existing controls',async()=>{
+    for(const tab of ['overview','diff','events','history','resources']){
+      await page.locator('[role="tablist"]').getByRole('tab').filter({hasText:({overview:'개요',diff:'선언·차이',events:'이벤트',history:'배포 이력',resources:'자원 관계'})[tab]}).click();
+      await page.waitForURL(u=>tab==='resources'?!u.searchParams.has('tab'):u.searchParams.get('tab')===tab);
+      await page.locator('#argo-detail-panel[aria-busy="false"]').waitFor();
+    }
+    await ready();await nativeOnly();
+  });
+  await check('native application breadcrumb, card re-entry and application switch never delegate to the original UI',async()=>{
+    await page.getByRole('navigation',{name:'애플리케이션 경로'}).getByRole('link',{name:'애플리케이션',exact:true}).click();await page.waitForURL(u=>u.pathname==='/argocd/applications');await page.locator('.application-card').first().waitFor();assert.equal(await page.locator('.application-card').count(),projected.applications.length);
+    await page.locator('.application-card').filter({hasText:appName}).getByRole('link').click();await ready();
+    await page.getByRole('combobox',{name:'상세 애플리케이션 선택'}).selectOption('rcc-cc1-openclaw-personal');await page.waitForURL(u=>u.pathname.endsWith('/rcc-cc1-openclaw-personal'));await ready();await waitCount(projected.details['rcc-cc1-openclaw-personal'].tree.nodes.length+1);assert.equal(await graph.locator('.node-card').count(),projected.details['rcc-cc1-openclaw-personal'].tree.nodes.length+1);await nativeOnly();
+  });
+  await check('native sync retains reason, cancellation, additional authentication and one idempotent dispatch',async()=>{
+    await page.goto(origin+detailPath+'?view=tree');await ready();await page.getByRole('button',{name:'동기화',exact:true}).click();const modal=page.locator('os-argocd-page .modal');await modal.waitFor();await page.locator('#argo-sync-reason').waitFor();assert.equal(state.writes.length,0);await modal.getByRole('button',{name:'닫기',exact:true}).click();assert.equal(state.writes.length,0);
+    await page.getByRole('button',{name:'동기화',exact:true}).click();await page.locator('#argo-sync-reason').fill('격리된 네이티브 상세 동기화 검증');await modal.getByRole('button',{name:'추가 인증 후 동기화',exact:true}).click();await page.locator('input[name="step-up-code"]').waitFor();assert.equal(state.writes.length,0);
+    await page.locator('input[name="step-up-code"]').fill('111111');await page.locator('os-step-up-modal').getByRole('button',{name:'인증',exact:true}).click();await page.getByText(/동기화 요청을 수락했습니다/).first().waitFor();assert.equal(state.writes.length,1);assert.equal(state.writes[0].path,'/api/platform/argocd/applications/'+appName+'/sync');assert.ok(state.writes[0].headers.key);
+  });
+  await check('native graphical resource view and closeable inspector remain usable at a narrow viewport',async()=>{
+    await page.goto(origin+detailPath+'?view=tree');await ready();await page.setViewportSize({width:760,height:900});await graph.getByRole('button',{name:'트리 화면에 맞추기'}).click();
+    const rect=await graph.boundingBox();assert.ok(rect.width>300&&rect.x+rect.width<=760);await page.screenshot({path:root+'/native-tree-narrow.png'});await graph.locator('[data-node-uid="'+deployment.uid+'"] .node-card').click();const drawer=page.getByRole('dialog',{name:'자원 상세 패널'});await drawer.waitFor();assert.ok((await drawer.boundingBox()).width<=760);await drawer.getByRole('button',{name:'자원 상세 닫기'}).click();await page.setViewportSize({width:1600,height:1080});
+  });
+  await check('invalid application, foreign namespace and unavailable resource show native errors, not an original fallback',async()=>{
+    await page.goto(origin+'/argocd/applications/argocd/not-registered?view=tree');await page.getByRole('alert').filter({hasText:/isolated summary fixture missing/}).first().waitFor();assert.equal(await graph.count(),0);
+    await page.goto(origin+'/argocd/applications/other/'+appName+'?view=tree');await page.getByRole('alert').filter({hasText:/네임스페이스/}).first().waitFor();assert.equal(await graph.count(),0);
+    await page.goto(origin+detailPath+'?view=tree&node=no-longer-exists');await ready();await page.getByRole('alert').filter({hasText:/최신 조회 결과에 없습니다/}).waitFor();assert.equal(await page.getByRole('dialog',{name:'자원 상세 패널'}).count(),0);await nativeOnly();
+  });
+  await check('denied read access does not retain an old graph or load original assets',async()=>{
+    state.denyRead=true;await page.goto(origin+detailPath+'?view=tree');await page.getByRole('alert').filter({hasText:/조회 권한이 없습니다/}).first().waitFor();assert.equal(await graph.count(),0);await nativeOnly();state.denyRead=false;
+  });
+
+  assert.deepEqual(state.errors, []);
+  fs.writeFileSync(
+    path.join(root, 'rcc-host-checks.json'),
+    JSON.stringify(
+      {
+        isolatedFixture: true,
+        actualUserAuth: false,
+        checks,
+        errors: state.errors,
+        consoleCalls: state.consoleCalls,
+        writes: state.writes.length,
+        blockedExistingStyles: state.blockedExistingStyles.length,
+      },
+      null,
+      2,
+    ),
+  );
+} catch (error) {
+  state.geometry = await page.evaluate(() => {
+    const root = document.querySelector('.argo-original-host>div')?.shadowRoot;
+    return [
+      ...document.querySelectorAll('.argo-original-host,.content-area,.os-nav'),
+      ...(root
+        ? [
+            ...root.querySelectorAll(
+              '.rcc-argo-document,.rcc-argo-body,.sliding-panel--opened,.sliding-panel--opened .sliding-panel__outside',
+            ),
+          ]
+        : []),
+    ].map((el) => ({
+      cls: el.className,
+      rect: el.getBoundingClientRect().toJSON(),
+      contain: getComputedStyle(el).contain,
+      position: getComputedStyle(el).position,
+      overflow: getComputedStyle(el).overflow,
+    }));
+  });
+  await page.screenshot({ path: path.join(root, 'rcc-host-failure.png') });
+  fs.writeFileSync(
+    path.join(root, 'rcc-host-failure.json'),
+    JSON.stringify({ error: String(error), state }, null, 2),
+  );
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  await context.close();
+  await browser.close();
+  for (const response of streams) response.end();
+  server.closeAllConnections();
+  await new Promise((r) => server.close(r));
+}

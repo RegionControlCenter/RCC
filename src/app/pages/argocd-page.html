@@ -1,7 +1,8 @@
-<div class="argo-workspace">
+<div class="argo-workspace" [class.native-detail]="detailPage">
+  @if (!detailPage) {
   <header class="workspace-heading">
     <div class="heading-icon"><os-cicon [icon]="icons['deploy']" [size]="28" /></div>
-    <div><span class="eyebrow">중앙 배포 관리</span><h1>Argo CD <span>배포 요약</span></h1><p>RCC 기본 관리 화면입니다. <a routerLink="/argocd/applications">원본 전체 관리 화면으로 이동</a></p></div>
+    <div><span class="eyebrow">중앙 배포 관리</span><h1>Argo CD <span>{{ listPage ? '애플리케이션' : '배포 요약' }}</span></h1><p>배포 대상과 자원 상태를 확인합니다. <a routerLink="/argocd/applications">애플리케이션 목록</a> · <a routerLink="/argocd/original/applications">원본 전체 관리 화면으로 이동</a></p></div>
     <div class="heading-actions"><span class="live-indicator" [class.stale]="!!error()">{{ error() ? '조회 확인 필요' : '30초 자동 갱신' }}</span><button type="button" class="btn btn-outline btn-sm" (click)="refresh()" [disabled]="busy()"><os-cicon [icon]="icons['restart']" />{{ busy() ? '조회 중' : '새로고침' }}</button></div>
   </header>
   <div class="workspace-meta"><span>Argo CD (Continuous Delivery) · 중앙 제어 서버 CC1</span><time>{{ checkedAt() ? time(checkedAt()) : '첫 조회 대기' }}</time></div>
@@ -14,7 +15,7 @@
   </section>
 
   <section class="application-catalog" aria-labelledby="app-catalog-heading">
-    <div class="section-heading"><div><h2 id="app-catalog-heading">애플리케이션</h2><span>카드를 누르면 원본 애플리케이션 상세 화면으로 이동합니다.</span></div><span class="result-count">{{ filtered().length }}개 표시</span></div>
+    <div class="section-heading"><div><h2 id="app-catalog-heading">애플리케이션</h2><span>카드를 누르면 자원 관계와 애플리케이션 상세 화면이 열립니다.</span></div><span class="result-count">{{ filtered().length }}개 표시</span></div>
     <div class="catalog-filters">
       <label class="search-control"><os-cicon [icon]="icons['application']" /><input class="clr-input" type="search" aria-label="애플리케이션 검색" placeholder="이름, 프로젝트, 네임스페이스 검색" [ngModel]="search()" (ngModelChange)="search.set($event)" /></label>
       <label>프로젝트<select class="clr-select" aria-label="프로젝트 필터" [ngModel]="project()" (ngModelChange)="project.set($event)"><option value="">전체 프로젝트</option>@for (item of projects(); track item) { <option [value]="item">{{ item }}</option> }</select></label>
@@ -36,13 +37,28 @@
     </div>
   </section>
 
+  } @else {
+    <nav class="native-breadcrumb" aria-label="애플리케이션 경로"><a routerLink="/argocd/applications">애플리케이션</a><span aria-hidden="true">/</span><strong>{{ selected() }}</strong><select aria-label="상세 애플리케이션 선택" [ngModel]="selected()" (ngModelChange)="changeApplication($event)">@for (item of applications(); track item.name) { <option [value]="item.name">{{ item.label }} · {{ item.name }}</option> }</select><a routerLink="/argocd/summary">배포 요약</a></nav>
+    @if (error() || detailError()) { <div class="notice danger" role="alert">{{ error() || detailError() }}<button type="button" class="text-button" (click)="refresh()">다시 조회</button></div> }
+    @if (busy() && !active()) { <p class="loading-line" role="status">애플리케이션 상세를 조회하고 있습니다.</p> }
+    @if (nodeError() && !selectedNode()) { <div class="notice warning" role="alert">{{ nodeError() }}<button type="button" class="text-button" (click)="closeNode()">선택 해제</button></div> }
+  }
   @if (active(); as app) {
     <section class="application-workspace" aria-labelledby="active-app-heading">
       <header class="application-heading"><div><span class="eyebrow">{{ app.project || '조회 대기' }}</span><h2 id="active-app-heading">{{ app.label }}</h2><code>{{ app.name }}</code></div><div class="app-actions">
+        @if (detailPage) { <button type="button" class="btn btn-outline btn-sm" (click)="selectTab('overview')">상세 정보</button><button type="button" class="btn btn-outline btn-sm" (click)="selectTab('diff')">선언·차이</button><button type="button" class="btn btn-outline btn-sm" (click)="selectTab('history')">동기화 상태·이력</button> }
         <button type="button" class="btn btn-outline btn-sm" (click)="compare(false)" [disabled]="comparing() || !detail() || !!detailError() || !!error()">비교 갱신</button>
         <button type="button" class="btn btn-outline btn-sm" (click)="compare(true)" [disabled]="comparing() || !detail() || !!detailError() || !!error()" title="원본 저장소 캐시를 갱신하고 다시 비교합니다. 배포를 실행하지 않습니다.">캐시 새로 비교</button>
         @if (app.syncEnabled) { <button type="button" class="btn btn-primary btn-sm" (click)="openSync()" [disabled]="!detail() || detailBusy() || app.pendingOperation || !!detailError() || !!error()"><os-cicon [icon]="icons['deploy']" />동기화</button> }
       </div></header>
+      @if (detailPage) {
+        <section class="native-status" aria-label="애플리케이션 배포 상태">
+          <article><span>건강 상태</span><strong [class]="tone(app.health)">{{ label(app.health) }}</strong><small>{{ time(app.comparedAt) }}</small></article>
+          <article><span>Git 비교</span><strong [class]="tone(app.sync)">{{ label(app.sync) }} <code>{{ short(app.desiredRevision) }}</code></strong><small>{{ app.autoSync ? '자동 동기화' : '수동 동기화' }} · {{ app.targetRevision }}</small></article>
+          <article><span>최근 동기화</span><strong [class]="tone(app.operation?.phase)">{{ label(app.operation?.phase || 'NotRun') }} <code>{{ short(app.deployedRevision) }}</code></strong><small>{{ time(app.operation?.finishedAt) }}</small></article>
+          <article><span>실행 대상</span><strong>{{ app.destinationNamespace }}</strong><small>{{ detail()?.tree?.nodes?.length || 0 }}개 자원 · 파드 {{ pods().length }}개</small></article>
+        </section>
+      }
       @if (!app.syncEnabled && app.available) { <div class="scope-note"><os-cicon [icon]="icons['manage-protection']" />이 대상의 버전·복구 변경은 22 릴리스 관리 경로를 사용합니다. 여기서는 배포 상태를 확인합니다.</div> }
       @if (detailError()) { <div class="notice danger" role="alert">{{ detailError() }} @if (detail()) { <span>이전 상세 조회 결과입니다.</span> }</div> }
       @if (syncResult()) { <div class="notice good" role="status">{{ syncResult() }}</div> }
@@ -69,6 +85,12 @@
               <section class="detail-card image-card"><h3><os-cicon [icon]="icons['container-software']" />배포 이미지</h3>@for (image of app.images || []; track image) { <code>{{ image }}</code> } @empty { <p class="muted">관측된 이미지 정보가 없습니다.</p> }</section>
             }
             @case ('resources') {
+              @if (detailPage) {
+                <div class="resource-view-switch" role="group" aria-label="자원 보기 전환"><button type="button" [class.active]="resourceView() === 'tree'" [attr.aria-pressed]="resourceView() === 'tree'" (click)="setView('tree')"><os-cicon [icon]="icons['assembly-cluster']" />트리</button><button type="button" [class.active]="resourceView() === 'list'" [attr.aria-pressed]="resourceView() === 'list'" (click)="setView('list')"><os-cicon [icon]="icons['dashboard']" />목록</button><button type="button" [class.active]="resourceView() === 'pods'" [attr.aria-pressed]="resourceView() === 'pods'" (click)="setView('pods')"><os-cicon [icon]="icons['kubernetes-pod']" />파드</button></div>
+                @if (detail()?.tree?.truncated) { <div class="notice warning">최대 600개 자원을 표시합니다. 검색은 조회된 범위에 적용됩니다.</div> }
+                <os-argocd-resource-canvas [application]="app" [nodes]="detail()!.tree.nodes" [view]="resourceView()" [selected]="selectedNode()?.uid || ''" (inspect)="inspectNode($event)" />
+              } @else {
+
               <div class="section-toolbar"><div><h3>자원 관계</h3><p>들여쓰기는 소유 관계입니다. 자원을 선택하면 상태를 확인합니다.</p></div><input class="clr-input" aria-label="자원 검색" type="search" placeholder="자원 이름 또는 종류" [ngModel]="resourceSearch()" (ngModelChange)="resourceSearch.set($event)" /></div>
               @if (detail()?.tree?.truncated) { <div class="notice warning">자원이 많아 최대 600개를 표시합니다. 검색은 현재 조회 범위에 적용됩니다.</div> }
               <div class="resource-layout"><div class="resource-tree" role="list" aria-label="배포 자원 소유 관계">
@@ -78,6 +100,7 @@
                 @if (selectedNode(); as node) { <span class="eyebrow">{{ node.kind }}</span><h3>{{ node.name }}</h3><span [class]="'status ' + tone(node.health)">{{ label(node.health) }}</span><dl><div><dt>네임스페이스</dt><dd>{{ node.namespace }}</dd></div><div><dt>생성 시각</dt><dd>{{ time(node.createdAt) }}</dd></div>@for (info of node.info; track info.name) { <div><dt>{{ info.name === 'Containers' ? '컨테이너' : info.name === 'Node' ? '노드' : info.name === 'Revision' ? '개정' : '상태' }}</dt><dd>{{ info.value }}</dd></div> }</dl>@if (node.message) { <p>{{ node.message }}</p> }@if (node.kind === 'Pod') { <button type="button" class="btn btn-outline btn-sm" (click)="openNodeLogs(node)">파드 로그 보기</button> }@else { <button type="button" class="text-button" (click)="selectTab('diff')">직접 관리 자원의 선언·차이 →</button> } }
                 @else { <os-cicon [icon]="icons['assembly-cluster']" [size]="32" /><p>왼쪽 자원을 선택하십시오.</p><small>관측값이 없는 자원은 정상으로 간주하지 않습니다.</small> }
               </aside></div>
+              }
             }
             @case ('diff') {
               <div class="section-toolbar"><div><h3>실행값과 Git 선언</h3><p>민감 설정은 보호됩니다. 서버 기본값 차이가 포함될 수 있습니다.</p></div><label>자원<select class="clr-select" [ngModel]="selectedResource() || (resource() ? key(resource()!) : '')" (ngModelChange)="selectedResource.set($event)" aria-label="선언 비교 자원">@for (item of managed(); track key(item)) { <option [value]="key(item)">{{ item.kind }} / {{ item.name }}</option> }</select></label></div>
@@ -109,6 +132,29 @@
   }
   <footer class="workspace-footer"><span>동기화 상태와 서비스의 실제 정상 동작은 별개입니다.</span><a routerLink="/cc/kubernetes">Kubernetes 관리</a><a routerLink="/manual" [queryParams]="{ doc: 'help-center/rcc-argocd' }">운영 안내</a></footer>
 </div>
+
+
+@if (detailPage && selectedNode(); as node) {
+  <aside class="native-resource-drawer" role="dialog" aria-modal="false" aria-label="자원 상세 패널">
+    <header><div><span class="eyebrow">{{ node.kind }} · {{ node.namespace }}</span><h2>{{ node.name }}</h2></div><button type="button" class="btn btn-outline btn-sm" (click)="refreshNode()" [disabled]="nodeBusy() || node.kind === 'Application'">다시 조회</button><button type="button" class="btn btn-outline btn-sm" aria-label="자원 상세 닫기" (click)="closeNode()">닫기</button></header>
+    <nav class="resource-drawer-tabs" aria-label="자원 상세 탭"><button type="button" [class.active]="nodeTab() === 'summary'" (click)="nodeTab.set('summary')">요약</button><button type="button" [class.active]="nodeTab() === 'live'" (click)="nodeTab.set('live')">실행 선언</button><button type="button" [class.active]="nodeTab() === 'desired'" (click)="nodeTab.set('desired')">Git 선언</button><button type="button" [class.active]="nodeTab() === 'diff'" (click)="nodeTab.set('diff')">차이</button></nav>
+    @if (nodeBusy()) { <p class="loading-line" role="status">이 자원의 실행 선언을 조회하고 있습니다.</p> }
+    @if (nodeError()) { <p class="notice danger" role="alert">{{ nodeError() }}</p> }
+    @switch (nodeTab()) {
+      @case ('summary') {
+        <span [class]="'status ' + tone(node.health)">{{ label(node.health) }}</span>
+        <dl><div><dt>자원 종류</dt><dd>{{ node.group || 'core' }} / {{ node.kind }}</dd></div><div><dt>이름</dt><dd>{{ node.name }}</dd></div><div><dt>네임스페이스</dt><dd>{{ node.namespace }}</dd></div><div><dt>생성 시각</dt><dd>{{ time(node.createdAt) }}</dd></div>@for (item of node.info; track item.name) { <div><dt>{{ item.name }}</dt><dd>{{ item.value }}</dd></div> }</dl>
+        @if (node.message) { <p>{{ node.message }}</p> }
+        @if (node.kind === 'Pod') { <button type="button" class="btn btn-primary btn-sm" (click)="openNodeLogs(node)">이 파드 로그 보기</button> }
+        @if (node.kind === 'Application') { <button type="button" class="btn btn-outline btn-sm" (click)="selectTab('overview')">애플리케이션 선언·실행 대상</button> }
+      }
+      @case ('live') { @if (nodeLive()) { <pre class="native-resource-manifest" tabindex="0" aria-label="선택 자원 실행 선언">{{ json(nodeLive()) }}</pre> } @else if (!nodeBusy() && !nodeError()) { <p>실행 선언이 없습니다.</p> } }
+      @case ('desired') { @if (nodeManaged(); as managed) { <pre class="native-resource-manifest" tabindex="0" aria-label="선택 자원 Git 선언">{{ json(managed.desired) }}</pre> } @else if (!nodeBusy()) { <p>Git에서 직접 관리하는 선언이 없습니다. 파드·복제본 등 생성된 자원은 상위 배포 선언으로 관리됩니다.</p> } }
+      @case ('diff') { @if (nodeManaged(); as managed) { <p>{{ managed.comparison }}</p><div class="native-resource-diff">@for (change of managed.changes; track change.path) { <article><strong>{{ change.path }}</strong><pre>실행: {{ json(change.live) }}</pre><pre>선언: {{ json(change.desired) }}</pre></article> } @empty { <p>비교 가능한 필드 차이가 없습니다.</p> }</div> } @else if (!nodeBusy()) { <p>Git 직접 관리 대상이 아니어서 이 자원의 선언 비교는 제공되지 않습니다.</p> } }
+    }
+    <p class="resource-protection-note">민감 설정은 보호하여 표시합니다.</p>
+  </aside>
+}
 
 <clr-modal [clrModalOpen]="syncOpen()" (clrModalOpenChange)="!$event && closeSync()" [clrModalClosable]="!syncBusy()" [clrModalSize]="'lg'">
   <h3 class="modal-title">검토된 배포 동기화</h3><div class="modal-body">

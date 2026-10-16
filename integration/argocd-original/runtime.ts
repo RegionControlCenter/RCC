@@ -1,6 +1,6 @@
 // The only DOM/routing adaptation shared by the original Argo components.
 // Authentication stays in the RCC host; no bearer or service token enters here.
-export const uiBase = '/argocd/';
+export const uiBase = '/argocd/original/';
 export const apiBase = '/api/platform/argocd/console/';
 export const assetBase = '/argocd-assets/v3.5.5/';
 export interface RccCallbacks {
