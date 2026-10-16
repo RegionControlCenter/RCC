@@ -19,7 +19,7 @@ import { ARGO_TABS, ArgoApplication, ArgoDetail, ArgoEvent, ArgoManaged, ArgoNod
 const API = '/api/platform/argocd/applications';
 @Component({
   selector: 'os-argocd-page',
-  host: {'[class.native-tree-page]': "detailPage && tab() === 'resources' && resourceView() === 'tree'"},
+  host: {'[class.native-tree-page]': "detailPage && tab() === 'resources' && resourceView() === 'tree'",'[class.tree-info-open]':'treeInfoOpen()'},
   imports: [CommonModule, FormsModule, RouterLink, ClarityModule, CarbonIcon, ArgoResourceCanvas],
   templateUrl: './argocd-page.html', styleUrl: './argocd-page.scss', changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -32,6 +32,7 @@ export class ArgoCdPage implements OnDestroy {
   private readonly router = inject(Router);
   readonly detailPage = this.route.snapshot.data['argoMode'] === 'detail';
   readonly listPage = this.route.snapshot.data['argoMode'] === 'list';
+  readonly treeInfoOpen = signal(false);
   readonly resourceView = signal<ResourceView>(['tree','list','pods'].includes(this.route.snapshot.queryParamMap.get('view') || '') ? this.route.snapshot.queryParamMap.get('view') as ResourceView : 'tree');
   readonly icons = MANAGEMENT_CARBON_ICONS;
   readonly applications = signal<ArgoApplication[]>([]);

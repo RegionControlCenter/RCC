@@ -4,10 +4,10 @@ import { CarbonIcon } from '../os/carbon-icon';
 import { MANAGEMENT_CARBON_ICONS } from '../os/management-carbon-icons';
 import type { ArgoApplication, ArgoNode } from './argocd-native-model';
 import { argoLabel, argoTone } from './argocd-native-model';
-import { resourceGraph } from './argocd-resource-graph';
+import { NODE_HEIGHT, NODE_WIDTH, resourceGraph } from './argocd-resource-graph';
 export type ResourceView = 'tree' | 'list' | 'pods';
 
-@Component({selector:'os-argocd-resource-canvas',imports:[FormsModule,CarbonIcon],templateUrl:'./argocd-resource-canvas.html',styleUrl:'./argocd-resource-canvas.scss',changeDetection:ChangeDetectionStrategy.OnPush,host:{'[class.tree-canvas]':"view() === 'tree'"}})
+@Component({selector:'os-argocd-resource-canvas',imports:[FormsModule,CarbonIcon],templateUrl:'./argocd-resource-canvas.html',styleUrl:'./argocd-resource-canvas.scss',changeDetection:ChangeDetectionStrategy.OnPush,host:{'[class.tree-canvas]':"view() === 'tree'",'[class.canvas-expanded]':"view() === 'tree' && expanded()"}})
 export class ArgoResourceCanvas {
   readonly application = input.required<ArgoApplication>();
   readonly nodes = input.required<ArgoNode[]>();
@@ -15,12 +15,15 @@ export class ArgoResourceCanvas {
   readonly selected = input('');
   readonly inspect = output<ArgoNode>();
   readonly query = signal(''); readonly kind = signal(''); readonly health = signal('');
+  private readonly nodeHeight = signal(NODE_HEIGHT);
   readonly zoom = signal(1); readonly collapsed = signal<ReadonlySet<string>>(new Set());
   readonly kinds = computed(() => [...new Set(this.nodes().map(n => n.kind))].sort());
-  readonly graph = computed(() => resourceGraph(this.application(),this.nodes(),{query:this.query(),kind:this.kind(),health:this.health()},this.collapsed()));
+  readonly graph = computed(() => resourceGraph(this.application(),this.nodes(),{query:this.query(),kind:this.kind(),health:this.health()},this.collapsed(),this.nodeHeight()));
   readonly rows = computed(() => this.nodes().filter(n => (!this.query().trim() || [n.name,n.kind,n.namespace].some(v => v.toLowerCase().includes(this.query().trim().toLowerCase()))) && (!this.kind() || n.kind === this.kind()) && (!this.health() || n.health === this.health()) && (this.view() !== 'pods' || n.kind === 'Pod')).sort((a,b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name)));
   readonly icons = MANAGEMENT_CARBON_ICONS;
   readonly label = argoLabel; readonly tone = argoTone;
+  readonly expanded = signal(false);
+  readonly filtersOpen = signal(false);
   readonly pan = signal({x:0,y:0});
   private readonly viewport = viewChild<ElementRef<HTMLDivElement>>('viewport');
   private readonly viewportSize = signal({width:0,height:0});
@@ -41,16 +44,37 @@ export class ArgoResourceCanvas {
     observer.observe(el);
     onCleanup(() => observer.disconnect());
   });
-  private readonly autoFit = afterRenderEffect(() => {
+  private readonly measureLabels = afterRenderEffect(onCleanup => {
+    const viewport = this.viewport()?.nativeElement;
+    this.graph(); // Re-observe newly rendered, filtered or expanded labels.
+    if (!viewport) return;
+    const labels = [...viewport.querySelectorAll<HTMLElement>('.node-text')];
+    const measure = () => {
+      // offsetHeight is the unscaled, fully wrapped text height. Uniform rows
+      // use the tallest card, so every full name and owner edge stays clear.
+      const height = Math.max(NODE_HEIGHT,...labels.map(label => label.offsetHeight + 26));
+      untracked(() => { if (height !== this.nodeHeight()) this.nodeHeight.set(height); });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    labels.forEach(label => observer.observe(label));
+    onCleanup(() => observer.disconnect());
+  });
+  private cameraApplication = '';
+  private readonly positionGraph = afterRenderEffect(() => {
     const viewport = this.viewport(), graph = this.graph(), size = this.viewportSize();
     if (!viewport || !size.width || !size.height) return;
-    // Health-only polling must not reset a user's pan/zoom. A changed graph or
-    // available viewport, including a filter/collapse, fits the whole drawing.
-    const key = JSON.stringify([this.application().name,size,graph.width,graph.height,
-      graph.nodes.map(item => [item.node.uid,item.x,item.y])]);
+    const name=this.application().name;
+    const key = JSON.stringify([name,size,graph.width,graph.height,
+      graph.nodes.map(item => [item.node.uid,item.x,item.y,item.height])]);
     if (key !== this.fitted) {
       this.fitted = key;
-      untracked(() => this.fit());
+      untracked(() => {
+        // A canvas grows to the full relationship bounds. Opening or resizing
+        // never scales nodes down; only explicit zoom controls change scale.
+        if (this.cameraApplication !== name) { this.cameraApplication=name;this.zoom.set(1); }
+        this.centreRoot();
+      });
     }
   });
   private drag: {id:number;x:number;y:number;left:number;top:number} | null = null;
@@ -69,15 +93,14 @@ export class ArgoResourceCanvas {
     this.pan.set({x:centre.x-(centre.x-pan.x)*ratio,y:centre.y-(centre.y-pan.y)*ratio});
     this.zoom.set(next);
   }
-  fit() {
-    const el = this.viewport()?.nativeElement;
-    if (!el || !el.clientWidth || !el.clientHeight) return;
-    const graph = this.graph(), top = 58, padding = 16;
-    const width = Math.max(1,el.clientWidth-padding*2), height = Math.max(1,el.clientHeight-top-padding);
-    const scale = Math.min(width/graph.width,height/graph.height,1);
-    this.zoom.set(scale);
-    this.pan.set({x:(el.clientWidth-graph.width*scale)/2,y:top+(height-graph.height*scale)/2});
+  private centreRoot() {
+    const el=this.viewport()?.nativeElement;
+    if (!el) return;
+    const root=this.graph().nodes[0], scale=this.zoom();
+    this.pan.set({x:Math.max(8,Math.min(16,(el.clientWidth-NODE_WIDTH*scale)/2))-root.x*scale,y:Math.max(58,(el.clientHeight-58)/2+58)-(root.y+root.height/2)*scale});
   }
+  resetView() { this.zoom.set(1);this.centreRoot(); }
+  toggleExpanded() { this.expanded.update(value => !value); }
   wheel(event: WheelEvent) {
     event.preventDefault();
     if (event.ctrlKey || event.metaKey) {
@@ -99,7 +122,7 @@ export class ArgoResourceCanvas {
       this.pan.set({x:pan.x+delta.x,y:pan.y+delta.y});
     } else if (['+','=','-','0','Home'].includes(event.key)) {
       event.preventDefault();
-      if (event.key === 'Home') this.fit();
+      if (event.key === 'Home') this.resetView();
       else this.setZoom(event.key === '0' ? 1 : this.zoom()*(event.key === '-' ? 1/1.2 : 1.2));
     }
   }

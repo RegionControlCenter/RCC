@@ -29,3 +29,11 @@ test('layout is stable under input reordering and never changes source observati
 test('empty results retain the application root and never fabricate healthy resource children',()=>{
  const g=resourceGraph(app,nodes,{...empty,health:'Degraded'},new Set());assert.equal(g.nodes.length,1);assert.equal(g.matches,0);assert.equal(g.edges.length,0);
 });
+
+test('fully wrapped labels expand row spacing, canvas bounds and owner edge centres together',()=>{
+ const g=resourceGraph(app,nodes,empty,new Set(),228);
+ assert.ok(g.nodes.every(n=>n.height===228));
+ for(const a of g.nodes)for(const b of g.nodes)if(a!==b&&a.x===b.x)assert.ok(Math.abs(a.y-b.y)>=228+30);
+ for(const edge of g.edges){const a=g.nodes.find(n=>n.node.uid===edge.from)!,b=g.nodes.find(n=>n.node.uid===edge.to)!;assert.ok(edge.path.startsWith(`M ${a.x+NODE_WIDTH} ${a.y+a.height/2} `));assert.ok(edge.path.endsWith(` V ${b.y+b.height/2} H ${b.x}`));}
+ assert.ok(g.height>=Math.max(...g.nodes.map(n=>n.y+n.height))+24);
+});

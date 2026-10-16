@@ -38,7 +38,7 @@
   </section>
 
   } @else {
-    <nav class="native-breadcrumb" aria-label="애플리케이션 경로"><a routerLink="/argocd/applications">애플리케이션</a><span aria-hidden="true">/</span><strong>{{ selected() }}</strong><select aria-label="상세 애플리케이션 선택" [ngModel]="selected()" (ngModelChange)="changeApplication($event)">@for (item of applications(); track item.name) { <option [value]="item.name">{{ item.label }} · {{ item.name }}</option> }</select><a routerLink="/argocd/summary">배포 요약</a></nav>
+    <nav class="native-breadcrumb" aria-label="애플리케이션 경로"><a routerLink="/argocd/applications">애플리케이션</a><span aria-hidden="true">/</span><strong>{{ selected() }}</strong><select aria-label="상세 애플리케이션 선택" [ngModel]="selected()" (ngModelChange)="changeApplication($event)">@for (item of applications(); track item.name) { <option [value]="item.name">{{ item.label }} · {{ item.name }}</option> }</select><a routerLink="/argocd/summary">배포 요약</a>@if(tab() === 'resources' && resourceView() === 'tree'){<button type="button" class="tree-info-toggle" [attr.aria-expanded]="treeInfoOpen()" (click)="treeInfoOpen.set(!treeInfoOpen())">배포 상태 {{ treeInfoOpen() ? '접기' : '펼치기' }}</button>}</nav>
     @if (error() || detailError()) { <div class="notice danger" role="alert">{{ error() || detailError() }}<button type="button" class="text-button" (click)="refresh()">다시 조회</button></div> }
     @if (busy() && !active()) { <p class="loading-line" role="status">애플리케이션 상세를 조회하고 있습니다.</p> }
     @if (nodeError() && !selectedNode()) { <div class="notice warning" role="alert">{{ nodeError() }}<button type="button" class="text-button" (click)="closeNode()">선택 해제</button></div> }

@@ -14,7 +14,7 @@ directory = Path(__file__).resolve().parent
 kube = str(directory.parent / 'rcc/kubectl-cc1')
 payload = json.loads(Path(sys.argv[1]).read_text())
 authorization = payload.get('authorization', {})
-if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852', '47910', '47948', '47958', '47975', '48014', '48027', '48039', '48045', '48048', '48076', '48095', '48104', '48109', '48123', 'attachment-ded54423-2ddd-47a9-9015-441a62ff1979']:
+if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852', '47910', '47948', '47958', '47975', '48014', '48027', '48039', '48045', '48048', '48076', '48095', '48104', '48109', '48123', '48132', '48135', 'attachment-ded54423-2ddd-47a9-9015-441a62ff1979']:
     raise SystemExit('Explicit bootstrap or read-only RCC status UI authorization is required')
 if authorization.get('sourceMessage') == '47598' and authorization.get('scope') != 'RCC Argo CD read-only management menu and status':
     raise SystemExit('Read-only status UI authorization does not permit another delivery scope')
@@ -108,6 +108,18 @@ if authorization.get('sourceMessage') == '48104' and (
         any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'ARGOCD-PAGE-FLOW.md']
             for file in payload.get('files', []))):
     raise SystemExit('Original page flow is bound to Telegram 48104 and its follow-up, and may change only the reviewed RCC web image and navigation documentation; original assets, backend, authority and delivery ownership remain unchanged')
+if authorization.get('sourceMessage') == '48135' and (
+        authorization.get('requester') != '7506104055' or
+        authorization.get('scope') != 'RCC full-size Argo CD canvas and complete resource names' or
+        any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'ARGOCD-NATIVE-DETAIL.md']
+            for file in payload.get('files', []))):
+    raise SystemExit('Full-size canvas is bound to Telegram 48135 with name request 48132 and may change only the reviewed RCC web image and native-detail documentation; backend, authority and delivery ownership remain unchanged')
+if authorization.get('sourceMessage') == '48132' and (
+        authorization.get('requester') != '7506104055' or
+        authorization.get('scope') != 'RCC native Argo CD resource names without truncation' or
+        any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'ARGOCD-NATIVE-DETAIL.md']
+            for file in payload.get('files', []))):
+    raise SystemExit('Full resource names are bound to Telegram 48132 and may change only the reviewed RCC web image and native-detail documentation; backend, authority and delivery ownership remain unchanged')
 if authorization.get('sourceMessage') == '48123' and (
         authorization.get('requester') != '7506104055' or
         authorization.get('scope') != 'RCC native Argo CD Tree viewport without scrolling' or
