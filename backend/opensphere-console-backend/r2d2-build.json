@@ -4,9 +4,9 @@
   "packageName": "polyon-region-control-center",
   "packageVersion": "0.1.0",
   "id": "rcc-pol-20261016-48076",
-  "builtAt": "2026-10-16T11:49:21.218Z",
-  "sourceCommit": "9cbe4aeaba7b397d76cc3f7599f1f87627e7edb4",
-  "modified": true,
+  "builtAt": "2026-10-16T11:49:37.272Z",
+  "sourceCommit": "112f560cdbac48bf000fcc48e2c3b14a5c228c4d",
+  "modified": false,
   "sourceDigest": "d822ecde5a0af5bd0629dc7272666fcc3841c737e87f549ed88f1dbc05730a7d",
   "upstream": null
 }
