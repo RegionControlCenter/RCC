@@ -68,6 +68,9 @@ export class ArgoCdPage implements OnDestroy {
   readonly syncOpen = signal(false); readonly syncBusy = signal(false); readonly syncError = signal('');
   readonly syncReason = signal(''); readonly syncResult = signal(''); readonly comparing = signal(false);
   readonly syncFrozen = signal(false);
+  readonly previewOpen = computed(() => !this.detailPage && !!this.selected() && this.auth.hasValidToken() && this.perspective.isAdmin());
+  readonly previewBlocked = computed(() => this.syncOpen() || this.stepUp.open());
+  private previewTrigger: HTMLElement | null = null;
   readonly selectedNode = signal<ArgoNode | null>(null);
   readonly tabs: Array<{ id: ArgoTab; label: string; icon: keyof typeof MANAGEMENT_CARBON_ICONS }> = [
     { id: 'overview', label: '개요', icon: 'dashboard' }, { id: 'resources', label: '자원 관계', icon: 'assembly-cluster' },
@@ -155,14 +158,25 @@ export class ArgoCdPage implements OnDestroy {
       const value = await this.request<{ applications: ArgoApplication[]; checkedAt: string }>('', { signal: controller.signal });
       if (!current()) return;
       this.applications.set(value.applications); this.checkedAt.set(value.checkedAt); this.error.set('');
-      if (!this.detailPage && !this.listPage && !this.selected()) { const first = value.applications[0]; if (first) { this.selected.set(first.name); this.saveQuery(); } }
       if (this.selected()) await this.loadDetail();
     } catch (error) { if (current()) this.error.set(this.message(error)); }
     finally { if (current()) this.busy.set(false); }
   }
-  choose(app: ArgoApplication): void {
+  choose(app: ArgoApplication, event?: Event): void {
+    this.previewTrigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
     if (app.name === this.selected()) return;
     this.closeSync(); this.selected.set(app.name); this.resetDetail(); this.saveQuery(); void this.loadDetail();
+  }
+  closePreview(): void {
+    if (this.detailPage || this.previewBlocked() || !this.selected()) return;
+    const previous = this.selected(), trigger = this.previewTrigger;
+    this.selected.set(''); this.resetDetail();
+    void this.router.navigate([], {relativeTo:this.route,queryParams:{app:null,tab:null,node:null},queryParamsHandling:'merge'}).then(() => {
+      requestAnimationFrame(() => {
+        const target = trigger?.isConnected ? trigger : document.getElementById('argo-preview-' + previous);
+        target?.focus({preventScroll:true});
+      });
+    });
   }
   selectTab(tab: ArgoTab): void { if (this.detailPage) { void this.router.navigate([], { relativeTo: this.route, queryParams: {tab:tab === 'resources' ? null : tab,node:null},queryParamsHandling:'merge'}); return; } if (this.tab() === tab) return; this.tab.set(tab); this.saveQuery(); void this.loadSection(); }
   private saveQuery(): void { void this.router.navigate([], { relativeTo: this.route, queryParams: { app: this.selected() || null, tab: this.tab(), auto: null, nativeReturn: null, view: null }, queryParamsHandling: 'merge', replaceUrl: true }); }
@@ -247,7 +261,10 @@ export class ArgoCdPage implements OnDestroy {
   readonly nodeManaged = computed(()=>{const node=this.selectedNode();return node ? this.managed().find(r=>resourceKey(r)===resourceKey(node)) : undefined;});
   refreshNode(): void { const node=this.selectedNode();if(node && node.kind !== 'Application')void this.loadNode(node); }
   closeNode(): void { void this.router.navigate([], {relativeTo:this.route,queryParams:{node:null},queryParamsHandling:'merge'});requestAnimationFrame(()=>this.nodeFocus?.isConnected && this.nodeFocus.focus()); }
-  @HostListener('document:keydown.escape') escapeNode() { if(this.detailPage && this.selectedNode() && !this.syncOpen())this.closeNode(); }
+  @HostListener('document:keydown.escape') escapeNode() {
+    if(this.previewOpen() && !this.previewBlocked()) this.closePreview();
+    else if(this.detailPage && this.selectedNode() && !this.syncOpen()) this.closeNode();
+  }
   setView(view: ResourceView): void { void this.router.navigate([], {relativeTo:this.route,queryParams:{view,tab:null},queryParamsHandling:'merge'}); }
   changeApplication(name: string): void { void this.router.navigate(['/argocd/applications','argocd',name],{queryParams:{...this.catalogQuery(),view:this.resourceView()}}); }
 

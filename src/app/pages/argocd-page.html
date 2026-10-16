@@ -1,5 +1,6 @@
 <div class="argo-workspace" [class.native-detail]="detailPage">
   @if (!detailPage) {
+  <div class="catalog-page" [attr.inert]="previewOpen() ? '' : null">
   <header class="workspace-heading">
     <div class="heading-icon"><os-cicon [icon]="icons['deploy']" [size]="28" /></div>
     <div><span class="eyebrow">중앙 배포 관리</span><h1>Argo CD <span>{{ listPage ? '애플리케이션' : '배포 요약' }}</span></h1><p>배포 대상과 자원 상태를 확인합니다. <a routerLink="/argocd/applications" [queryParams]="catalogQuery()">애플리케이션 목록</a> · <a routerLink="/argocd/original/applications">원본 전체 관리 화면으로 이동</a></p></div>
@@ -51,12 +52,13 @@
           <div class="app-card-footer"><span>{{ app.destinationNamespace || '대상 조회 안 됨' }}</span><span>{{ short(app.deployedRevision) }}</span></div>
           @if (!app.available) { <p class="card-error">{{ app.detail }}</p> }
           </a>
-          <div class="application-card-actions"><button type="button" class="favorite-button" [class.is-favorite]="favorites().includes(app.name)" [attr.aria-label]="app.label + ' 즐겨찾기'" [attr.aria-pressed]="favorites().includes(app.name)" (click)="toggleFavorite(app)"><span aria-hidden="true">{{ favorites().includes(app.name) ? '★' : '☆' }}</span> 즐겨찾기</button><button type="button" class="application-preview text-button" [attr.aria-label]="app.label + ' 요약 미리보기'" [attr.aria-pressed]="selected() === app.name" (click)="choose(app)">요약 미리보기</button></div>
+          <div class="application-card-actions"><button type="button" class="favorite-button" [class.is-favorite]="favorites().includes(app.name)" [attr.aria-label]="app.label + ' 즐겨찾기'" [attr.aria-pressed]="favorites().includes(app.name)" (click)="toggleFavorite(app)"><span aria-hidden="true">{{ favorites().includes(app.name) ? '★' : '☆' }}</span> 즐겨찾기</button><button type="button" class="application-preview text-button" [id]="'argo-preview-' + app.name" [attr.aria-label]="app.label + ' 요약 미리보기'" [attr.aria-expanded]="selected() === app.name" aria-haspopup="dialog" (click)="choose(app, $event)">요약 미리보기</button></div>
         </article>
       } @empty { <div class="empty-state">{{ busy() ? '관리 대상을 조회하고 있습니다.' : error() ? '관리 대상 목록을 읽지 못했습니다.' : '검색 조건에 맞는 애플리케이션이 없습니다.' }}</div> }
     </div>
     </div>
   </section>
+  </div>
 
   } @else {
     <nav class="native-breadcrumb" aria-label="애플리케이션 경로"><a routerLink="/argocd/applications" [queryParams]="catalogQuery()">애플리케이션</a><span aria-hidden="true">/</span><strong>{{ selected() }}</strong><select aria-label="상세 애플리케이션 선택" [ngModel]="selected()" (ngModelChange)="changeApplication($event)">@for (item of applications(); track item.name) { <option [value]="item.name">{{ item.label }} · {{ item.name }}</option> }</select><a routerLink="/argocd/summary" [queryParams]="catalogQuery()">배포 요약</a></nav>
@@ -64,6 +66,7 @@
     @if (busy() && !active()) { <p class="loading-line" role="status">애플리케이션 상세를 조회하고 있습니다.</p> }
     @if (nodeError() && !selectedNode()) { <div class="notice warning" role="alert">{{ nodeError() }}<button type="button" class="text-button" (click)="closeNode()">선택 해제</button></div> }
   }
+  <ng-template #applicationWorkspace>
   @if (active(); as app) {
     <section class="application-workspace" aria-labelledby="active-app-heading">
       <header class="application-heading"><div><span class="eyebrow">{{ app.project || '조회 대기' }}</span><h2 id="active-app-heading">{{ app.label }}</h2><code>{{ app.name }}</code></div><div class="app-actions">
@@ -151,6 +154,24 @@
       </div>
     </section>
   }
+  </ng-template>
+  @if (detailPage) {
+    <ng-container [ngTemplateOutlet]="applicationWorkspace" />
+  } @else {
+    <clr-side-panel class="application-preview-panel" [clrSidePanelOpen]="previewOpen()" (clrSidePanelOpenChange)="!$event && closePreview()" [clrSidePanelBackdrop]="true" [clrSidePanelClosable]="!previewBlocked()" [clrSidePanelPreventClose]="previewBlocked()" [clrSidePanelCloseButtonAriaLabel]="'요약 미리보기 닫기'" [clrSidePanelLabelledById]="'argo-preview-title'" [clrSidePanelSize]="'xl'">
+      <div class="side-panel-title"><h2 id="argo-preview-title">요약 미리보기</h2><code>{{ selected() }}</code></div>
+      <div class="side-panel-body">
+        @if (error()) { <div class="notice danger" role="alert">{{ error() }}</div> }
+        @if (active()) { <ng-container [ngTemplateOutlet]="applicationWorkspace" /> }
+        @else if (detailError()) { <div class="notice danger" role="alert">{{ detailError() }}<button type="button" class="text-button" (click)="refresh()">다시 조회</button></div> }
+        @else { <p class="loading-line" role="status">애플리케이션 요약을 조회하고 있습니다.</p> }
+      </div>
+      <div class="side-panel-footer">
+        @if (active()) { <a class="btn btn-primary btn-sm" [routerLink]="['/argocd/applications', 'argocd', selected()]" [queryParams]="detailQuery()">상세 화면 열기</a> }
+        <button type="button" class="btn btn-outline btn-sm" (click)="closePreview()" [disabled]="previewBlocked()">닫기</button>
+      </div>
+    </clr-side-panel>
+  }
   <footer class="workspace-footer"><span>동기화 상태와 서비스의 실제 정상 동작은 별개입니다.</span><a routerLink="/cc/kubernetes">Kubernetes 관리</a><a routerLink="/manual" [queryParams]="{ doc: 'help-center/rcc-argocd' }">운영 안내</a></footer>
 </div>
 
@@ -177,7 +198,7 @@
   </aside>
 }
 
-<clr-modal [clrModalOpen]="syncOpen()" (clrModalOpenChange)="!$event && closeSync()" [clrModalClosable]="!syncBusy()" [clrModalSize]="'lg'">
+<clr-modal [clrModalOpen]="syncOpen()" (clrModalOpenChange)="!$event && closeSync()" (keydown.escape)="!syncBusy() && closeSync(); $event.stopPropagation()" [clrModalClosable]="!syncBusy()" [clrModalSize]="'lg'">
   <h3 class="modal-title">검토된 배포 동기화</h3><div class="modal-body">
     <p>대상 <strong>{{ selected() }}</strong>에 현재 검토·병합된 배포 선언을 적용합니다.</p>
     @if (syncBusy() && !proof()) { <p role="status">서명·검토·배포 검사 상태를 확인하고 있습니다.</p> }
