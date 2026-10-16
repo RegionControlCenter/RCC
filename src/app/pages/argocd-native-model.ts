@@ -69,6 +69,26 @@ export function applicationFacetValue(app: ArgoApplication, facet: ApplicationFa
   const raw = facet === 'operation' ? (app.pendingOperation || ['Running', 'Terminating'].includes(app.operation?.phase || '') ? 'Running' : app.operation?.phase) : app[facet];
   return APPLICATION_FACETS.find(f => f.id === facet)!.options.some(o => o.value === raw) ? raw! : 'Unknown';
 }
+export function applicationPreviewSummary(app: ArgoApplication) {
+  const health = applicationFacetValue(app, 'health'), sync = applicationFacetValue(app, 'sync'), operation = applicationFacetValue(app, 'operation');
+  const latest = app.history?.[0];
+  const issues: Array<{ tone: 'danger' | 'warning'; message: string }> = [];
+  if (!app.available) issues.push({tone:'danger',message:app.detail || '애플리케이션 상태를 조회하지 못했습니다.'});
+  else {
+    if (app.freshness !== 'Fresh') issues.push({tone:'warning',message:'비교 정보가 오래됐거나 최신 여부를 확인하지 못했습니다.'});
+    if (health !== 'Healthy') issues.push({tone:argoTone(health)==='danger'?'danger':'warning',message:'건강 상태: '+argoLabel(health)});
+    if (sync !== 'Synced') issues.push({tone:'warning',message:sync==='OutOfSync'?'Git 선언과 현재 실행 구성이 일치하지 않습니다.':'동기화 상태를 확인하지 못했습니다.'});
+    if (operation === 'Running') issues.push({tone:'warning',message:'동기화 작업이 진행 중입니다.'});
+    if (['Failed','Error'].includes(operation)) issues.push({tone:'danger',message:app.operation?.message || '최근 동기화 작업: '+argoLabel(operation)});
+    for (const condition of app.conditions || []) issues.push({tone:/Error$/.test(condition.type)?'danger':'warning',message:condition.type+(condition.message?' · '+condition.message:'')});
+    if (!issues.length && app.state !== 'Healthy') issues.push({tone:'warning',message:'애플리케이션의 종합 상태를 확인해야 합니다.'});
+  }
+  return {health,sync,operation,current:app.available && app.freshness==='Fresh',
+    deployedRevision:latest?.revision || app.deployedRevision || (app.operation?.phase==='Succeeded'?app.operation.revision:null) || null,
+    deployedAt:latest?.deployedAt || (app.operation?.phase==='Succeeded'?app.operation.finishedAt:null) || null,
+    deployedBy:latest?.actor || null,
+    issues:issues.filter((issue,index,all)=>all.findIndex(other=>other.message===issue.message)===index)};
+}
 export function filterApplicationCatalog(apps: ArgoApplication[], filters: ApplicationFilters, favorites: readonly string[], omit?: ApplicationFacet | 'labels'): ArgoApplication[] {
   const base = filterApplications(apps, filters.search, filters.project, filters.attentionOnly ? 'attention' : '');
   const labels = new Map<string, string[]>();

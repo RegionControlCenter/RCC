@@ -43,6 +43,7 @@ const state = {
   admin: true,
   denyRead: false,
   errors: [],
+  nativeReads: [],
 };
 const exp = Math.floor(Date.now() / 1000) + 3600,
   subject = '00000000-0000-4000-8000-000000000001';
@@ -108,10 +109,14 @@ const server = http.createServer((req, res) => {
       groups: state.admin ? ['console-admins'] : [],
       permissions: state.admin ? ['console.git.change'] : [],
     });
-  if (req.method === 'GET' && p === '/api/platform/argocd/applications')
-    return send({ checkedAt: new Date().toISOString(), applications: state.catalogApplications || projected.applications });
+  if (req.method === 'GET' && p === '/api/platform/argocd/applications') {
+    state.nativeReads.push(p);
+    const complete=()=>{if(!res.destroyed)send({checkedAt:new Date().toISOString(),applications:state.catalogApplications || projected.applications});};
+    if(state.holdCatalog)(state.pendingCatalog ||= []).push(complete);else complete();return;
+  }
   const summary = p.match(/^\/api\/platform\/argocd\/applications\/([^/]+)(?:\/(resources|events|logs|operations|delivery|resource))?$/);
   if (req.method === 'GET' && summary) {
+    state.nativeReads.push(p+url.search);
     if (state.denyRead) return send({error:'조회 권한이 없습니다.'},403);
     const section=summary[2],name=summary[1];
     const value = section === 'resource' ? {manifest:resourceManifests[name]?.[url.searchParams.get('uid')]} : section === 'operations' ? {items:[]} : section === 'delivery' ? {revision:'f'.repeat(40),candidate:'f'.repeat(40),pullNumber:33,signed:true,candidateSigned:true,conformance:true,protectedMerge:true,requiredApprovals:1,mergedAt:new Date().toISOString()} : section ? projected[section]?.[name] || {items:[]} : projected.details[name];
@@ -490,7 +495,7 @@ try {
   });
   const previewPanel=page.locator('clr-side-panel.application-preview-panel');
   const previewDialog=previewPanel.getByRole('dialog',{name:'요약 미리보기',exact:true});
-  const previewReady=async()=>{await previewDialog.waitFor();await previewDialog.locator('.application-workspace').waitFor();await page.waitForFunction(()=>document.querySelector('.application-preview-panel .detail-body')?.getAttribute('aria-busy')==='false');};
+  const previewReady=async()=>{await previewDialog.waitFor();await previewDialog.locator('.preview-summary').waitFor();await page.waitForFunction(()=>document.querySelector('.application-preview-panel .preview-summary')?.getAttribute('aria-busy')==='false');};
   const previewClosed=async()=>{await previewDialog.waitFor({state:'hidden'});await page.waitForURL(u=>!u.searchParams.has('app'));};
   const openPreview=async(name=appName)=>{await page.locator('.application-card').filter({hasText:name}).locator('.application-preview').click();await previewReady();};
   await check('catalog and summary do not auto-open a preview or render an inline application workspace',async()=>{
@@ -511,32 +516,47 @@ try {
     await openPreview();await page.mouse.click(20,220);await previewClosed();
     await openPreview();await previewDialog.getByRole('button',{name:'닫기',exact:true}).click();await previewClosed();assert.equal(state.writes.length,0);assert.equal(new URL(page.url()).searchParams.get('sync'),'Synced');
   });
-  await check('preview keeps existing tabs and opens the same native detail while retaining catalog filters',async()=>{
-    await openPreview();await previewDialog.getByRole('tab',{name:'배포 이력',exact:true}).click();await previewDialog.locator('.journal-heading').waitFor();
-    await previewDialog.getByRole('tab',{name:'선언·차이',exact:true}).click();await previewDialog.getByRole('button',{name:'Git 선언값',exact:true}).click();await previewDialog.getByLabel('Git 목표 자원 선언',{exact:true}).waitFor();
+  await check('preview contains only key status recent deployment and issues while full exploration stays on native detail',async()=>{
+    await openPreview();assert.equal(await previewDialog.getByRole('tab').count(),0);assert.equal(await previewDialog.locator('.preview-status-grid article').count(),3);await previewDialog.getByRole('region',{name:'최근 배포',exact:true}).waitFor();await previewDialog.getByRole('region',{name:'이상 징후',exact:true}).waitFor();
+    assert.equal(await previewDialog.locator('.application-workspace,.resource-tree,os-argocd-resource-canvas').count(),0);
     await previewDialog.getByRole('link',{name:'상세 화면 열기',exact:true}).click();await ready();assert.equal(new URL(page.url()).pathname,detailPath);assert.equal(new URL(page.url()).searchParams.has('app'),false);
+    for(const tab of ['선언·차이','이벤트','파드 로그','배포 이력'])assert.equal(await page.getByRole('tab',{name:tab,exact:true}).count(),1);assert.equal(await page.getByRole('button',{name:'동기화',exact:true}).count(),1);
     await page.getByRole('navigation',{name:'애플리케이션 경로'}).getByRole('link',{name:'애플리케이션',exact:true}).click();await catalogReady(1);assert.equal(await previewDialog.isVisible(),false);await nativeOnly();
   });
-  await check('preview app and tab bookmarks survive reload and browser back or forward',async()=>{
-    await page.goto(origin+listPath+'?app='+appName+'&tab=history&sync=Synced');await previewReady();await previewDialog.locator('.journal-heading').waitFor();await page.reload();await previewReady();await previewDialog.locator('.journal-heading').waitFor();
-    await previewDialog.getByRole('button',{name:'닫기',exact:true}).click();await previewClosed();await page.goBack();await previewReady();assert.equal(new URL(page.url()).searchParams.get('tab'),'history');await page.goForward();await previewClosed();
+  await check('preview bookmarks restore the concise summary and normalize obsolete tab links without losing filters',async()=>{
+    await page.goto(origin+listPath+'?app='+appName+'&tab=history&sync=Synced');await previewReady();await page.waitForURL(u=>!u.searchParams.has('tab'));assert.equal(await previewDialog.getByRole('tab').count(),0);await page.reload();await previewReady();
+    await previewDialog.getByRole('button',{name:'닫기',exact:true}).click();await previewClosed();await page.goBack();await previewReady();assert.equal(new URL(page.url()).searchParams.has('tab'),false);assert.equal(new URL(page.url()).searchParams.get('sync'),'Synced');await page.goForward();await previewClosed();
   });
-  await check('preview keyboard focus stays inside and Escape closes only the nested sync confirmation',async()=>{
-    await page.goto(origin+listPath);await catalogReady(4);await openPreview();
-    for(let i=0;i<18;i++){await page.keyboard.press('Tab');assert.equal(await previewDialog.evaluate(el=>el.contains(document.activeElement)),true);}
-    await previewDialog.getByRole('button',{name:'동기화',exact:true}).click();const confirmation=page.locator('os-argocd-page > clr-modal .modal');await confirmation.waitFor();await page.locator('#argo-sync-reason').waitFor();await page.keyboard.press('Escape');await confirmation.waitFor({state:'hidden'});await previewReady();assert.equal(state.writes.length,0);
+  await check('preview refresh uses catalog reads only and exposes no exploration or mutation controls',async()=>{
+    await page.goto(origin+listPath);await catalogReady(4);const start=state.nativeReads.length;await openPreview();
+    for(let i=0;i<12;i++){await page.keyboard.press('Tab');assert.equal(await previewDialog.evaluate(el=>el.contains(document.activeElement)),true);}
+    for(const button of ['동기화','비교 갱신','캐시 새로 비교','로그 조회'])assert.equal(await previewDialog.getByRole('button',{name:button,exact:true}).count(),0);
+    await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/platform/argocd/applications'&&r.request().method()==='GET'),previewDialog.getByRole('button',{name:'요약 새로고침',exact:true}).click()]);await previewReady();
+    assert.ok(state.nativeReads.length>start);assert.ok(state.nativeReads.slice(start).every(p=>p==='/api/platform/argocd/applications'));assert.equal(state.writes.length,0);
     await previewDialog.getByRole('button',{name:'닫기',exact:true}).click();await previewClosed();
   });
-  await check('missing app errors remain closeable and a late canceled read never reopens or replaces the next preview',async()=>{
-    await page.goto(origin+listPath+'?app=not-registered');await previewDialog.waitFor();await previewDialog.getByRole('alert').filter({hasText:'isolated summary fixture missing'}).waitFor();await previewDialog.getByRole('button',{name:'닫기',exact:true}).click();await previewClosed();
-    state.holdDetails=true;await page.locator('#argo-preview-'+appName).click();await previewDialog.waitFor();await previewDialog.getByRole('button',{name:'닫기',exact:true}).click();await previewClosed();state.holdDetails=false;for(const complete of state.pendingDetails || [])complete();state.pendingDetails=[];
-    await openPreview('rcc-cc1-openclaw-personal');assert.equal(await previewDialog.locator('.application-heading code').textContent(),'rcc-cc1-openclaw-personal');await page.keyboard.press('Escape');await previewClosed();
+  await check('missing app errors stay closeable and late catalog results never reopen or replace a closed preview',async()=>{
+    await page.goto(origin+listPath+'?app=not-registered');await previewDialog.waitFor();await previewDialog.getByRole('alert').filter({hasText:'현재 관리 목록에 없거나'}).waitFor();await previewDialog.getByRole('button',{name:'닫기',exact:true}).click();await previewClosed();
+    state.holdCatalog=true;const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/platform/argocd/applications');await page.locator('#argo-preview-'+appName).click();await previewDialog.waitFor();await previewDialog.getByRole('button',{name:'닫기',exact:true}).click();await previewClosed();state.holdCatalog=false;for(const complete of state.pendingCatalog || [])complete();state.pendingCatalog=[];await response;
+    assert.equal(await previewDialog.isVisible(),false);await openPreview('rcc-cc1-openclaw-personal');assert.equal(await previewPanel.locator('.side-panel-title code').textContent(),'rcc-cc1-openclaw-personal');await page.keyboard.press('Escape');await previewClosed();
   });
   await check('mobile preview fills the screen width with reachable close and detail controls',async()=>{
     await page.setViewportSize({width:390,height:844});await page.goto(origin+listPath+'?app='+appName);await previewReady();await page.waitForFunction(()=>{const r=document.querySelector('.application-preview-panel .modal-dialog')?.getBoundingClientRect();return r&&Math.abs(r.width-innerWidth)<2;});
     const box=await previewPanel.locator('.modal-dialog').boundingBox();assert.ok(box.x>=-1&&Math.abs(box.width-390)<2&&box.y>=0&&box.y+box.height<=845);
     await previewDialog.getByRole('link',{name:'상세 화면 열기',exact:true}).scrollIntoViewIfNeeded();await previewDialog.getByRole('button',{name:'요약 미리보기 닫기',exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:root+'/preview-drawer-mobile.png'});
     await previewDialog.getByRole('button',{name:'닫기',exact:true}).click();await previewClosed();await page.setViewportSize({width:1600,height:1080});await nativeOnly();
+  });
+  await check('unavailable preview never reuses healthy or successful values as current status',async()=>{
+    state.catalogApplications=structuredClone(projected.applications);Object.assign(state.catalogApplications.find(a=>a.name===appName),{available:false,health:'Healthy',sync:'Synced',detail:'검증용 조회 실패'});
+    try{await page.goto(origin+listPath+'?app='+appName);await previewReady();assert.equal(await previewDialog.locator('.preview-status-grid .good').count(),0);await previewDialog.locator('.preview-issue.danger').filter({hasText:'검증용 조회 실패'}).waitFor();assert.equal(await previewDialog.locator('.preview-no-issues').count(),0);}finally{state.catalogApplications=null;}
+  });
+  await check('stale drift and failed attempts remain distinct from the latest applied deployment',async()=>{
+    state.catalogApplications=structuredClone(projected.applications);const app=state.catalogApplications.find(a=>a.name===appName);Object.assign(app,{freshness:'Stale',health:'Degraded',sync:'OutOfSync',state:'Degraded',pendingOperation:false,operation:{...app.operation,phase:'Failed',revision:'b'.repeat(40),finishedAt:'2099-01-01T00:00:00Z',message:'검증용 동기화 실패'}});
+    try{await page.goto(origin+listPath+'?app='+appName);await previewReady();for(const text of ['오래됐거나','일치하지 않습니다','검증용 동기화 실패'])await previewDialog.locator('.preview-issue').filter({hasText:text}).waitFor();assert.ok(!(await previewDialog.getByRole('region',{name:'최근 배포',exact:true}).innerText()).includes('2099'));assert.equal(await previewDialog.locator('.preview-no-issues').count(),0);}finally{state.catalogApplications=null;}
+  });
+  await check('preview with no applied history reports missing evidence instead of a fabricated deployment',async()=>{
+    state.catalogApplications=structuredClone(projected.applications);const app=state.catalogApplications.find(a=>a.name===appName);Object.assign(app,{history:[],deployedRevision:null,operation:{...app.operation,phase:'NotRun',revision:null,finishedAt:null}});
+    try{await page.goto(origin+listPath+'?app='+appName);await previewReady();await previewDialog.getByText('확인된 적용 기록이 없습니다.',{exact:true}).waitFor();assert.equal(await previewDialog.getByRole('region',{name:'최근 배포',exact:true}).locator('code').count(),0);await nativeOnly();}finally{state.catalogApplications=null;}
   });
   await check('default summary card opens the RCC-native graphical detail without loading the original frontend',async()=>{
     await page.goto(origin+'/argocd');await page.waitForURL(u=>u.pathname==='/argocd/summary');
