@@ -31,6 +31,8 @@ const manifest = JSON.parse(fs.readFileSync(path.join(assets, 'manifest.json'), 
 const traces = [],
   streams = new Set();
 const state = {
+  staleManifest: false,
+  manifestRequests: [],
   blockedExistingStyles: [],
   consoleCalls: 0,
   manageCalls: 0,
@@ -80,6 +82,13 @@ const server = http.createServer((req, res) => {
     const file = path.resolve(assets, p.slice('/argocd-assets/v3.5.5/'.length));
     if (!file.startsWith(assets + path.sep) || !fs.existsSync(file))
       return send({ error: 'fixture missing asset' }, 404);
+    if (p.endsWith('/manifest.json')) {
+      const tag='"equal-size-regression"';
+      state.manifestRequests.push({stale:state.staleManifest,conditional:req.headers['if-none-match'] || ''});
+      if(req.headers['if-none-match']===tag) {res.writeHead(304,{etag:tag,'cache-control':'public, max-age=3600'});return res.end();}
+      const body=state.staleManifest?JSON.stringify({...manifest,entryIntegrity:'sha384-'+Buffer.alloc(48,1).toString('base64')},null,2)+'\n':fs.readFileSync(file);
+      res.writeHead(200,{'content-type':'application/json',etag:tag,'cache-control':'public, max-age=3600'});return res.end(body);
+    }
     const types = {
       '.js': 'text/javascript',
       '.css': 'text/css',
@@ -410,8 +419,19 @@ try {
     await page.screenshot({ path: path.join(root, 'rcc-argocd-default-desktop.png') });
     await page.goto(origin + '/argocd/');
     await page.waitForURL(url => url.pathname === '/argocd/summary');
+  });
+  await check('same-size stale manifest cache is bypassed before loading the pinned optional-original runtime', async () => {
+    await context.unroute('**/*');
+    state.staleManifest=true;
+    await page.evaluate(async()=>{const response=await fetch('/argocd-assets/v3.5.5/manifest.json',{cache:'reload'});await response.text();});
+    const primed=state.manifestRequests.length;
+    await page.evaluate(async()=>{await (await fetch('/argocd-assets/v3.5.5/manifest.json')).text();});
+    assert.equal(state.manifestRequests.length,primed,'the old manifest must actually be in browser cache');
+    state.staleManifest=false;
     await page.getByRole('link', { name: '원본 전체 관리 화면으로 이동', exact: true }).click();
     await page.waitForURL(origin + '/argocd/original/applications');
+    await page.locator('os-argocd-original-page').getByText('Applications',{exact:true}).first().waitFor({timeout:18000});
+    assert.ok(state.manifestRequests.some(r=>!r.stale&&!r.conditional));
   });
   await page.goto(origin + '/argocd/original/applications');
   await page

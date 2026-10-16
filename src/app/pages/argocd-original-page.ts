@@ -51,7 +51,9 @@ async function originalModule(): Promise<NativeMount> {
   if (scriptLoading) return scriptLoading;
   scriptLoading = (async () => {
     const response = await fetch(ASSETS + 'manifest.json', {
-      cache: 'no-cache',
+      // Content integrity, not mtime/length validators, identifies this mutable
+      // manifest. Reproducible images can keep the same ETag across releases.
+      cache: 'no-store',
       signal: AbortSignal.timeout(10000),
     });
     if (!response.ok) throw new Error('원본 화면 배포 파일을 읽지 못했습니다.');
