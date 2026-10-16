@@ -34,24 +34,28 @@ import { AGENT_VOICE_ICONS } from './agent-voice-icons';
         [disabled]="!store.canChat() && !store.busy()" [placeholder]="placeholder()"
         (input)="grow()" (keydown)="onKey($event)" aria-label="AI 에이전트에게 메시지"></textarea>
       <div class="cmp-voice-state" role="status" aria-live="polite">
-        @if (store.voice.state().phase === 'listening') {
-          <span class="cmp-listening">● 한국어 듣는 중…</span>
+        @if (['starting', 'listening', 'reconnecting', 'finishing'].includes(store.voice.state().phase)) {
+          @if (store.voice.state().phase === 'listening') { <span class="cmp-listening">● 한국어 듣는 중…</span> }
+          @else if (store.voice.state().phase === 'starting') { <span>마이크를 준비하는 중…</span> }
+          @else if (store.voice.state().phase === 'reconnecting') { <span>음성 인식을 다시 연결하는 중…</span> }
+          @else { <span>입력을 마무리하는 중…</span> }
           <span>{{ store.voice.state().interim }}</span>
-          <button type="button" class="cmp-action" (click)="store.voice.finish()">입력 마치기</button>
+          <button type="button" class="cmp-action" (click)="store.voice.finish()" [disabled]="store.voice.state().phase === 'finishing'">{{ store.voice.conversation() ? '듣기 중지' : '입력 마치기' }}</button>
         } @else if (store.voice.state().phase === 'speaking') {
           <span>한국어 답변을 읽는 중…</span>
-          <button type="button" class="cmp-action" (click)="store.voice.stop()">읽기 중지</button>
-        }
-        @if (store.voice.state().error) { <span class="cmp-voice-error">{{ store.voice.state().error }}</span> }
+          <button type="button" class="cmp-action" (click)="store.stopReading()">읽기 중지</button>
+        } @else if (store.busy() && store.voice.conversation()) { <span>폴의 답변을 기다리는 중… 마이크는 잠시 쉽니다.</span> }
+        @if (store.voice.playbackNotice()) { <span>{{ store.voice.playbackNotice() }}</span> }
+        @if (store.voice.state().error && !store.voice.playbackNotice()) { <span class="cmp-voice-error">{{ store.voice.state().error }}</span> }
       </div>
       <div class="cmp-voice-bar" aria-label="한국어 음성 대화">
-        <button type="button" class="cmp-action" (click)="store.startDictation()" [disabled]="!store.canChat() || !store.voice.canRecognize" [attr.aria-pressed]="store.voice.state().phase === 'listening'" title="한국어로 말해 입력하고, 확인 후 보내세요"><os-cicon [icon]="icons.microphone" />마이크 입력</button>
+        <button type="button" class="cmp-action" (click)="store.startDictation()" [disabled]="!store.canChat() || !store.voice.canRecognize || store.voice.state().phase === 'finishing'" [attr.aria-pressed]="store.voice.dictating()" title="여러 문장을 말해 입력하고, 입력 마치기 후 확인해 보내세요"><os-cicon [icon]="icons.microphone" />마이크 입력</button>
         <button type="button" class="cmp-action" (click)="store.toggleVoiceConversation()" [disabled]="!store.voice.canRecognize || !store.voice.canSpeak || (!store.canChat() && !store.voice.conversation())" [attr.aria-pressed]="store.voice.conversation()"><os-cicon [icon]="icons['chat-bot']" />{{ store.voice.conversation() ? '음성 대화 끄기' : '음성 대화 켜기' }}</button>
         <button type="button" class="cmp-action" (click)="store.toggleReadReplies()" [disabled]="!store.voice.canSpeak" [attr.aria-pressed]="store.voice.readReplies()"><os-cicon [icon]="store.voice.readReplies()?icons['volume-up']:icons['volume-mute']" />답변 읽기 {{ store.voice.readReplies() ? '켜짐' : '꺼짐' }}</button>
       </div>
       @if (!store.voice.canRecognize) { <p class="cmp-voice-help">마이크 입력은 보안 연결의 Chrome 또는 Edge에서 사용할 수 있습니다.</p> }
-      @if (store.voice.conversation()) { <p class="cmp-voice-help">말을 마치면 자동 전송하고 답변을 읽습니다. 변경 승인과 추가 인증은 화면에서 진행합니다.</p> }
-      <small class="cmp-voice-help">마이크 인식은 브라우저의 한국어 음성 서비스를 사용합니다.</small>
+      @if (store.voice.conversation()) { <p class="cmp-voice-help">말을 마치면 자동 전송합니다. 답변 중에는 마이크를 쉬고 다음 듣기로 돌아옵니다. 변경 승인과 추가 인증은 화면에서 진행합니다.</p> }
+      <small class="cmp-voice-help">마이크 입력은 여러 문장을 누적합니다. 입력 마치기를 누른 뒤 확인해 보내세요. 무음이나 인식 종료 후에는 다시 연결합니다.</small>
       <div class="cmp-bar">
         <span class="cmp-hint">Enter 보내기 · Shift+Enter 줄바꿈</span>
         @if (store.busy()) {

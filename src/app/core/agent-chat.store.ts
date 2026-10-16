@@ -111,6 +111,7 @@ export class AgentChatStore {
     return this.sessions().find((s) => s.id === id)?.title || '대화';
   });
   private restoreEpoch = 0;
+  private readonly voiceResumeEpoch = signal<number | null>(null);
   private recoveryTimer: ReturnType<typeof setTimeout> | null = null;
   private restored = '';
   /** 텍스트 입력(ngModel 바인딩용 일반 필드). */
@@ -151,6 +152,12 @@ export class AgentChatStore {
     });
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe(() => {this.capturePageContext();this.openLinkedSession();});
     effect(()=>{if(this.auth.subject())this.openLinkedSession();});
+    effect(() => {
+      const pending = this.voiceResumeEpoch(), enabled = this.voice.conversation(), ready = this.canChat();
+      if (pending === null) return;
+      if (!enabled || pending !== this.restoreEpoch) { this.voiceResumeEpoch.set(null); return; }
+      if (ready) { this.voiceResumeEpoch.set(null); this.listenForVoiceTurn(); }
+    });
   }
 
   private storageKey(user: string): string {
@@ -347,16 +354,18 @@ export class AgentChatStore {
       if (id) void this.openSession({ id } as AgentSessionSummary);
       if (assistant.status === 'complete' && assistant.text && this.voice.readReplies()) {
         this.voice.speak(assistant.text, () => {
-          if (epoch === this.restoreEpoch && this.voice.conversation() && this.canChat()) this.listenForVoiceTurn();
+          this.resumeVoiceTurn(epoch);
         });
-      } else if (assistant.status === 'error') this.voice.stop();
+      } else if (assistant.status === 'complete') this.resumeVoiceTurn(epoch);
+      else this.voice.stop();
     }
   }
   startDictation(): void {
+    if (this.voice.dictating()) { this.voice.finish(); return; }
     if (!this.canChat()) return;
     this.voice.conversation.set(false);
     const epoch = this.restoreEpoch;
-    this.voice.start(text => { if (epoch === this.restoreEpoch) this.draft = appendDictation(this.draft, text); });
+    this.voice.start(text => { if (epoch === this.restoreEpoch) this.draft = appendDictation(this.draft, text); }, { continuous: true });
   }
   toggleVoiceConversation(): void {
     if (this.voice.conversation()) { this.voice.stop(); return; }
@@ -364,7 +373,13 @@ export class AgentChatStore {
     this.voice.conversation.set(true); this.voice.readReplies.set(true);
     this.listenForVoiceTurn();
   }
+  private resumeVoiceTurn(epoch: number): void {
+    if (epoch !== this.restoreEpoch || !this.voice.conversation()) return;
+    if (this.canChat()) this.listenForVoiceTurn();
+    else if (this.busy()) this.voiceResumeEpoch.set(epoch);
+  }
   private listenForVoiceTurn(): void {
+    this.voiceResumeEpoch.set(null);
     const epoch = this.restoreEpoch;
     this.voice.start(text => {
       if (epoch !== this.restoreEpoch || !this.voice.conversation() || !this.canChat()) return;
@@ -373,7 +388,13 @@ export class AgentChatStore {
   }
   toggleReadReplies(): void {
     this.voice.readReplies.update(value => !value);
-    if (!this.voice.readReplies()) this.voice.stop();
+    if (!this.voice.readReplies() && this.voice.state().phase === 'speaking') {
+      this.voice.pauseIO();
+      this.resumeVoiceTurn(this.restoreEpoch);
+    }
+  }
+  stopReading(): void {
+    this.voice.pauseIO(); this.resumeVoiceTurn(this.restoreEpoch);
   }
   readAloud(text: string): void { this.voice.conversation.set(false); this.voice.speak(text); }
   async resumeRoute(request: AgentRouteAuthRequest): Promise<void> {

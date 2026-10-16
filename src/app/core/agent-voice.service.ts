@@ -6,6 +6,8 @@ export class AgentVoiceService implements OnDestroy {
   readonly state = signal<VoiceState>({ phase: 'idle', interim: '', error: '' });
   readonly readReplies = signal(false);
   readonly conversation = signal(false);
+  readonly dictating = signal(false);
+  readonly playbackNotice = signal('');
   private readonly browser = window as unknown as { SpeechRecognition?: new () => RecognitionLike; webkitSpeechRecognition?: new () => RecognitionLike };
   private readonly Recognition = this.browser.SpeechRecognition || this.browser.webkitSpeechRecognition;
   private readonly controller = new AgentVoiceController({
@@ -24,21 +26,23 @@ export class AgentVoiceService implements OnDestroy {
   }, state => {
     this.state.set(state);
     if (state.phase === 'error') this.conversation.set(false);
-    if (state.phase !== 'listening' && this.timer) { clearTimeout(this.timer); this.timer = null; }
+    if (state.phase === 'idle' || state.phase === 'error') this.dictating.set(false);
+    if (state.phase === 'idle' && state.error) this.playbackNotice.set(state.error);
   });
-  private timer: ReturnType<typeof setTimeout> | null = null;
   readonly canRecognize = this.controller.canRecognize;
   readonly canSpeak = this.controller.canSpeak;
   private readonly hide = () => { if (document.hidden) this.stop(); };
   constructor() { document.addEventListener('visibilitychange', this.hide); }
-  start(deliver: (text: string) => void): void {
-    this.controller.start(deliver);
-    if (this.state().phase === 'listening') this.timer = setTimeout(() => this.finish(), 60000);
+  start(deliver: (text: string) => void, options: { continuous?: boolean } = {}): void {
+    if (document.hidden) return;
+    if (!this.conversation()) this.playbackNotice.set('');
+    this.controller.start(deliver, options);
+    this.dictating.set(options.continuous === true && ['starting', 'listening', 'reconnecting'].includes(this.state().phase));
   }
-  finish(): void { this.controller.finish(); }
-  speak(text: string, complete?: () => void): void { if(!document.hidden)this.controller.speak(text, complete); }
+  finish(): void { if (this.conversation()) this.stop(); else this.controller.finish(); }
+  speak(text: string, complete?: () => void): void { this.playbackNotice.set(''); if(!document.hidden)this.controller.speak(text, complete); }
   pauseIO(): void { this.controller.cancel(); }
-  stop(): void { this.conversation.set(false); this.controller.cancel(); }
+  stop(): void { this.conversation.set(false); this.controller.cancel(); this.playbackNotice.set(''); }
   reset(): void { this.stop(); this.readReplies.set(false); }
   ngOnDestroy(): void { document.removeEventListener('visibilitychange', this.hide); this.reset(); }
 }
