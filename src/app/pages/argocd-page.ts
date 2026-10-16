@@ -19,6 +19,7 @@ import { ARGO_TABS, ArgoApplication, ArgoDetail, ArgoEvent, ArgoManaged, ArgoNod
 const API = '/api/platform/argocd/applications';
 @Component({
   selector: 'os-argocd-page',
+  host: {'[class.native-tree-page]': "detailPage && tab() === 'resources' && resourceView() === 'tree'"},
   imports: [CommonModule, FormsModule, RouterLink, ClarityModule, CarbonIcon, ArgoResourceCanvas],
   templateUrl: './argocd-page.html', styleUrl: './argocd-page.scss', changeDetection: ChangeDetectionStrategy.OnPush,
 })

@@ -100,6 +100,14 @@
   --clr-card-border-radius: var(--os-radius);   /* 10px → 4px (플랫) */
 }
 
+/* Native Argo Tree consumes the shell's remaining height without page scroll. */
+main.content-area:has(> os-argocd-page.native-tree-page) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: clip !important;
+}
+
 main.content-area:has(> os-directus-page) {
   display: flex;
   flex-direction: column;

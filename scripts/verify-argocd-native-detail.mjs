@@ -436,20 +436,63 @@ try {
     await page.goForward();await ready('pods');assert.equal(new URL(page.url()).searchParams.get('view'),'pods');
     await controls.getByRole('button',{name:'트리',exact:true}).click();await ready();
   });
+  const geometry = [];
+  const noScroll = async (fit = true) => {
+    await page.waitForFunction(({fit}) => {
+      const v=document.querySelector('.graph-viewport'), main=document.querySelector('main.content-area');
+      if(!v || !main || v.clientHeight < 100)return false;
+      const r=v.getBoundingClientRect(), nodes=[...document.querySelectorAll('.graph-node')].map(n=>n.getBoundingClientRect());
+      return !fit || nodes.every(n=>n.left>=r.left-1 && n.top>=r.top+56 && n.right<=r.right+1 && n.bottom<=r.bottom+1);
+    },{fit});
+    const result=await page.evaluate(() => {
+      const v=document.querySelector('.graph-viewport'), main=document.querySelector('main.content-area');
+      v.scrollTo(200,200);main.scrollTo(200,200);
+      const rect=v.getBoundingClientRect();
+      return {size:{width:innerWidth,height:innerHeight},canvas:{width:rect.width,height:rect.height,bottom:rect.bottom,overflow:getComputedStyle(v).overflow,scrollTop:v.scrollTop,scrollLeft:v.scrollLeft},
+        page:{scrollTop:main.scrollTop,scrollLeft:main.scrollLeft,extraY:main.scrollHeight-main.clientHeight,extraX:main.scrollWidth-main.clientWidth},
+        document:{extraY:document.documentElement.scrollHeight-innerHeight,extraX:document.documentElement.scrollWidth-innerWidth},transform:getComputedStyle(document.querySelector('.graph-world')).transform};
+    });
+    assert.equal(result.canvas.overflow,'clip');assert.equal(result.canvas.scrollTop,0);assert.equal(result.canvas.scrollLeft,0);
+    assert.ok(result.canvas.bottom<=result.size.height,result);
+    assert.equal(result.page.scrollTop,0);assert.equal(result.page.scrollLeft,0);
+    assert.ok(result.page.extraY<=1,JSON.stringify(result));assert.ok(result.page.extraX<=1,JSON.stringify(result));
+    assert.ok(result.document.extraY<=1,JSON.stringify(result));assert.ok(result.document.extraX<=1,JSON.stringify(result));
+    geometry.push(result);return result;
+  };
+  await check('Tree auto-fits all nodes without canvas or page scroll on desktop, short, narrow and mobile viewports',async()=>{
+    for(const size of [{width:1600,height:1080},{width:1280,height:800},{width:760,height:900},{width:390,height:844}]){
+      await page.setViewportSize(size);await noScroll();if(size.width===390)await page.getByRole('button',{name:'메뉴 접기/펼치기',exact:true}).click();await noScroll();await page.screenshot({path:root+'/tree-fit-'+size.width+'.png'});
+    }
+    await page.setViewportSize({width:1600,height:1080});await noScroll();
+  });
+  await check('Tree zoom, wheel, drag and keyboard move only the clipped canvas; fit restores every node',async()=>{
+    const viewport=graph.locator('.graph-viewport'), world=graph.locator('.graph-world');
+    const first=(await noScroll()).transform;
+    await graph.getByRole('button',{name:'자원 트리 원래 크기'}).click();await page.waitForFunction(t=>getComputedStyle(document.querySelector('.graph-world')).transform!==t,first);await noScroll(false);
+    const before=await world.evaluate(el=>getComputedStyle(el).transform), box=await viewport.boundingBox();
+    await page.mouse.move(box.x+5,box.y+box.height-5);await page.mouse.down();await page.mouse.move(box.x+65,box.y+box.height-35);await page.mouse.up();
+    await page.waitForFunction(t=>getComputedStyle(document.querySelector('.graph-world')).transform!==t,before);await noScroll(false);
+    const moved=await world.evaluate(el=>getComputedStyle(el).transform);await page.mouse.wheel(40,60);
+    await page.waitForFunction(t=>getComputedStyle(document.querySelector('.graph-world')).transform!==t,moved);await noScroll(false);
+    await viewport.focus();const wheeled=await world.evaluate(el=>getComputedStyle(el).transform);await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(t=>getComputedStyle(document.querySelector('.graph-world')).transform!==t,wheeled);await noScroll(false);
+    await page.keyboard.press('Home');await noScroll();
+    fs.writeFileSync(path.join(root,'tree-viewport-geometry.json'),JSON.stringify(geometry,null,2)+'\n');
+  });
   await check('graph collapse/expand, zoom and fit change the real native drawing',async()=>{
-    const before=await graph.locator('.node-card').count();await graph.getByRole('button',{name:'하위 자원 접기',exact:true}).click();await page.waitForFunction(n=>document.querySelectorAll('os-argocd-resource-canvas .node-card').length<n,before);assert.ok(await graph.locator('.node-card').count()<before);
-    await graph.getByRole('button',{name:'모든 자원 펼치기'}).click();await waitCount(before);assert.equal(await graph.locator('.node-card').count(),before);
-    const percentage=()=>graph.getByRole('button',{name:'자원 트리 원래 크기'}).innerText();const prior=parseInt(await percentage());
-    await graph.getByRole('button',{name:'자원 트리 확대',exact:true}).click();await page.waitForFunction(n=>parseInt(document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent)>n,prior);assert.ok(parseInt(await percentage())>prior);
-    await graph.getByRole('button',{name:'자원 트리 원래 크기'}).click();await page.waitForFunction(()=>document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent.trim()==='100%');assert.equal(parseInt(await percentage()),100);
-    await graph.getByRole('button',{name:'트리 화면에 맞추기'}).click();await page.waitForFunction(()=>parseInt(document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent)<=100);assert.ok(parseInt(await percentage())<=100);
+    const before=await graph.locator('.node-card').count();await graph.getByRole('button',{name:'하위 자원 접기',exact:true}).click();await page.waitForFunction(n=>document.querySelectorAll('os-argocd-resource-canvas .node-card').length<n,before);assert.ok(await graph.locator('.node-card').count()<before);await noScroll();
+    await graph.getByRole('button',{name:'모든 자원 펼치기'}).click();await waitCount(before);assert.equal(await graph.locator('.node-card').count(),before);await noScroll();
+    const percentage=()=>graph.getByRole('button',{name:'자원 트리 원래 크기'}).innerText();const prior=parseFloat(await percentage());
+    await graph.getByRole('button',{name:'자원 트리 확대',exact:true}).click();await page.waitForFunction(n=>parseFloat(document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent)>n,prior);assert.ok(parseFloat(await percentage())>prior);
+    await graph.getByRole('button',{name:'자원 트리 원래 크기'}).click();await page.waitForFunction(()=>document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent.trim()==='100%');assert.equal(parseFloat(await percentage()),100);
+    await graph.getByRole('button',{name:'트리 화면에 맞추기'}).click();await page.waitForFunction(()=>parseFloat(document.querySelector('button[aria-label="자원 트리 원래 크기"]').textContent)<=100);assert.ok(parseFloat(await percentage())<=100);
   });
   await check('resource name/kind filtering retains observed ancestors and reports empty results honestly',async()=>{
     const pod=currentTree.find(n=>n.kind==='Pod');assert.ok(pod);
     await graph.getByRole('searchbox',{name:'상세 자원 검색'}).fill(pod.name);await graph.locator('.context-node').first().waitFor();assert.ok(await graph.locator('.node-card').count()>=2);assert.ok(await graph.locator('.context-node').count()>=1);
     await graph.getByRole('searchbox',{name:'상세 자원 검색'}).fill('not-an-existing-resource');await waitCount(1);assert.equal(await graph.locator('.node-card').count(),1);
     await graph.getByRole('searchbox',{name:'상세 자원 검색'}).fill('');await graph.getByRole('combobox',{name:'상세 자원 종류'}).selectOption('Service');await waitCount(currentTree.filter(n=>n.kind==='Service').length+1);assert.equal(await graph.locator('.node-card').count(),currentTree.filter(n=>n.kind==='Service').length+1);
-    await graph.getByRole('combobox',{name:'상세 자원 종류'}).selectOption('');
+    await graph.getByRole('combobox',{name:'상세 자원 종류'}).selectOption('');await waitCount(currentTree.length+1);await noScroll();
   });
   const deployment=currentTree.find(n=>n.kind==='Deployment');
   await check('resource node opens a native UID-bound inspector with real protected live and desired manifests',async()=>{
@@ -523,7 +566,7 @@ try {
   state.geometry = await page.evaluate(() => {
     const root = document.querySelector('.argo-original-host>div')?.shadowRoot;
     return [
-      ...document.querySelectorAll('.argo-original-host,.content-area,.os-nav'),
+      ...document.querySelectorAll('.argo-original-host,.content-area,.os-nav,.native-tree-page,.native-detail,.application-workspace,.detail-body,.graph-shell,.graph-viewport,.graph-world'),
       ...(root
         ? [
             ...root.querySelectorAll(
