@@ -7,6 +7,7 @@ export interface ArgoApplication {
   desiredRevision?: string | null; deployedRevision?: string | null; comparedAt?: string | null; freshness?: string;
   health?: string; sync?: string; autoSync?: boolean; prune?: boolean; selfHeal?: boolean; sourceBound?: boolean;
   syncEnabled?: boolean; pendingOperation?: boolean; managedBy?: string; images?: string[];
+  labels?: Record<string, string>;
   conditions?: { type: string; message: string }[]; resources?: ArgoResource[];
   history?: { id: number; revision: string | null; deployedAt: string | null; startedAt: string | null; actor: string }[];
   operation?: { phase: string; revision: string | null; startedAt: string | null; finishedAt: string | null; message: string };
@@ -43,6 +44,71 @@ export function filterApplications(apps: ArgoApplication[], search: string, proj
   const query = search.trim().toLocaleLowerCase('ko-KR');
   return apps.filter(a => (!query || [a.name, a.label, a.project, a.destinationNamespace, a.path].some(v => v?.toLocaleLowerCase('ko-KR').includes(query)))
     && (!project || a.project === project) && (!state || (state === 'attention' ? !a.available || a.state !== 'Healthy' || a.freshness !== 'Fresh' : a.sync === state)));
+}
+
+export type ApplicationFacet = 'sync' | 'health' | 'operation';
+export interface ApplicationFilters {
+  search: string; project: string; favoritesOnly: boolean; attentionOnly: boolean;
+  sync: string[]; health: string[]; operation: string[]; labels: string[];
+}
+export const APPLICATION_FACETS: Array<{ id: ApplicationFacet; label: string; options: Array<{ value: string; label: string }> }> = [
+  { id: 'sync', label: '동기화 상태', options: [
+    { value: 'Unknown', label: '확인 안 됨' }, { value: 'Synced', label: 'Git과 일치' }, { value: 'OutOfSync', label: 'Git과 불일치' }] },
+  { id: 'health', label: '건강 상태', options: [
+    { value: 'Progressing', label: '준비 중' }, { value: 'Suspended', label: '일시 중지' }, { value: 'Healthy', label: '정상' },
+    { value: 'Degraded', label: '확인 필요' }, { value: 'Missing', label: '자원 없음' }, { value: 'Unknown', label: '확인 안 됨' }] },
+  { id: 'operation', label: '작업 상태', options: [
+    { value: 'Running', label: '동기화 중' }, { value: 'Succeeded', label: '동기화 성공' }, { value: 'Error', label: '동기화 오류' },
+    { value: 'Failed', label: '동기화 실패' }, { value: 'NotRun', label: '실행 기록 없음' }, { value: 'Unknown', label: '확인 안 됨' }] },
+];
+export function emptyApplicationFilters(): ApplicationFilters {
+  return { search: '', project: '', favoritesOnly: false, attentionOnly: false, sync: [], health: [], operation: [], labels: [] };
+}
+export function applicationFacetValue(app: ArgoApplication, facet: ApplicationFacet): string {
+  if (!app.available) return 'Unknown';
+  const raw = facet === 'operation' ? (app.pendingOperation || ['Running', 'Terminating'].includes(app.operation?.phase || '') ? 'Running' : app.operation?.phase) : app[facet];
+  return APPLICATION_FACETS.find(f => f.id === facet)!.options.some(o => o.value === raw) ? raw! : 'Unknown';
+}
+export function filterApplicationCatalog(apps: ArgoApplication[], filters: ApplicationFilters, favorites: readonly string[], omit?: ApplicationFacet | 'labels'): ArgoApplication[] {
+  const base = filterApplications(apps, filters.search, filters.project, filters.attentionOnly ? 'attention' : '');
+  const labels = new Map<string, string[]>();
+  for (const selected of filters.labels) {
+    const separator = selected.indexOf('=');
+    if (separator < 1) continue;
+    const key = selected.slice(0, separator), value = selected.slice(separator + 1);
+    labels.set(key, [...(labels.get(key) || []), value]);
+  }
+  return base.filter(app => (!filters.favoritesOnly || favorites.includes(app.name))
+    && APPLICATION_FACETS.every(facet => facet.id === omit || !filters[facet.id].length || filters[facet.id].includes(applicationFacetValue(app, facet.id)))
+    && (omit === 'labels' || [...labels].every(([key, values]) => Object.hasOwn(app.labels || {}, key) && values.includes(app.labels![key]))));
+}
+export function applicationFacetCounts(apps: ArgoApplication[], filters: ApplicationFilters, favorites: readonly string[], facet: ApplicationFacet): Record<string, number> {
+  const counts = Object.fromEntries(APPLICATION_FACETS.find(f => f.id === facet)!.options.map(o => [o.value, 0]));
+  for (const app of filterApplicationCatalog(apps, filters, favorites, facet)) counts[applicationFacetValue(app, facet)]++;
+  return counts;
+}
+export function applicationLabelOptions(apps: ArgoApplication[], filters: ApplicationFilters, favorites: readonly string[]): Array<{ value: string; count: number }> {
+  const options = new Map<string, number>();
+  for (const app of apps) for (const [key, value] of Object.entries(app.labels || {})) options.set(key + '=' + value, 0);
+  for (const selected of filters.labels) if (!options.has(selected)) options.set(selected, 0);
+  for (const app of filterApplicationCatalog(apps, filters, favorites, 'labels')) {
+    for (const [key, value] of Object.entries(app.labels || {})) options.set(key + '=' + value, (options.get(key + '=' + value) || 0) + 1);
+  }
+  return [...options].sort(([a], [b]) => a.localeCompare(b)).map(([value, count]) => ({ value, count }));
+}
+export function readApplicationFilters(params: { get(key: string): string | null; getAll(key: string): string[] }): ApplicationFilters {
+  const filters = emptyApplicationFilters();
+  filters.search = (params.get('search') || '').slice(0, 500); filters.project = (params.get('project') || '').slice(0, 253);
+  filters.favoritesOnly = params.get('favorites') === 'true'; filters.attentionOnly = params.get('attention') === 'true';
+  for (const facet of APPLICATION_FACETS) filters[facet.id] = [...new Set(params.getAll(facet.id))].filter(v => facet.options.some(o => o.value === v));
+  filters.labels = [...new Set(params.getAll('labels'))].filter(v => v.length <= 380 && v.indexOf('=') > 0).slice(0, 100);
+  return filters;
+}
+export function applicationFilterQuery(filters: ApplicationFilters): Record<string, string | string[] | null> {
+  return { search: filters.search || null, project: filters.project || null, favorites: filters.favoritesOnly ? 'true' : null,
+    attention: filters.attentionOnly ? 'true' : null, sync: filters.sync.length ? filters.sync : null,
+    health: filters.health.length ? filters.health : null, operation: filters.operation.length ? filters.operation : null,
+    labels: filters.labels.length ? filters.labels : null };
 }
 export function flattenArgoTree(tree: ArgoTree, query = ''): Array<{ node: ArgoNode; depth: number }> {
   const nodes = new Map(tree.nodes.map(n => [n.uid, n])), emitted = new Set<string>(), result: Array<{ node: ArgoNode; depth: number }> = [];

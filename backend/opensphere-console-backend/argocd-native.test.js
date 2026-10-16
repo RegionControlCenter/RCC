@@ -69,6 +69,14 @@ async function request(api, suffix = '', method = 'GET', body, headers = {}) {
 }
 const syncBody = (more = {}) => ({ uid: UID, generation: 1, revision: REV, reason: '검토된 시험 배포 동기화', idempotencyKey: KEY, ...more });
 
+test('application labels expose metadata labels, not annotations or malformed values', () => {
+  const value=application();value.metadata.labels={team:'platform','app.kubernetes.io/part-of':'rcc',empty:'','invalid key':'x',oversized:'x'.repeat(64),object:{nested:'not-a-label'}};
+  value.metadata.annotations={'private-note':'must-not-project'};
+  const result=projectApp('rcc-cc1-web',value);
+  assert.deepEqual(result.labels,{team:'platform','app.kubernetes.io/part-of':'rcc',empty:''});
+  assert.ok(!JSON.stringify(result).includes('must-not-project'));
+  delete value.metadata.labels;assert.deepEqual(projectApp('rcc-cc1-web',value).labels,{});
+});
 test('four registered applications retain their fixed source/target and separate release ownership', () => {
   assert.equal(Object.keys(REGISTRY).length, 4);
   for (const name of Object.keys(REGISTRY)) { const value = application(name); assert.equal(sourceBound(name, value), true); assert.equal(projectApp(name, value).syncEnabled, name === 'rcc-cc1-web' || name === 'rcc-cc1-pilot'); }

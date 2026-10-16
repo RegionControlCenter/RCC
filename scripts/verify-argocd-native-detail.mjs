@@ -28,6 +28,9 @@ const { actualRead, apps, projects, projected } = JSON.parse(
   fs.readFileSync(values.snapshot, 'utf8'),
 );
 const resourceManifests = JSON.parse(fs.readFileSync(values.snapshot, 'utf8')).resourceManifests || {};
+// Preserve the protected response copy. Mixed filter cases below use an
+// explicitly synthetic catalog only, never fabricated production observations.
+for (const app of projected.applications) app.labels = apps.items.find(a => a.metadata.name === app.name)?.metadata.labels || {};
 const manifest = JSON.parse(fs.readFileSync(path.join(assets, 'manifest.json'), 'utf8'));
 const traces = [],
   streams = new Set();
@@ -43,10 +46,10 @@ const state = {
 };
 const exp = Math.floor(Date.now() / 1000) + 3600,
   subject = '00000000-0000-4000-8000-000000000001';
-const token = (aal) =>
+const token = (aal, identity = subject) =>
   Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url') +
   '.' +
-  Buffer.from(JSON.stringify({ sub: subject, exp, aal })).toString('base64url') +
+  Buffer.from(JSON.stringify({ sub: identity, exp, aal })).toString('base64url') +
   '.isolated-fixture-only';
 const user = {
   id: subject,
@@ -73,6 +76,7 @@ const server = http.createServer((req, res) => {
   );
   const url = new URL(req.url, 'http://127.0.0.1');
   const p = url.pathname;
+  const requestSubject = () => { try { return JSON.parse(Buffer.from((req.headers.authorization || '').split('.')[1], 'base64url')).sub || subject; } catch { return subject; } };
   const send = (body, status = 200) => {
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -100,12 +104,12 @@ const server = http.createServer((req, res) => {
   }
   if (p === '/api/identity/session')
     return send({
-      subject,
+      subject: requestSubject(),
       groups: state.admin ? ['console-admins'] : [],
       permissions: state.admin ? ['console.git.change'] : [],
     });
   if (req.method === 'GET' && p === '/api/platform/argocd/applications')
-    return send({ checkedAt: new Date().toISOString(), applications: projected.applications });
+    return send({ checkedAt: new Date().toISOString(), applications: state.catalogApplications || projected.applications });
   const summary = p.match(/^\/api\/platform\/argocd\/applications\/([^/]+)(?:\/(resources|events|logs|operations|delivery|resource))?$/);
   if (req.method === 'GET' && summary) {
     if (state.denyRead) return send({error:'조회 권한이 없습니다.'},403);
@@ -153,7 +157,7 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
-  if (p === '/auth/v1/user') return send(user);
+  if (p === '/auth/v1/user') return send({...user,id:requestSubject()});
   if (p.endsWith('/challenge')) return send({ id: 'fixture-challenge' });
   if (p.endsWith('/verify'))
     return send({
@@ -375,11 +379,11 @@ const context = await browser.newContext({
   timezoneId: 'Asia/Seoul',
 });
 await context.addInitScript(
-  ({ token, user, exp }) =>
-    sessionStorage.setItem(
+  ({ token, user, exp }) => {
+    if (!sessionStorage.getItem('opensphere.supabase.session')) sessionStorage.setItem(
       'opensphere.supabase.session',
       JSON.stringify({ access_token: token, refresh_token: 'fixture-only', expires_at: exp, user }),
-    ),
+    ); },
   { token: token('aal1'), user, exp },
 );
 await context.route('**/*', (route) =>
@@ -412,6 +416,77 @@ try {
   const ready=async(view='tree')=>{await page.locator('.native-detail').waitFor();await page.locator('.resource-view-switch button[aria-pressed="true"]').filter({hasText:({tree:'트리',list:'목록',pods:'파드'})[view]}).waitFor();await graph.waitFor();if(view==='tree')await graph.locator('.node-card').first().waitFor();else await graph.locator('tbody tr').first().waitFor();};
   const waitCount=async(n)=>page.waitForFunction(n=>document.querySelectorAll('os-argocd-resource-canvas .node-card').length===n,n);
   const nativeOnly=async()=>{assert.equal(state.consoleCalls,0);assert.equal(await page.locator('iframe,os-argocd-original-page').count(),0);assert.equal(await page.evaluate(()=>!!window.RccArgoOriginal),false);};
+  const listPath='/argocd/applications';
+  const catalogReady=async(n)=>{await page.getByRole('complementary',{name:'애플리케이션 필터'}).waitFor();await page.waitForFunction(n=>document.querySelectorAll('.application-card').length===n,n);};
+  const catalogNames=async()=>page.locator('.application-open > code').allTextContents();
+  const filter=label=>page.getByRole('checkbox',{name:label,exact:true});
+  const facetCount=async(label)=>Number(await filter(label).locator('..').locator('.facet-count').textContent());
+  const mixed=structuredClone(projected.applications);
+  for(let i=0;i<mixed.length;i++)Object.assign(mixed[i],{available:true,state:'Healthy',freshness:'Fresh',sync:i===1?'OutOfSync':'Synced',health:['Healthy','Degraded','Progressing','Healthy'][i],pendingOperation:i===2,operation:{...mixed[i].operation,phase:['Succeeded','Failed','Running','Succeeded'][i]},labels:{team:i<2?'platform':'agents',region:i%2?'cc2':'cc1'}});
+  mixed[3].available=false;state.catalogApplications=mixed;
+  await check('catalog status groups combine multiple selections and contextual counts without writes',async()=>{
+    await page.goto(origin+listPath);await catalogReady(4);
+    await filter('동기화 상태: Git과 일치').check();await catalogReady(2);
+    await filter('동기화 상태: Git과 불일치').check();await catalogReady(3);
+    await filter('건강 상태: 확인 필요').check();await catalogReady(1);
+    assert.deepEqual(await catalogNames(),[mixed[1].name]);assert.equal(await facetCount('건강 상태: 정상'),1);
+    await filter('작업 상태: 동기화 실패').check();await catalogReady(1);
+    assert.equal(await facetCount('동기화 상태: Git과 일치'),0);assert.equal(await facetCount('동기화 상태: Git과 불일치'),1);
+    assert.equal(state.writes.length,0);await nativeOnly();await page.setViewportSize({width:1600,height:1700});await page.locator('main.content-area').evaluate(el=>el.scrollTo(0,0));await page.screenshot({path:root+'/application-filters-desktop.png',fullPage:true});await page.setViewportSize({width:1600,height:1080});
+  });
+  await check('zero-result filters, unavailable status and reset remain explicit and usable',async()=>{
+    await page.goto(origin+listPath+'?sync=Synced&health=Degraded');await catalogReady(0);await page.getByText('검색 조건에 맞는 애플리케이션이 없습니다.',{exact:true}).waitFor();
+    assert.equal(await filter('동기화 상태: Git과 일치').isChecked(),true);assert.equal(await filter('동기화 상태: Git과 불일치').isDisabled(),false);
+    await page.getByRole('button',{name:'필터 초기화',exact:true}).click();await catalogReady(4);
+    await filter('건강 상태: 확인 안 됨').check();await catalogReady(1);assert.deepEqual(await catalogNames(),[mixed[3].name]);
+    assert.equal(await facetCount('작업 상태: 확인 안 됨'),1);
+  });
+  await check('label value unions, key intersections, search and project compose and survive reload',async()=>{
+    await page.goto(origin+listPath);await catalogReady(4);
+    await filter('라벨: team=platform').check();await catalogReady(2);
+    await filter('라벨: region=cc1').check();await catalogReady(1);
+    await filter('라벨: team=agents').check();await catalogReady(2);
+    await page.getByRole('combobox',{name:'프로젝트 필터'}).selectOption(mixed[0].project);await catalogReady(1);
+    await page.getByRole('searchbox',{name:'애플리케이션 검색'}).fill(mixed[0].name);await catalogReady(1);
+    await page.reload();await catalogReady(1);assert.deepEqual(await catalogNames(),[mixed[0].name]);assert.equal(await filter('라벨: region=cc1').isChecked(),true);
+    await page.goto(origin+listPath+'?labels=removed%3Dvalue');await catalogReady(0);await filter('라벨: removed=value').uncheck();await catalogReady(4);
+  });
+  await check('filter bookmarks and browser back/forward restore real checked controls and results',async()=>{
+    await page.goto(origin+listPath+'?sync=Synced');await catalogReady(2);await filter('건강 상태: 준비 중').check();await catalogReady(1);
+    await page.goBack();await catalogReady(2);assert.equal(await filter('건강 상태: 준비 중').isChecked(),false);
+    await page.goForward();await catalogReady(1);assert.equal(await filter('건강 상태: 준비 중').isChecked(),true);
+  });
+  await check('favorite buttons do not navigate or mutate servers and survive native detail/list round trips',async()=>{
+    await page.goto(origin+listPath);await catalogReady(4);const before=page.url();
+    await page.getByRole('button',{name:mixed[0].label+' 즐겨찾기',exact:true}).click();assert.equal(page.url(),before);
+    await filter('즐겨찾기만 보기').check();await catalogReady(1);await page.reload();await catalogReady(1);
+    await page.locator('.application-card').getByRole('link').click();await ready();assert.equal(new URL(page.url()).searchParams.get('favorites'),'true');
+    await page.getByRole('navigation',{name:'애플리케이션 경로'}).getByRole('link',{name:'애플리케이션',exact:true}).click();await catalogReady(1);
+    assert.equal(await filter('즐겨찾기만 보기').isChecked(),true);assert.equal(state.writes.length,0);
+  });
+  await check('favorite preferences are isolated by account and restored for the original subject',async()=>{
+    const other='00000000-0000-4000-8000-000000000002';
+    const switchSubject=async identity=>{await page.evaluate(({identity,jwt,user,exp})=>sessionStorage.setItem('opensphere.supabase.session',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',expires_at:exp,user:{...user,id:identity}})),{identity,jwt:token('aal1',identity),user,exp});await page.reload();};
+    await switchSubject(other);await catalogReady(0);
+    await filter('즐겨찾기만 보기').uncheck();await catalogReady(4);await page.getByRole('button',{name:mixed[1].label+' 즐겨찾기',exact:true}).click();
+    await switchSubject(subject);await catalogReady(4);assert.equal(await page.getByRole('button',{name:mixed[0].label+' 즐겨찾기',exact:true}).getAttribute('aria-pressed'),'true');assert.equal(await page.getByRole('button',{name:mixed[1].label+' 즐겨찾기',exact:true}).getAttribute('aria-pressed'),'false');
+  });
+  await check('same-account favorite storage updates other tabs without restarting the catalog',async()=>{
+    await filter('즐겨찾기만 보기').check();await catalogReady(1);
+    const peer=await context.newPage();try{await peer.goto(origin+listPath);await peer.locator('.application-card').first().waitFor();await peer.getByRole('button',{name:mixed[1].label+' 즐겨찾기',exact:true}).click();await catalogReady(2);}finally{await peer.close();}
+  });
+  await check('blocked preference storage reports memory-only favorites and mobile filters remain accessible',async()=>{
+    const blocked=await context.newPage();try{
+      await blocked.addInitScript(()=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k.startsWith('polyon.rcc.argocd.favorites.v1:'))throw new DOMException('fixture blocked','SecurityError');return original.call(this,k,v);};});
+      await blocked.setViewportSize({width:390,height:844});await blocked.goto(origin+listPath);await blocked.locator('.application-card').first().waitFor();await blocked.getByRole('button',{name:mixed[0].label+' 즐겨찾기',exact:true}).click();await blocked.getByRole('status').filter({hasText:'현재 화면에서만 유지됩니다.'}).waitFor();
+      const panel=blocked.getByRole('complementary',{name:'애플리케이션 필터'});await panel.scrollIntoViewIfNeeded();const sidebar=await panel.boundingBox();assert.ok(sidebar.width>200&&sidebar.width<=390&&sidebar.x>=0&&sidebar.x+sidebar.width<=390);await blocked.screenshot({path:root+'/application-filters-mobile.png',fullPage:true});
+    }finally{await blocked.close();}
+  });
+  await check('refresh updates facet counts from new observations without retaining unavailable healthy state',async()=>{
+    await page.goto(origin+listPath);await catalogReady(4);assert.equal(await facetCount('건강 상태: 정상'),1);
+    mixed[1].health='Healthy';await page.getByRole('button',{name:'새로고침',exact:true}).click();await page.waitForFunction(()=>document.querySelector('fieldset[data-facet="health"] input[aria-label="건강 상태: 정상"]').closest('label').querySelector('.facet-count').textContent.trim()==='2');
+    assert.equal(await facetCount('건강 상태: 확인 안 됨'),1);state.catalogApplications=null;await nativeOnly();
+  });
   await check('default summary card opens the RCC-native graphical detail without loading the original frontend',async()=>{
     await page.goto(origin+'/argocd');await page.waitForURL(u=>u.pathname==='/argocd/summary');
     await page.locator('.application-card').filter({hasText:appName}).getByRole('link').click();await ready();

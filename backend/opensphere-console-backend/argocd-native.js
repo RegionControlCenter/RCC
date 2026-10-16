@@ -68,6 +68,10 @@ function projectApp(name, object) {
   return { ...dto, label: entry.label, uid: object.metadata?.uid, generation: object.metadata?.generation,
     sourceBound: sourceBound(name, object), managedBy: entry.sync ? 'reviewed-git-delivery' : 'agent-release-control',
     syncEnabled: entry.sync && sourceBound(name, object),
+    // Application labels only, never annotations or a broader Kubernetes read.
+    labels: Object.fromEntries(Object.entries(object.metadata?.labels || {}).filter(([key, value]) =>
+      key.length <= 317 && /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\/)?[a-zA-Z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?$/.test(key)
+      && typeof value === 'string' && /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?)?$/.test(value)).slice(0, 100)),
     images: (object.status?.summary?.images || []).map(image => safeText(image, 240)).slice(0, 15),
     resources: (object.status?.resources || []).filter(item => item.kind !== 'Secret').slice(0, 300).map(item => ({
       group: safeText(item.group, 100), kind: safeText(item.kind, 80), name: safeText(item.name, 253),

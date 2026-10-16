@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { combineLatest } from 'rxjs';
 import { ArgoResourceCanvas, ResourceView } from './argocd-resource-canvas';
+import { argoFavoritesKey, readArgoFavorites, writeArgoFavorites } from './argocd-favorites';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { HttpService } from '../core/http.service';
@@ -14,7 +15,8 @@ import { formatKstDateTime } from '../core/kst-date-time';
 import { CarbonIcon } from '../os/carbon-icon';
 import { MANAGEMENT_CARBON_ICONS } from '../os/management-carbon-icons';
 import { ARGO_TABS, ArgoApplication, ArgoDetail, ArgoEvent, ArgoManaged, ArgoNode, ArgoOperation, ArgoTab, DeliveryProof,
-  applicationSummary, argoLabel, argoTone, filterApplications, flattenArgoTree, resourceKey } from './argocd-native-model';
+  APPLICATION_FACETS, ApplicationFacet, ApplicationFilters, applicationSummary, applicationFacetCounts, applicationLabelOptions,
+  applicationFilterQuery, readApplicationFilters, emptyApplicationFilters, filterApplicationCatalog, argoLabel, argoTone, flattenArgoTree, resourceKey } from './argocd-native-model';
 
 const API = '/api/platform/argocd/applications';
 @Component({
@@ -38,9 +40,16 @@ export class ArgoCdPage implements OnDestroy {
   readonly checkedAt = signal(''); readonly busy = signal(false); readonly error = signal('');
   readonly selected = signal(this.detailPage ? this.route.snapshot.paramMap.get('name') || '' : this.route.snapshot.queryParamMap.get('app') || '');
   readonly tab = signal<ArgoTab>(ARGO_TABS.includes(this.route.snapshot.queryParamMap.get('tab') as ArgoTab) ? this.route.snapshot.queryParamMap.get('tab') as ArgoTab : this.detailPage ? 'resources' : 'overview');
-  readonly search = signal(''); readonly project = signal(''); readonly stateFilter = signal('');
+  readonly catalogFilters = signal<ApplicationFilters>(emptyApplicationFilters());
+  readonly favorites = signal<string[]>([]); readonly favoriteError = signal('');
+  readonly facetDefinitions = APPLICATION_FACETS;
+  readonly facetCounts = computed(() => Object.fromEntries(APPLICATION_FACETS.map(f => [f.id, applicationFacetCounts(this.applications(), this.catalogFilters(), this.favorites(), f.id)])) as Record<ApplicationFacet, Record<string, number>>);
+  readonly labelOptions = computed(() => applicationLabelOptions(this.applications(), this.catalogFilters(), this.favorites()));
+  readonly catalogQuery = computed(() => applicationFilterQuery(this.catalogFilters()));
+  readonly detailQuery = computed(() => ({...this.catalogQuery(), view: 'tree'}));
+  readonly filtersActive = computed(() => { const f=this.catalogFilters(); return !!(f.search || f.project || f.favoritesOnly || f.attentionOnly || f.sync.length || f.health.length || f.operation.length || f.labels.length); });
   readonly projects = computed(() => [...new Set(this.applications().map(a => a.project).filter(Boolean))] as string[]);
-  readonly filtered = computed(() => filterApplications(this.applications(), this.search(), this.project(), this.stateFilter()));
+  readonly filtered = computed(() => filterApplicationCatalog(this.applications(), this.catalogFilters(), this.favorites()));
   readonly summary = computed(() => applicationSummary(this.applications()));
   readonly detail = signal<ArgoDetail | null>(null);
   readonly detailBusy = signal(false); readonly detailError = signal('');
@@ -66,7 +75,7 @@ export class ArgoCdPage implements OnDestroy {
     { id: 'logs', label: '파드 로그', icon: 'document' }, { id: 'history', label: '배포 이력', icon: 'execution-history' },
   ];
   readonly label = argoLabel; readonly tone = argoTone; readonly time = formatKstDateTime; readonly key = resourceKey;
-  private epoch = 0; private detailEpoch = 0; private sectionEpoch = 0; private disposed = false; private identity = ''; private wasAdmin = false;
+  private epoch = 0; private detailEpoch = 0; private sectionEpoch = 0; private disposed = false; private identity = ''; private wasAdmin = false; private favoritesOwner = '';
   private controller: AbortController | null = null; private detailController: AbortController | null = null; private sectionController: AbortController | null = null;
   private syncKey = ''; private syncTarget: { name: string; uid: string; generation: number; subject: string } | null = null;
   private syncInput: object | null = null;
@@ -76,6 +85,7 @@ export class ArgoCdPage implements OnDestroy {
   private nodeController: AbortController | null = null; private nodeEpoch = 0;
   private nodeFocus: HTMLElement | null = null;
   private readonly querySubscription = combineLatest([this.route.paramMap, this.route.queryParamMap]).subscribe(([path,params]) => {
+    this.catalogFilters.set(readApplicationFilters(params));
     const name = this.detailPage ? path.get('name') || '' : params.get('app') || '';
     const rawTab = params.get('tab') as ArgoTab;
     const tab = ARGO_TABS.includes(rawTab) ? rawTab : this.detailPage ? 'resources' : 'overview';
@@ -93,13 +103,42 @@ export class ArgoCdPage implements OnDestroy {
         // valid subject. Do not confuse that pending read with actual revocation.
         if (this.identity === subject && tokenValid && !authorizationReady) return;
         const valid = !!subject && admin && tokenValid;
-        if (this.identity !== subject || this.wasAdmin !== admin || !valid) {
+        if (this.identity !== subject || this.wasAdmin !== admin || !valid || this.favoritesOwner !== subject) {
           this.epoch++; this.controller?.abort(); this.applications.set([]); this.checkedAt.set(''); this.error.set(''); this.busy.set(false); this.resetDetail(); this.closeSync();
           this.identity = subject; this.wasAdmin = admin;
+          this.favoritesOwner = valid ? subject : '';
+          this.favorites.set([]); this.favoriteError.set('');
+          if (valid) this.restoreFavorites();
           if (valid) void this.refresh();
         }
       });
     });
+  }
+  setCatalogFilter(key: 'search' | 'project' | 'favoritesOnly' | 'attentionOnly', value: string | boolean): void {
+    this.catalogFilters.update(f => ({...f, [key]: value})); this.saveCatalogQuery(key === 'search');
+  }
+  toggleCatalogFacet(key: ApplicationFacet | 'labels', value: string): void {
+    this.catalogFilters.update(f => ({...f, [key]: f[key].includes(value) ? f[key].filter(v => v !== value) : [...f[key], value]}));
+    this.saveCatalogQuery();
+  }
+  resetCatalogFilters(): void { this.catalogFilters.set(emptyApplicationFilters()); this.saveCatalogQuery(); }
+  private saveCatalogQuery(replaceUrl = false): void {
+    void this.router.navigate([], { relativeTo: this.route, queryParams: this.catalogQuery(), queryParamsHandling: 'merge', replaceUrl });
+  }
+  toggleFavorite(app: ArgoApplication): void {
+    const subject = this.auth.subject();
+    if (!subject || subject !== this.identity || !this.auth.hasValidToken() || !this.perspective.isAdmin()) return;
+    const next = this.favorites().includes(app.name) ? this.favorites().filter(name => name !== app.name) : [...this.favorites(), app.name];
+    this.favorites.set(next);
+    try { writeArgoFavorites(localStorage, subject, next); this.favoriteError.set(''); }
+    catch { this.favoriteError.set('즐겨찾기를 브라우저에 저장하지 못했습니다. 현재 화면에서만 유지됩니다.'); }
+  }
+  private restoreFavorites(): void {
+    try { this.favorites.set(readArgoFavorites(localStorage, this.auth.subject())); this.favoriteError.set(''); }
+    catch { this.favorites.set([]); this.favoriteError.set('저장된 즐겨찾기를 읽지 못했습니다. 브라우저의 저장소 설정을 확인하세요.'); }
+  }
+  @HostListener('window:storage', ['$event']) onFavoritesStorage(event: StorageEvent): void {
+    if (this.auth.subject() && this.auth.hasValidToken() && this.perspective.isAdmin() && (event.key === null || event.key === argoFavoritesKey(this.auth.subject()))) this.restoreFavorites();
   }
   private async request<T>(path: string, init: RequestInit = {}, timeout = 18000): Promise<T> {
     const response = await this.http.request(API + path, { cache: 'no-store', ...init }, timeout);
@@ -210,7 +249,7 @@ export class ArgoCdPage implements OnDestroy {
   closeNode(): void { void this.router.navigate([], {relativeTo:this.route,queryParams:{node:null},queryParamsHandling:'merge'});requestAnimationFrame(()=>this.nodeFocus?.isConnected && this.nodeFocus.focus()); }
   @HostListener('document:keydown.escape') escapeNode() { if(this.detailPage && this.selectedNode() && !this.syncOpen())this.closeNode(); }
   setView(view: ResourceView): void { void this.router.navigate([], {relativeTo:this.route,queryParams:{view,tab:null},queryParamsHandling:'merge'}); }
-  changeApplication(name: string): void { void this.router.navigate(['/argocd/applications','argocd',name],{queryParams:{view:this.resourceView()}}); }
+  changeApplication(name: string): void { void this.router.navigate(['/argocd/applications','argocd',name],{queryParams:{...this.catalogQuery(),view:this.resourceView()}}); }
 
   openNodeLogs(node: ArgoNode): void { this.pod.set(node.name); this.logs.set([]); this.logsLoaded.set(false); this.selectTab('logs'); }
   async compare(hard: boolean): Promise<void> {

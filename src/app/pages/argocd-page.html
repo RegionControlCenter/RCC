@@ -2,7 +2,7 @@
   @if (!detailPage) {
   <header class="workspace-heading">
     <div class="heading-icon"><os-cicon [icon]="icons['deploy']" [size]="28" /></div>
-    <div><span class="eyebrow">중앙 배포 관리</span><h1>Argo CD <span>{{ listPage ? '애플리케이션' : '배포 요약' }}</span></h1><p>배포 대상과 자원 상태를 확인합니다. <a routerLink="/argocd/applications">애플리케이션 목록</a> · <a routerLink="/argocd/original/applications">원본 전체 관리 화면으로 이동</a></p></div>
+    <div><span class="eyebrow">중앙 배포 관리</span><h1>Argo CD <span>{{ listPage ? '애플리케이션' : '배포 요약' }}</span></h1><p>배포 대상과 자원 상태를 확인합니다. <a routerLink="/argocd/applications" [queryParams]="catalogQuery()">애플리케이션 목록</a> · <a routerLink="/argocd/original/applications">원본 전체 관리 화면으로 이동</a></p></div>
     <div class="heading-actions"><span class="live-indicator" [class.stale]="!!error()">{{ error() ? '조회 확인 필요' : '30초 자동 갱신' }}</span><button type="button" class="btn btn-outline btn-sm" (click)="refresh()" [disabled]="busy()"><os-cicon [icon]="icons['restart']" />{{ busy() ? '조회 중' : '새로고침' }}</button></div>
   </header>
   <div class="workspace-meta"><span>Argo CD (Continuous Delivery) · 중앙 제어 서버 CC1</span><time>{{ checkedAt() ? time(checkedAt()) : '첫 조회 대기' }}</time></div>
@@ -17,28 +17,49 @@
   <section class="application-catalog" aria-labelledby="app-catalog-heading">
     <div class="section-heading"><div><h2 id="app-catalog-heading">애플리케이션</h2><span>카드를 누르면 자원 관계와 애플리케이션 상세 화면이 열립니다.</span></div><span class="result-count">{{ filtered().length }}개 표시</span></div>
     <div class="catalog-filters">
-      <label class="search-control"><os-cicon [icon]="icons['application']" /><input class="clr-input" type="search" aria-label="애플리케이션 검색" placeholder="이름, 프로젝트, 네임스페이스 검색" [ngModel]="search()" (ngModelChange)="search.set($event)" /></label>
-      <label>프로젝트<select class="clr-select" aria-label="프로젝트 필터" [ngModel]="project()" (ngModelChange)="project.set($event)"><option value="">전체 프로젝트</option>@for (item of projects(); track item) { <option [value]="item">{{ item }}</option> }</select></label>
-      <label>상태<select class="clr-select" aria-label="동기화 상태 필터" [ngModel]="stateFilter()" (ngModelChange)="stateFilter.set($event)"><option value="">전체 상태</option><option value="Synced">Git과 일치</option><option value="OutOfSync">Git과 불일치</option><option value="attention">확인 필요</option></select></label>
+      <label class="search-control"><os-cicon [icon]="icons['application']" /><input class="clr-input" type="search" aria-label="애플리케이션 검색" placeholder="이름, 프로젝트, 네임스페이스 검색" [ngModel]="catalogFilters().search" (ngModelChange)="setCatalogFilter('search', $event)" /></label>
+      <label>프로젝트<select class="clr-select" aria-label="프로젝트 필터" [ngModel]="catalogFilters().project" (ngModelChange)="setCatalogFilter('project', $event)"><option value="">전체 프로젝트</option>@for (item of projects(); track item) { <option [value]="item">{{ item }}</option> }</select></label>
     </div>
+    @if (favoriteError()) { <div class="notice warning" role="status">{{ favoriteError() }}</div> }
+    <div class="catalog-layout">
+    <aside class="application-filters" aria-label="애플리케이션 필터">
+      <div class="filter-heading"><h3>애플리케이션 필터</h3><button type="button" class="text-button" (click)="resetCatalogFilters()" [disabled]="!filtersActive()">필터 초기화</button></div>
+      <label class="facet-option"><input type="checkbox" aria-label="즐겨찾기만 보기" [ngModel]="catalogFilters().favoritesOnly" (ngModelChange)="setCatalogFilter('favoritesOnly', $event)" /><span><span class="favorite-star" aria-hidden="true">★</span> 즐겨찾기만 보기</span></label>
+      <label class="facet-option"><input type="checkbox" aria-label="확인 필요만 보기" [ngModel]="catalogFilters().attentionOnly" (ngModelChange)="setCatalogFilter('attentionOnly', $event)" /><span>확인 필요만 보기</span></label>
+      <p class="filter-note">즐겨찾기는 이 브라우저에 사용자별로 저장됩니다.</p>
+      @for (facet of facetDefinitions; track facet.id) {
+        <fieldset class="facet-group" [attr.data-facet]="facet.id"><legend>{{ facet.label }}</legend>
+          @for (option of facet.options; track option.value) {
+            <label class="facet-option"><input type="checkbox" [attr.aria-label]="facet.label + ': ' + option.label" [ngModel]="catalogFilters()[facet.id].includes(option.value)" (ngModelChange)="toggleCatalogFacet(facet.id, option.value)" /><span [class]="'facet-state ' + tone(option.value)"><span class="facet-dot" aria-hidden="true"></span>{{ option.label }}</span><span class="facet-count" [attr.aria-label]="facetCounts()[facet.id][option.value] + '개'">{{ facetCounts()[facet.id][option.value] }}</span></label>
+          }
+        </fieldset>
+      }
+      <details class="label-filters" open><summary>라벨</summary>
+        @for (option of labelOptions(); track option.value) {
+          <label class="facet-option label-option"><input type="checkbox" [attr.aria-label]="'라벨: ' + option.value" [ngModel]="catalogFilters().labels.includes(option.value)" (ngModelChange)="toggleCatalogFacet('labels', option.value)" /><code>{{ option.value }}</code><span class="facet-count">{{ option.count }}</span></label>
+        } @empty { <p class="filter-note">조회된 애플리케이션 라벨이 없습니다.</p> }
+      </details>
+      <p class="filter-note">상태별 건수는 같은 상태 그룹의 선택을 제외한 나머지 조건을 반영합니다. 라벨 건수는 라벨 조건을 제외합니다.</p>
+    </aside>
     <div class="application-grid" [attr.aria-busy]="busy()">
       @for (app of filtered(); track app.name) {
         <article class="application-card" [class.selected]="selected() === app.name">
-          <a class="application-open" [routerLink]="['/argocd/applications', 'argocd', app.name]" [queryParams]="{ view: 'tree' }" [attr.aria-label]="app.label + ' 상세 열기'">
+          <a class="application-open" [routerLink]="['/argocd/applications', 'argocd', app.name]" [queryParams]="detailQuery()" [attr.aria-label]="app.label + ' 상세 열기'">
           <div class="app-card-heading"><os-cicon [icon]="icons[app.managedBy === 'agent-release-control' ? 'container-runtime' : 'application']" [size]="22" /><strong>{{ app.label }}</strong><span class="selection-mark" aria-hidden="true">→</span></div>
           <code>{{ app.name }}</code>
           <div class="app-state-row"><span class="status" [class]="'status ' + tone(app.health || app.state)">{{ label(app.health || app.state) }}</span><span class="status" [class]="'status ' + tone(app.sync)">{{ label(app.sync) }}</span>@if (app.freshness && app.freshness !== 'Fresh') { <span class="stale-label">비교 지연</span> }</div>
           <div class="app-card-footer"><span>{{ app.destinationNamespace || '대상 조회 안 됨' }}</span><span>{{ short(app.deployedRevision) }}</span></div>
           @if (!app.available) { <p class="card-error">{{ app.detail }}</p> }
           </a>
-          <button type="button" class="application-preview text-button" [attr.aria-label]="app.label + ' 요약 미리보기'" [attr.aria-pressed]="selected() === app.name" (click)="choose(app)">요약 미리보기</button>
+          <div class="application-card-actions"><button type="button" class="favorite-button" [class.is-favorite]="favorites().includes(app.name)" [attr.aria-label]="app.label + ' 즐겨찾기'" [attr.aria-pressed]="favorites().includes(app.name)" (click)="toggleFavorite(app)"><span aria-hidden="true">{{ favorites().includes(app.name) ? '★' : '☆' }}</span> 즐겨찾기</button><button type="button" class="application-preview text-button" [attr.aria-label]="app.label + ' 요약 미리보기'" [attr.aria-pressed]="selected() === app.name" (click)="choose(app)">요약 미리보기</button></div>
         </article>
       } @empty { <div class="empty-state">{{ busy() ? '관리 대상을 조회하고 있습니다.' : error() ? '관리 대상 목록을 읽지 못했습니다.' : '검색 조건에 맞는 애플리케이션이 없습니다.' }}</div> }
+    </div>
     </div>
   </section>
 
   } @else {
-    <nav class="native-breadcrumb" aria-label="애플리케이션 경로"><a routerLink="/argocd/applications">애플리케이션</a><span aria-hidden="true">/</span><strong>{{ selected() }}</strong><select aria-label="상세 애플리케이션 선택" [ngModel]="selected()" (ngModelChange)="changeApplication($event)">@for (item of applications(); track item.name) { <option [value]="item.name">{{ item.label }} · {{ item.name }}</option> }</select><a routerLink="/argocd/summary">배포 요약</a></nav>
+    <nav class="native-breadcrumb" aria-label="애플리케이션 경로"><a routerLink="/argocd/applications" [queryParams]="catalogQuery()">애플리케이션</a><span aria-hidden="true">/</span><strong>{{ selected() }}</strong><select aria-label="상세 애플리케이션 선택" [ngModel]="selected()" (ngModelChange)="changeApplication($event)">@for (item of applications(); track item.name) { <option [value]="item.name">{{ item.label }} · {{ item.name }}</option> }</select><a routerLink="/argocd/summary" [queryParams]="catalogQuery()">배포 요약</a></nav>
     @if (error() || detailError()) { <div class="notice danger" role="alert">{{ error() || detailError() }}<button type="button" class="text-button" (click)="refresh()">다시 조회</button></div> }
     @if (busy() && !active()) { <p class="loading-line" role="status">애플리케이션 상세를 조회하고 있습니다.</p> }
     @if (nodeError() && !selectedNode()) { <div class="notice warning" role="alert">{{ nodeError() }}<button type="button" class="text-button" (click)="closeNode()">선택 해제</button></div> }

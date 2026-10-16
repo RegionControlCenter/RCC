@@ -14,7 +14,7 @@ directory = Path(__file__).resolve().parent
 kube = str(directory.parent / 'rcc/kubectl-cc1')
 payload = json.loads(Path(sys.argv[1]).read_text())
 authorization = payload.get('authorization', {})
-if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852', '47910', '47948', '47958', '47975', '48014', '48027', '48039', '48045', '48048', '48076', '48095', '48104', '48109', '48123', '48132', '48135', '48140', '48147', 'attachment-ded54423-2ddd-47a9-9015-441a62ff1979']:
+if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852', '47910', '47948', '47958', '47975', '48014', '48027', '48039', '48045', '48048', '48076', '48095', '48104', '48109', '48123', '48132', '48135', '48140', '48147', '48157', 'attachment-ded54423-2ddd-47a9-9015-441a62ff1979']:
     raise SystemExit('Explicit bootstrap or read-only RCC status UI authorization is required')
 if authorization.get('sourceMessage') == '47598' and authorization.get('scope') != 'RCC Argo CD read-only management menu and status':
     raise SystemExit('Read-only status UI authorization does not permit another delivery scope')
@@ -108,6 +108,12 @@ if authorization.get('sourceMessage') == '48104' and (
         any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'ARGOCD-PAGE-FLOW.md']
             for file in payload.get('files', []))):
     raise SystemExit('Original page flow is bound to Telegram 48104 and its follow-up, and may change only the reviewed RCC web image and navigation documentation; original assets, backend, authority and delivery ownership remain unchanged')
+if authorization.get('sourceMessage') == '48157' and (
+        authorization.get('requester') != '7506104055' or
+        authorization.get('scope') != 'RCC application status label and favorite filters' or
+        any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'ARGOCD-APPLICATION-FILTERS.md']
+            for file in payload.get('files', []))):
+    raise SystemExit('Application filters are bound to Telegram 48157; only reviewed RCC web image and filter documentation may change, without expanding mutation authority')
 if authorization.get('sourceMessage') == '48147' and (
         authorization.get('requester') != '7506104055' or
         authorization.get('scope') != 'RCC full-width natural-height Argo CD Tree canvas' or
