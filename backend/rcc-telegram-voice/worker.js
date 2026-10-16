@@ -27,7 +27,7 @@ function speakable(text) {
 function replyParts(result) {
  const text=String(result.text||'').trim();const url=result.consoleUrl;
  const footer=url?`\n\nRCC에서 대화·추가 인증·변경 승인: ${url}`:'';
- const body=(text||'22의 답변을 완료하지 못했습니다. RCC에서 실행 상태를 확인해 주세요.').slice(0,12000)+(text.length>12000?'\n(전체 답변은 RCC에서 확인해 주세요.)':'')+footer;
+ const body=(text||'폴의 답변을 완료하지 못했습니다. RCC에서 실행 상태를 확인해 주세요.').slice(0,12000)+(text.length>12000?'\n(전체 답변은 RCC에서 확인해 주세요.)':'')+footer;
  const chunks=[];for(let i=0;i<body.length;i+=3500)chunks.push(body.slice(i,i+3500));return chunks;
 }
 function atomicJson(file,value) {
