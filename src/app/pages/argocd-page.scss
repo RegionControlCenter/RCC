@@ -50,6 +50,14 @@ h2 { font-size: .9rem; line-height: 1.5; font-weight: 600; }
 .favorite-star, .favorite-button.is-favorite { color: #986600; }
 .label-filters { border-top: 1px solid var(--argo-border); padding-top: 14px; margin-top: 14px; }.label-filters summary { font-size: 12px; font-weight: 600; cursor: pointer; }.label-option { align-items: flex-start; }.label-option input { margin-top: 2px; }.label-option code { font-size: 11px; line-height: 17px; }
 .application-card-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; margin-top: 12px; }
+.card-deployment-actions { display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px; }
+.card-deployment-actions .btn { margin:0;display:inline-flex;align-items:center;gap:5px; }
+.card-sync-state { margin:7px 0 0;font-size:12px;line-height:1.6;color:var(--argo-muted);overflow-wrap:anywhere; }
+.catalog-sync-result a { overflow-wrap:anywhere; }
+.release-steps { padding-left:1.1rem;font-size:14px;line-height:1.7; }
+.release-steps li { margin-bottom:10px; }
+.release-links { display:flex;flex-wrap:wrap;gap:8px; }
+.agent-release-modal code,.application-sync-modal strong { overflow-wrap:anywhere; }
 .application-card-actions .application-preview { margin: 0; }.favorite-button { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; line-height: 20px; background: transparent; border: 1px solid var(--argo-border); border-radius: 4px; padding: 3px 7px; color: var(--argo-muted); }.favorite-button span { font-size: 18px; }
 .catalog-layout .application-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 1450px) { .catalog-layout .application-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

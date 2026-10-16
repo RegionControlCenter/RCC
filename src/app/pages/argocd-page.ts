@@ -16,7 +16,7 @@ import { CarbonIcon } from '../os/carbon-icon';
 import { MANAGEMENT_CARBON_ICONS } from '../os/management-carbon-icons';
 import { ARGO_TABS, ArgoApplication, ArgoDetail, ArgoEvent, ArgoManaged, ArgoNode, ArgoOperation, ArgoTab, DeliveryProof,
   APPLICATION_FACETS, ApplicationFacet, ApplicationFilters, applicationSummary, applicationPreviewSummary, applicationFacetCounts, applicationLabelOptions,
-  applicationFilterQuery, readApplicationFilters, emptyApplicationFilters, filterApplicationCatalog, argoLabel, argoTone, flattenArgoTree, resourceKey } from './argocd-native-model';
+  applicationFilterQuery, readApplicationFilters, emptyApplicationFilters, filterApplicationCatalog, applicationSyncState, argoLabel, argoTone, flattenArgoTree, resourceKey } from './argocd-native-model';
 
 const API = '/api/platform/argocd/applications';
 @Component({
@@ -46,6 +46,7 @@ export class ArgoCdPage implements OnDestroy {
   readonly facetCounts = computed(() => Object.fromEntries(APPLICATION_FACETS.map(f => [f.id, applicationFacetCounts(this.applications(), this.catalogFilters(), this.favorites(), f.id)])) as Record<ApplicationFacet, Record<string, number>>);
   readonly labelOptions = computed(() => applicationLabelOptions(this.applications(), this.catalogFilters(), this.favorites()));
   readonly catalogQuery = computed(() => applicationFilterQuery(this.catalogFilters()));
+  readonly syncHistoryQuery = computed(() => ({...this.catalogQuery(), tab: 'history'}));
   readonly detailQuery = computed(() => ({...this.catalogQuery(), view: 'tree'}));
   readonly filtersActive = computed(() => { const f=this.catalogFilters(); return !!(f.search || f.project || f.favoritesOnly || f.attentionOnly || f.sync.length || f.health.length || f.operation.length || f.labels.length); });
   readonly projects = computed(() => [...new Set(this.applications().map(a => a.project).filter(Boolean))] as string[]);
@@ -68,6 +69,12 @@ export class ArgoCdPage implements OnDestroy {
   readonly proof = signal<DeliveryProof | null>(null);
   readonly syncOpen = signal(false); readonly syncBusy = signal(false); readonly syncError = signal('');
   readonly syncReason = signal(''); readonly syncResult = signal(''); readonly comparing = signal(false);
+  readonly syncApplication = signal<ArgoApplication | null>(null);
+  readonly syncResultTarget = signal('');
+  readonly releaseApplication = signal<ArgoApplication | null>(null);
+  readonly syncState = applicationSyncState;
+  private syncTrigger: HTMLElement | null = null;
+  private releaseTrigger: HTMLElement | null = null;
   readonly syncFrozen = signal(false);
   readonly previewOpen = computed(() => !this.detailPage && !!this.selected() && this.auth.hasValidToken() && this.perspective.isAdmin());
   readonly previewBlocked = computed(() => this.syncOpen() || this.stepUp.open());
@@ -96,7 +103,7 @@ export class ArgoCdPage implements OnDestroy {
     if (!this.detailPage && params.has('tab')) void this.router.navigate([], {relativeTo:this.route,queryParams:{tab:null},queryParamsHandling:'merge',replaceUrl:true});
     const view = params.get('view');
     this.resourceView.set(['tree','list','pods'].includes(view || '') ? view as ResourceView : 'tree');
-    if (name !== this.selected()) { this.closeSync(); this.selected.set(name); this.resetDetail(); if (name && this.detailPage) void this.loadDetail(); }
+    if (name !== this.selected()) { this.closeSync(); this.closeRelease(); this.selected.set(name); this.resetDetail(); if (name && this.detailPage) void this.loadDetail(); }
     if (this.tab() !== tab) { this.tab.set(tab); if (this.detailPage && this.detail()) void this.loadSection(); }
     this.synchronizeNode();
   });
@@ -109,7 +116,7 @@ export class ArgoCdPage implements OnDestroy {
         if (this.identity === subject && tokenValid && !authorizationReady) return;
         const valid = !!subject && admin && tokenValid;
         if (this.identity !== subject || this.wasAdmin !== admin || !valid || this.favoritesOwner !== subject) {
-          this.epoch++; this.controller?.abort(); this.applications.set([]); this.checkedAt.set(''); this.error.set(''); this.busy.set(false); this.resetDetail(); this.closeSync();
+          this.epoch++; this.controller?.abort(); this.applications.set([]); this.checkedAt.set(''); this.error.set(''); this.busy.set(false); this.resetDetail(); this.closeSync(); this.closeRelease();
           this.identity = subject; this.wasAdmin = admin;
           this.favoritesOwner = valid ? subject : '';
           this.favorites.set([]); this.favoriteError.set('');
@@ -278,21 +285,36 @@ export class ArgoCdPage implements OnDestroy {
     catch (error) { if (epoch === this.epoch && name === this.selected()) this.detailError.set(this.message(error)); }
     finally { this.comparing.set(false); }
   }
-  async openSync(): Promise<void> {
-    const app = this.detail()?.application;
-    if (!app?.syncEnabled || !app.uid || !app.generation || this.syncBusy()) return;
+  openRelease(app: ArgoApplication, event?: Event): void {
+    if (this.syncOpen() || !this.auth.hasValidToken() || !this.perspective.isAdmin() || app.managedBy !== 'agent-release-control') return;
+    this.releaseTrigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    this.releaseApplication.set(app);
+  }
+  closeRelease(): void {
+    if (!this.releaseApplication()) return;
+    this.releaseApplication.set(null);
+    const trigger = this.releaseTrigger; this.releaseTrigger = null;
+    requestAnimationFrame(() => trigger?.isConnected && trigger.focus({preventScroll:true}));
+  }
+  releaseManagementRoute(app: ArgoApplication): string {
+    return app.name === 'rcc-cc1-openclaw-system' ? '/agent/system' : app.name === 'rcc-cc1-openclaw-personal' ? '/agent/gateways' : '/agent/version';
+  }
+  async openSync(app: ArgoApplication | null = this.detail()?.application || null, event?: Event): Promise<void> {
+    if (!app || !app.uid || !app.generation || this.syncState(app).kind !== 'ready' || this.syncOpen() || this.syncBusy() || this.busy() || this.detailBusy() || this.error() || this.detailError() || !this.auth.hasValidToken() || !this.perspective.isAdmin()) return;
+    this.syncTrigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    this.syncApplication.set(app);
     this.syncTarget = { name: app.name, uid: app.uid, generation: app.generation, subject: this.auth.subject() };
     this.syncKey = crypto.randomUUID(); this.syncInput = null; this.syncFrozen.set(false); this.syncOpen.set(true); this.syncError.set(''); this.syncReason.set(''); this.proof.set(null);
     this.syncBusy.set(true); const target = this.syncTarget;
-    try { const proof = await this.request<DeliveryProof>('/' + encodeURIComponent(app.name) + '/delivery'); if (this.syncTarget === target && this.syncOpen()) this.proof.set(proof); }
+    try { const proof = await this.request<DeliveryProof>('/' + encodeURIComponent(app.name) + '/delivery'); if (!this.disposed && this.auth.subject() === target.subject && this.syncTarget === target && this.syncOpen()) this.proof.set(proof); }
     catch (error) { if (this.syncTarget === target) this.syncError.set(this.message(error)); }
     finally { if (this.syncTarget === target) this.syncBusy.set(false); }
   }
-  closeSync(): void { this.stepUp.cancel(this); this.syncOpen.set(false); this.syncTarget = null; this.syncBusy.set(false); this.syncInput = null; this.syncFrozen.set(false); this.syncError.set(''); this.syncReason.set(''); this.proof.set(null); }
+  closeSync(): void { this.stepUp.cancel(this); this.syncOpen.set(false); this.syncTarget = null; this.syncApplication.set(null); this.syncBusy.set(false); this.syncInput = null; this.syncFrozen.set(false); this.syncError.set(''); this.syncReason.set(''); this.proof.set(null); const trigger=this.syncTrigger;this.syncTrigger=null;requestAnimationFrame(()=>trigger?.isConnected && trigger.focus({preventScroll:true})); }
   async submitSync(): Promise<void> {
     const target = this.syncTarget, proof = this.proof();
     if (!target || !proof || this.syncBusy() || this.syncReason().trim().length < 8) return;
-    const valid = () => !this.disposed && this.syncOpen() && this.syncTarget === target && this.auth.subject() === target.subject && this.selected() === target.name;
+    const valid = () => !this.disposed && this.syncOpen() && this.syncTarget === target && this.auth.subject() === target.subject && this.auth.hasValidToken() && this.perspective.isAdmin() && (!this.detailPage || this.selected() === target.name);
     const body = this.syncInput ||= { uid: target.uid, generation: target.generation, revision: proof.revision, reason: this.syncReason().trim(), idempotencyKey: this.syncKey };
     this.syncFrozen.set(true);
     this.syncBusy.set(true); this.syncError.set('');
@@ -303,7 +325,8 @@ export class ArgoCdPage implements OnDestroy {
       }, '검토된 Argo CD 배포 동기화', this, valid);
       if (!valid()) return;
       this.syncResult.set((result.duplicate ? '기존 요청을 확인했습니다. ' : '동기화 요청을 수락했습니다. ') + '요청 ' + result.operationId + ' · 실제 완료 상태는 배포 이력에서 확인합니다.');
-      this.closeSync(); this.selectTab('history'); await this.refresh();
+      this.syncResultTarget.set(target.name);
+      this.closeSync(); if (this.detailPage) this.selectTab('history'); await this.refresh();
     } catch (error) { if (valid()) this.syncError.set(this.message(error) + (this.syncInput ? ' 같은 요청 식별자를 유지하며, 중복 적용하지 않습니다.' : '')); }
     finally { if (this.syncTarget === target) this.syncBusy.set(false); }
   }

@@ -19,6 +19,14 @@ export interface ArgoManaged extends ArgoResource { live: unknown; desired: unkn
 export interface DeliveryProof { revision: string; candidate: string; pullNumber: number; mergedAt: string | null; signed: boolean; candidateSigned: boolean; conformance: boolean; protectedMerge: boolean; requiredApprovals: number }
 export interface ArgoOperation { id: string; application: string; revision: string; reason: string; state: string; observed: boolean; createdAt: string; finishedAt: string | null; message: string }
 export interface ArgoEvent { type: string; reason: string; message: string; count: number | null; at: string | null }
+export function applicationSyncState(app: ArgoApplication): { kind: 'ready' | 'blocked' | 'release'; reason: string } {
+  if (!app.available) return {kind:'blocked',reason:'현재 배포 상태를 조회하지 못해 동기화할 수 없습니다.'};
+  if (app.managedBy === 'agent-release-control') return {kind:'release',reason:'에이전트는 일반 동기화 대신 검토·서명된 릴리스 절차로 변경합니다.'};
+  if (!app.syncEnabled || !app.sourceBound) return {kind:'blocked',reason:'등록된 저장소·배포 대상과의 연결을 확인해야 합니다.'};
+  if (app.pendingOperation || ['Running','Terminating'].includes(app.operation?.phase || '')) return {kind:'blocked',reason:'동기화 작업이 진행 중입니다. 배포 이력에서 결과를 확인하세요.'};
+  if (!app.uid || !Number.isInteger(app.generation) || app.generation! < 1) return {kind:'blocked',reason:'배포 대상의 식별 정보를 확인하지 못했습니다. 새로고침 후 다시 확인하세요.'};
+  return {kind:'ready',reason:'검토·병합된 배포 선언을 확인한 뒤 동기화를 요청합니다.'};
+}
 export type ArgoTab = 'overview' | 'resources' | 'diff' | 'events' | 'logs' | 'history';
 export const ARGO_TABS: ArgoTab[] = ['overview', 'resources', 'diff', 'events', 'logs', 'history'];
 export function argoLabel(state: string | null | undefined): string {

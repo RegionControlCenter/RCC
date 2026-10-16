@@ -40,6 +40,7 @@ const state = {
   manageCalls: 0,
   preparations: 0,
   writes: [],
+  acceptedSyncKeys: new Set(),
   admin: true,
   denyRead: false,
   errors: [],
@@ -111,6 +112,7 @@ const server = http.createServer((req, res) => {
     });
   if (req.method === 'GET' && p === '/api/platform/argocd/applications') {
     state.nativeReads.push(p);
+    if(state.denyCatalog)return send({error:'검증용 목록 조회 실패'},503);
     const complete=()=>{if(!res.destroyed)send({checkedAt:new Date().toISOString(),applications:state.catalogApplications || projected.applications});};
     if(state.holdCatalog)(state.pendingCatalog ||= []).push(complete);else complete();return;
   }
@@ -121,6 +123,7 @@ const server = http.createServer((req, res) => {
     const section=summary[2],name=summary[1];
     const value = section === 'resource' ? {manifest:resourceManifests[name]?.[url.searchParams.get('uid')]} : section === 'operations' ? {items:[]} : section === 'delivery' ? {revision:'f'.repeat(40),candidate:'f'.repeat(40),pullNumber:33,signed:true,candidateSigned:true,conformance:true,protectedMerge:true,requiredApprovals:1,mergedAt:new Date().toISOString()} : section ? projected[section]?.[name] || {items:[]} : projected.details[name];
     if (!section && state.holdDetails) { (state.pendingDetails ||= []).push(()=>{if(!res.destroyed)send(value || {error:'isolated summary fixture missing'},value?200:404);});return; }
+    if (section === 'delivery' && state.holdDelivery) { (state.pendingDelivery ||= []).push(()=>{if(!res.destroyed)send(value);});state.onDeliveryHeld?.();return; }
     return value ? send(value) : send({ error: 'isolated summary fixture missing' }, 404);
   }
   if (p === '/api/platform/argocd/console-session') {
@@ -165,13 +168,15 @@ const server = http.createServer((req, res) => {
   }
   if (p === '/auth/v1/user') return send({...user,id:requestSubject()});
   if (p.endsWith('/challenge')) return send({ id: 'fixture-challenge' });
-  if (p.endsWith('/verify'))
-    return send({
+  if (p.endsWith('/verify')) {
+    const complete=()=>send({
       access_token: token('aal2'),
       refresh_token: 'fixture-only',
       expires_at: exp,
       user,
     });
+    if(state.holdVerify){(state.pendingVerify ||= []).push(complete);state.onVerifyHeld?.();}else complete();return;
+  }
   if (p.startsWith('/api/')) {
     const a = p.startsWith('/api/platform/argocd/console/')
       ? p.slice('/api/platform/argocd/console'.length)
@@ -193,6 +198,12 @@ const server = http.createServer((req, res) => {
             key: req.headers['x-os-idempotency-key'],
           },
         });
+        if(a.startsWith('/api/platform/argocd/applications/') && a.endsWith('/sync')) {
+          const key=req.headers['x-os-idempotency-key'],duplicate=state.acceptedSyncKeys.has(key);
+          state.acceptedSyncKeys.add(key);
+          if(state.syncFailAfterAccept && !duplicate) {state.syncFailAfterAccept=false;return send({error:'검증용 응답이 확정되지 않았습니다.'},502);}
+          return send({accepted:true,operationId:'fixture-only',duplicate});
+        }
         send({ accepted: true, operationId: 'fixture-only' });
       });
       return;
@@ -703,6 +714,83 @@ try {
     await page.getByRole('button',{name:'동기화',exact:true}).click();await page.locator('#argo-sync-reason').fill('격리된 네이티브 상세 동기화 검증');await modal.getByRole('button',{name:'추가 인증 후 동기화',exact:true}).click();await page.locator('input[name="step-up-code"]').waitFor();assert.equal(state.writes.length,0);
     await page.locator('input[name="step-up-code"]').fill('111111');await page.locator('os-step-up-modal').getByRole('button',{name:'인증',exact:true}).click();await page.getByText(/동기화 요청을 수락했습니다/).first().waitFor();assert.equal(state.writes.length,1);assert.equal(state.writes[0].path,'/api/platform/argocd/applications/'+appName+'/sync');assert.ok(state.writes[0].headers.key);
   });
+  const syncModal=page.locator('.application-sync-modal .modal');
+  const releaseModal=page.locator('.agent-release-modal .modal');
+  const card=name=>page.locator('.application-card').filter({hasText:name});
+  const cardSync=name=>page.locator('#argo-sync-'+name);
+  const closeSync=async()=>{await syncModal.getByRole('button',{name:'닫기',exact:true}).click();await syncModal.waitFor({state:'hidden'});};
+  const resetAssurance=async()=>{await page.evaluate(({jwt,user,exp})=>sessionStorage.setItem('opensphere.supabase.session',JSON.stringify({access_token:jwt,refresh_token:'fixture-only',expires_at:exp,user})),{jwt:token('aal1'),user,exp});await page.reload();await catalogReady(4);};
+  await check('catalog cards expose sync only for eligible targets and visible release reasons for both agents',async()=>{
+    await page.goto(origin+listPath);await catalogReady(4);
+    for(const name of ['rcc-cc1-web','rcc-cc1-pilot'])assert.equal(await cardSync(name).isEnabled(),true);
+    for(const name of ['rcc-cc1-openclaw-system','rcc-cc1-openclaw-personal']){assert.equal(await cardSync(name).isDisabled(),true);assert.ok((await card(name).locator('.card-sync-state').innerText()).includes('릴리스'));await card(name).getByRole('button',{name:/릴리스 관리 안내/}).waitFor();}
+    assert.equal(await previewDialog.isVisible(),false);await nativeOnly();await page.screenshot({path:root+'/card-sync-desktop.png',fullPage:true});
+  });
+  await check('card sync opens the shared confirmation for the exact target without navigation or dispatch and restores focus on cancel',async()=>{
+    await page.goto(origin+listPath+'?project=rcc-platform&sync=Synced');await catalogReady(2);const url=page.url(),before=state.writes.length;
+    for(const name of ['rcc-cc1-web','rcc-cc1-pilot']){
+      await cardSync(name).scrollIntoViewIfNeeded();const scroll=await page.locator('main.content-area').evaluate(el=>el.scrollTop);
+      await cardSync(name).click();await page.locator('#argo-sync-reason').waitFor();assert.ok((await syncModal.innerText()).includes(name));assert.equal(page.url(),url);assert.equal(await previewDialog.isVisible(),false);
+      await page.locator('#argo-sync-reason').fill('짧음');assert.equal(await syncModal.getByRole('button',{name:'추가 인증 후 동기화',exact:true}).isDisabled(),true);
+      await closeSync();await page.waitForFunction(id=>document.activeElement?.id===id,'argo-sync-'+name);assert.equal(await page.locator('main.content-area').evaluate(el=>el.scrollTop),scroll);
+    }
+    assert.equal(state.writes.length,before);
+  });
+  await check('agent release guidance is read-only and links to existing target management and version routes',async()=>{
+    await page.goto(origin+listPath);await catalogReady(4);const before=state.writes.length,reads=state.nativeReads.length;
+    for(const [name,target] of [['rcc-cc1-openclaw-system','/agent/system'],['rcc-cc1-openclaw-personal','/agent/gateways']]) {
+      const trigger=card(name).getByRole('button',{name:/릴리스 관리 안내/});await trigger.click();await releaseModal.waitFor();assert.ok((await releaseModal.innerText()).includes(name));
+      assert.equal(await releaseModal.getByRole('link',{name:'버전·배포 대상 확인'}).getAttribute('href'),'/agent/version');assert.equal(await releaseModal.getByRole('link',{name:/에이전트 관리|게이트웨이 관리/}).getAttribute('href'),target);
+      await releaseModal.getByText(/릴리스를 실행하지 않습니다/).waitFor();assert.equal(await releaseModal.locator('#argo-sync-reason').count(),0);
+      await page.screenshot({path:root+'/release-guide-'+(target.endsWith('system')?'system':'personal')+'.png'});
+      await releaseModal.getByRole('button',{name:'닫기',exact:true}).click();await releaseModal.waitFor({state:'hidden'});await trigger.focus();
+    }
+    assert.equal(state.writes.length,before);assert.equal(state.nativeReads.length,reads);await nativeOnly();
+  });
+  await check('unavailable unbound unidentified and active targets disable card sync with a reason',async()=>{
+    const before=state.writes.length;
+    for(const changes of [{available:false},{sourceBound:false,syncEnabled:false},{uid:null},{generation:0},{pendingOperation:true},{pendingOperation:false,operation:{phase:'Terminating'}}]) {
+      state.catalogApplications=structuredClone(projected.applications);Object.assign(state.catalogApplications.find(a=>a.name===appName),changes);
+      await page.goto(origin+listPath);await catalogReady(4);assert.equal(await cardSync(appName).isDisabled(),true);assert.ok((await card(appName).locator('.card-sync-state').innerText()).trim());
+    }
+    state.catalogApplications=null;await page.goto(origin+listPath);await catalogReady(4);state.denyCatalog=true;
+    try{await page.getByRole('button',{name:'새로고침',exact:true}).click();await page.getByRole('alert').filter({hasText:'검증용 목록 조회 실패'}).waitFor();assert.equal(await cardSync(appName).isDisabled(),true);assert.ok((await card(appName).locator('.card-sync-state').innerText()).includes('최근 조회에 실패'));}
+    finally{state.denyCatalog=false;}assert.equal(state.writes.length,before);
+  });
+  await check('cancelled card additional authentication cannot dispatch a deployment',async()=>{
+    await page.goto(origin+listPath);await catalogReady(4);await resetAssurance();const before=state.writes.length;
+    await cardSync(appName).click();await page.locator('#argo-sync-reason').fill('격리된 카드 추가 인증 취소 검증');await syncModal.getByRole('button',{name:'추가 인증 후 동기화'}).click();await page.locator('input[name="step-up-code"]').waitFor();
+    assert.equal(state.writes.length,before);await page.locator('os-step-up-modal').getByRole('button',{name:'취소',exact:true}).click();await syncModal.getByRole('alert').filter({hasText:/추가 인증을 취소/}).waitFor();assert.equal(state.writes.length,before);await closeSync();
+  });
+  await check('card sync freezes target identity and submits once after additional authentication while retaining catalog filters',async()=>{
+    const name='rcc-cc1-pilot',app=projected.applications.find(a=>a.name===name);await page.goto(origin+listPath+'?project=rcc-platform&sync=Synced');await catalogReady(2);const url=page.url(),before=state.writes.length;
+    await cardSync(name).click();await page.locator('#argo-sync-reason').fill('격리된 카드 동기화 대상 일치 검증');await syncModal.getByRole('button',{name:'추가 인증 후 동기화'}).click();await page.locator('input[name="step-up-code"]').waitFor();assert.equal(state.writes.length,before);
+    await page.locator('input[name="step-up-code"]').fill('111111');await page.locator('os-step-up-modal').getByRole('button',{name:'인증',exact:true}).click();await page.locator('.catalog-sync-result').waitFor();
+    assert.equal(state.writes.length,before+1);const w=state.writes.at(-1);assert.equal(w.path,'/api/platform/argocd/applications/'+name+'/sync');assert.equal(w.body.uid,app.uid);assert.equal(w.body.generation,app.generation);assert.equal(w.body.idempotencyKey,w.headers.key);assert.equal(page.url(),url);
+    const history=page.locator('.catalog-sync-result a');const href=new URL(await history.getAttribute('href'),origin);assert.ok(href.pathname.endsWith('/'+name));assert.equal(href.searchParams.get('tab'),'history');assert.equal(href.searchParams.get('project'),'rcc-platform');await history.click();await page.waitForURL(u=>u.pathname.endsWith('/'+name)&&u.searchParams.get('tab')==='history');await page.locator('#argo-detail-panel[aria-busy="false"]').waitFor();await page.goBack();await catalogReady(2);assert.equal(await syncModal.isVisible(),false);
+  });
+  await check('an uncertain response retries the same frozen request without a second simulated deployment',async()=>{
+    await page.goto(origin+listPath);await catalogReady(4);const before=state.writes.length,accepted=state.acceptedSyncKeys.size;state.syncFailAfterAccept=true;
+    await cardSync(appName).click();await page.locator('#argo-sync-reason').fill('격리된 응답 오류와 중복 요청 방지 검증');await syncModal.getByRole('button',{name:'추가 인증 후 동기화'}).click();await syncModal.getByRole('alert').filter({hasText:/응답이 확정되지/}).waitFor();assert.equal(await page.locator('#argo-sync-reason').isDisabled(),true);
+    await syncModal.getByRole('button',{name:'추가 인증 후 동기화'}).click();await page.locator('.catalog-sync-result').filter({hasText:'기존 요청을 확인했습니다.'}).waitFor();assert.equal(state.writes.length,before+2);assert.equal(state.acceptedSyncKeys.size,accepted+1);assert.deepEqual(state.writes.at(-1).body,state.writes.at(-2).body);assert.equal(state.writes.at(-1).headers.key,state.writes.at(-2).headers.key);
+  });
+  await check('logout during card verification cancels the operation and rejects a late successful authentication reply',async()=>{
+    await page.goto(origin+listPath);await catalogReady(4);await resetAssurance();const syncRequests=()=>state.writes.filter(w=>w.path.endsWith('/sync')).length,before=syncRequests();
+    await cardSync(appName).click();await page.locator('#argo-sync-reason').fill('격리된 로그아웃과 늦은 인증 응답 검증');await syncModal.getByRole('button',{name:'추가 인증 후 동기화'}).click();await page.locator('input[name="step-up-code"]').waitFor();state.holdVerify=true;
+    const held=new Promise(resolve=>state.onVerifyHeld=resolve);await page.locator('input[name="step-up-code"]').fill('111111');await page.locator('os-step-up-modal').getByRole('button',{name:'인증',exact:true}).click();await held;state.onVerifyHeld=null;assert.equal(state.pendingVerify?.length,1);
+    await page.evaluate(subject=>{const channel=new BroadcastChannel('polyon.auth.session.v1');channel.postMessage({type:'logout',subject});channel.close();},subject);await syncModal.waitFor({state:'hidden'});
+    const response=page.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/verify'));state.holdVerify=false;for(const complete of state.pendingVerify || [])complete();state.pendingVerify=[];await response;assert.equal(syncRequests(),before);await page.goto(origin+listPath);await catalogReady(4);
+  });
+  await check('late card proof cannot reopen a closed page or attach to another application',async()=>{
+    await page.goto(origin+listPath);await catalogReady(4);const before=state.writes.length;state.holdDelivery=true;
+    const held=new Promise(resolve=>state.onDeliveryHeld=resolve);await cardSync(appName).click();await syncModal.getByText('서명·검토·배포 검사 상태를 확인하고 있습니다.').waitFor();await held;state.onDeliveryHeld=null;await page.goto(origin+listPath+'?search=rcc-cc1-pilot');await catalogReady(1);
+    state.holdDelivery=false;for(const complete of state.pendingDelivery || [])complete();state.pendingDelivery=[];assert.equal(await syncModal.isVisible(),false);await cardSync('rcc-cc1-pilot').click();await page.locator('#argo-sync-reason').waitFor();assert.ok((await syncModal.innerText()).includes('rcc-cc1-pilot'));assert.ok(!(await syncModal.innerText()).includes(appName));await closeSync();assert.equal(state.writes.length,before);
+  });
+  await check('mobile card confirmation and release guidance have reachable controls without changing the read-only preview',async()=>{
+    await page.setViewportSize({width:390,height:844});await page.goto(origin+listPath);await catalogReady(4);await cardSync(appName).click();await page.locator('#argo-sync-reason').waitFor();await syncModal.getByRole('button',{name:'닫기',exact:true}).scrollIntoViewIfNeeded();await page.screenshot({path:root+'/card-sync-mobile.png'});await closeSync();
+    await card('rcc-cc1-openclaw-personal').getByRole('button',{name:/릴리스 관리 안내/}).click();await releaseModal.waitFor();await releaseModal.getByRole('link',{name:'버전·배포 대상 확인'}).scrollIntoViewIfNeeded();await page.screenshot({path:root+'/release-guide-mobile.png'});await releaseModal.getByRole('button',{name:'닫기',exact:true}).click();await releaseModal.waitFor({state:'hidden'});
+    await openPreview();assert.equal(await previewDialog.getByRole('button',{name:/동기화|릴리스 관리 안내/}).count(),0);await page.keyboard.press('Escape');await previewClosed();await page.setViewportSize({width:1600,height:1080});await nativeOnly();
+  });
   await check('native graphical resource view and closeable inspector remain usable at a narrow viewport',async()=>{
     await page.goto(origin+detailPath+'?view=tree');await ready();await page.setViewportSize({width:760,height:900});await graph.getByRole('button',{name:'자원 트리 원래 크기'}).click();
     const rect=await graph.boundingBox();assert.ok(rect.width>300);await noScroll();await page.screenshot({path:root+'/native-tree-narrow.png'});await clickNode(deployment.uid);const drawer=page.getByRole('dialog',{name:'자원 상세 패널'});await drawer.waitFor();assert.ok((await drawer.boundingBox()).width<=760);await drawer.getByRole('button',{name:'자원 상세 닫기'}).click();await page.setViewportSize({width:1600,height:1080});
@@ -727,6 +815,9 @@ try {
         errors: state.errors,
         consoleCalls: state.consoleCalls,
         writes: state.writes.length,
+        simulatedSyncDispatches: state.acceptedSyncKeys.size,
+        nativeSyncRequests: state.writes.filter(w=>w.path.endsWith('/sync')).length,
+        logoutCleanupRequests: state.writes.filter(w=>w.method==='DELETE'&&w.path==='/logout').length,
         blockedExistingStyles: state.blockedExistingStyles.length,
       },
       null,

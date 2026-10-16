@@ -1,6 +1,6 @@
 <div class="argo-workspace" [class.native-detail]="detailPage">
   @if (!detailPage) {
-  <div class="catalog-page" [attr.inert]="previewOpen() ? '' : null">
+  <div class="catalog-page" [attr.inert]="previewOpen() || syncOpen() || releaseApplication() ? '' : null">
   <header class="workspace-heading">
     <div class="heading-icon"><os-cicon [icon]="icons['deploy']" [size]="28" /></div>
     <div><span class="eyebrow">중앙 배포 관리</span><h1>Argo CD <span>{{ listPage ? '애플리케이션' : '배포 요약' }}</span></h1><p>배포 대상과 자원 상태를 확인합니다. <a routerLink="/argocd/applications" [queryParams]="catalogQuery()">애플리케이션 목록</a> · <a routerLink="/argocd/original/applications">원본 전체 관리 화면으로 이동</a></p></div>
@@ -14,6 +14,8 @@
     <article><os-cicon [icon]="icons['arrows-horizontal']" [size]="22" /><div><span>Git과 일치</span><strong>{{ checkedAt() ? summary().synced : '—' }}<small> / {{ checkedAt() ? summary().total : '—' }}</small></strong><em>선언과 현재 실행 구성</em></div></article>
     <article [class.attention]="summary().attention > 0"><os-cicon [icon]="icons['flag']" [size]="22" /><div><span>확인 필요</span><strong>{{ checkedAt() ? summary().attention : '—' }}</strong><em>진행 중인 배포 {{ checkedAt() ? summary().active : '—' }}개</em></div></article>
   </section>
+
+  @if (syncResult()) { <div class="notice good catalog-sync-result" role="status">{{ syncResult() }} <a [routerLink]="['/argocd/applications', 'argocd', syncResultTarget()]" [queryParams]="syncHistoryQuery()">{{ syncResultTarget() }} 배포 이력 확인</a></div> }
 
   <section class="application-catalog" aria-labelledby="app-catalog-heading">
     <div class="section-heading"><div><h2 id="app-catalog-heading">애플리케이션</h2><span>카드를 누르면 자원 관계와 애플리케이션 상세 화면이 열립니다.</span></div><span class="result-count">{{ filtered().length }}개 표시</span></div>
@@ -52,6 +54,12 @@
           <div class="app-card-footer"><span>{{ app.destinationNamespace || '대상 조회 안 됨' }}</span><span>{{ short(app.deployedRevision) }}</span></div>
           @if (!app.available) { <p class="card-error">{{ app.detail }}</p> }
           </a>
+          @let action = syncState(app);
+          <div class="card-deployment-actions">
+            <button type="button" class="btn btn-outline btn-sm" [id]="'argo-sync-' + app.name" [attr.aria-label]="app.label + ' 동기화'" [attr.aria-describedby]="'argo-sync-state-' + app.name" [disabled]="action.kind !== 'ready' || busy() || !!error() || syncOpen()" (click)="openSync(app, $event)"><os-cicon [icon]="icons['deploy']" />동기화</button>
+            @if (action.kind === 'release') { <button type="button" class="text-button" [attr.aria-label]="app.label + ' 릴리스 관리 안내'" (click)="openRelease(app, $event)">릴리스 관리 안내</button> }
+          </div>
+          <p class="card-sync-state" [id]="'argo-sync-state-' + app.name">{{ error() ? '최근 조회에 실패해 동기화할 수 없습니다. 새로고침 후 다시 확인하세요.' : action.reason }}</p>
           <div class="application-card-actions"><button type="button" class="favorite-button" [class.is-favorite]="favorites().includes(app.name)" [attr.aria-label]="app.label + ' 즐겨찾기'" [attr.aria-pressed]="favorites().includes(app.name)" (click)="toggleFavorite(app)"><span aria-hidden="true">{{ favorites().includes(app.name) ? '★' : '☆' }}</span> 즐겨찾기</button><button type="button" class="application-preview text-button" [id]="'argo-preview-' + app.name" [attr.aria-label]="app.label + ' 요약 미리보기'" [attr.aria-expanded]="selected() === app.name" aria-haspopup="dialog" (click)="choose(app, $event)">요약 미리보기</button></div>
         </article>
       } @empty { <div class="empty-state">{{ busy() ? '관리 대상을 조회하고 있습니다.' : error() ? '관리 대상 목록을 읽지 못했습니다.' : '검색 조건에 맞는 애플리케이션이 없습니다.' }}</div> }
@@ -73,7 +81,8 @@
         @if (detailPage) { <button type="button" class="btn btn-outline btn-sm" (click)="selectTab('overview')">상세 정보</button><button type="button" class="btn btn-outline btn-sm" (click)="selectTab('diff')">선언·차이</button><button type="button" class="btn btn-outline btn-sm" (click)="selectTab('history')">동기화 상태·이력</button> }
         <button type="button" class="btn btn-outline btn-sm" (click)="compare(false)" [disabled]="comparing() || !detail() || !!detailError() || !!error()">비교 갱신</button>
         <button type="button" class="btn btn-outline btn-sm" (click)="compare(true)" [disabled]="comparing() || !detail() || !!detailError() || !!error()" title="원본 저장소 캐시를 갱신하고 다시 비교합니다. 배포를 실행하지 않습니다.">캐시 새로 비교</button>
-        @if (app.syncEnabled) { <button type="button" class="btn btn-primary btn-sm" (click)="openSync()" [disabled]="!detail() || detailBusy() || app.pendingOperation || !!detailError() || !!error()"><os-cicon [icon]="icons['deploy']" />동기화</button> }
+        <button type="button" class="btn btn-primary btn-sm" (click)="openSync(app, $event)" [disabled]="syncState(app).kind !== 'ready' || !detail() || detailBusy() || busy() || !!detailError() || !!error()"><os-cicon [icon]="icons['deploy']" />동기화</button>
+        @if (syncState(app).kind === 'release') { <button type="button" class="btn btn-outline btn-sm" (click)="openRelease(app, $event)">릴리스 관리 안내</button> }
       </div></header>
       @if (detailPage) {
         <section class="native-status" aria-label="애플리케이션 배포 상태">
@@ -83,7 +92,7 @@
           <article><span>실행 대상</span><strong>{{ app.destinationNamespace }}</strong><small>{{ detail()?.tree?.nodes?.length || 0 }}개 자원 · 파드 {{ pods().length }}개</small></article>
         </section>
       }
-      @if (!app.syncEnabled && app.available) { <div class="scope-note"><os-cicon [icon]="icons['manage-protection']" />이 대상의 버전·복구 변경은 22 릴리스 관리 경로를 사용합니다. 여기서는 배포 상태를 확인합니다.</div> }
+      @if (syncState(app).kind !== 'ready') { <div class="scope-note"><os-cicon [icon]="icons['manage-protection']" />{{ syncState(app).reason }}</div> }
       @if (detailError()) { <div class="notice danger" role="alert">{{ detailError() }} @if (detail()) { <span>이전 상세 조회 결과입니다.</span> }</div> }
       @if (syncResult()) { <div class="notice good" role="status">{{ syncResult() }}</div> }
       <nav class="detail-tabs" role="tablist" aria-label="애플리케이션 상세">
@@ -219,11 +228,29 @@
   </aside>
 }
 
-<clr-modal [clrModalOpen]="syncOpen()" (clrModalOpenChange)="!$event && closeSync()" (keydown.escape)="!syncBusy() && closeSync(); $event.stopPropagation()" [clrModalClosable]="!syncBusy()" [clrModalSize]="'lg'">
+<clr-modal class="application-sync-modal" [clrModalOpen]="syncOpen()" (clrModalOpenChange)="!$event && closeSync()" (keydown.escape)="!syncBusy() && closeSync(); $event.stopPropagation()" [clrModalClosable]="!syncBusy()" [clrModalSize]="'lg'">
   <h3 class="modal-title">검토된 배포 동기화</h3><div class="modal-body">
-    <p>대상 <strong>{{ selected() }}</strong>에 현재 검토·병합된 배포 선언을 적용합니다.</p>
+    <p>대상 <strong>{{ syncApplication()?.name }}</strong>에 현재 검토·병합된 배포 선언을 적용합니다.</p>
     @if (syncBusy() && !proof()) { <p role="status">서명·검토·배포 검사 상태를 확인하고 있습니다.</p> }
     @if (proof(); as delivery) { <div class="sync-proof"><span class="status good">서명 검증</span><span class="status good">보호된 병합</span><span class="status good">배포 검사 통과</span><dl><div><dt>Git 개정</dt><dd><code>{{ delivery.revision }}</code></dd></div><div><dt>변경안</dt><dd>#{{ delivery.pullNumber }} · 필수 검토 {{ delivery.requiredApprovals }}건</dd></div><div><dt>병합 시각</dt><dd>{{ time(delivery.mergedAt) }}</dd></div></dl></div><p class="scope-note">강제 덮어쓰기·자동 삭제 없이 적용합니다. 요청 후 실제 결과는 배포 이력에서 확인합니다.</p><label class="reason-label" for="argo-sync-reason">동기화 사유 · 8자 이상</label><textarea id="argo-sync-reason" class="clr-textarea" rows="3" maxlength="500" [ngModel]="syncReason()" (ngModelChange)="syncReason.set($event)" [disabled]="syncBusy() || syncFrozen()" placeholder="이 배포를 적용하는 사유를 입력하십시오."></textarea> }
     @if (syncError()) { <div class="notice danger" role="alert">{{ syncError() }}</div> }
   </div><div class="modal-footer"><button type="button" class="btn btn-outline" (click)="closeSync()" [disabled]="syncBusy()">닫기</button><button type="button" class="btn btn-primary" (click)="submitSync()" [disabled]="syncBusy() || !proof() || syncReason().trim().length < 8">{{ syncBusy() ? '처리 중…' : '추가 인증 후 동기화' }}</button></div>
+</clr-modal>
+
+<clr-modal class="agent-release-modal" [clrModalOpen]="!!releaseApplication()" (clrModalOpenChange)="!$event && closeRelease()" [clrModalSize]="'lg'">
+  <h3 class="modal-title">에이전트 릴리스 관리 안내</h3>
+  <div class="modal-body">
+    @if (releaseApplication(); as app) {
+      <p>대상 <strong>{{ app.label }}</strong> · <code>{{ app.name }}</code></p>
+      <p class="scope-note">{{ syncState(app).reason }} 일반 동기화로 엔진 버전이나 실행 상태를 변경하지 않습니다.</p>
+      <ol class="release-steps">
+        <li>버전·배포 대상 화면에서 실제 실행 버전과 승인된 배포 대상을 확인합니다.</li>
+        <li>변경 내용·호환성·복원 백업을 검증하고, 정확한 버전이 고정된 릴리스 선언을 검토·서명합니다.</li>
+        <li>검토된 릴리스를 시스템 에이전트에 먼저 적용·확인한 뒤 개인 게이트웨이에 반영합니다. 중지된 개인 게이트웨이는 시작하지 않습니다.</li>
+      </ol>
+      <p>아래 연결은 조회·관리 화면 이동이며 릴리스를 실행하지 않습니다. 버전 변경은 위 릴리스 절차를 통해 별도로 진행합니다.</p>
+      <div class="release-links"><a class="btn btn-primary btn-sm" routerLink="/agent/version">버전·배포 대상 확인</a><a class="btn btn-outline btn-sm" [routerLink]="releaseManagementRoute(app)">{{ app.name === 'rcc-cc1-openclaw-system' ? '시스템 에이전트 관리' : '개인 게이트웨이 관리' }}</a></div>
+    }
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline" (click)="closeRelease()">닫기</button></div>
 </clr-modal>
