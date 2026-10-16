@@ -14,7 +14,7 @@
   </section>
 
   <section class="application-catalog" aria-labelledby="app-catalog-heading">
-    <div class="section-heading"><div><h2 id="app-catalog-heading">애플리케이션</h2><span>관리할 배포 대상을 선택하십시오.</span></div><span class="result-count">{{ filtered().length }}개 표시</span></div>
+    <div class="section-heading"><div><h2 id="app-catalog-heading">애플리케이션</h2><span>카드를 누르면 원본 애플리케이션 상세 화면으로 이동합니다.</span></div><span class="result-count">{{ filtered().length }}개 표시</span></div>
     <div class="catalog-filters">
       <label class="search-control"><os-cicon [icon]="icons['application']" /><input class="clr-input" type="search" aria-label="애플리케이션 검색" placeholder="이름, 프로젝트, 네임스페이스 검색" [ngModel]="search()" (ngModelChange)="search.set($event)" /></label>
       <label>프로젝트<select class="clr-select" aria-label="프로젝트 필터" [ngModel]="project()" (ngModelChange)="project.set($event)"><option value="">전체 프로젝트</option>@for (item of projects(); track item) { <option [value]="item">{{ item }}</option> }</select></label>
@@ -22,13 +22,16 @@
     </div>
     <div class="application-grid" [attr.aria-busy]="busy()">
       @for (app of filtered(); track app.name) {
-        <button type="button" class="application-card" [class.selected]="selected() === app.name" [attr.aria-pressed]="selected() === app.name" (click)="choose(app)">
-          <div class="app-card-heading"><os-cicon [icon]="icons[app.managedBy === 'agent-release-control' ? 'container-runtime' : 'application']" [size]="22" /><strong>{{ app.label }}</strong><span class="selection-mark" aria-hidden="true">{{ selected() === app.name ? '●' : '○' }}</span></div>
+        <article class="application-card" [class.selected]="selected() === app.name">
+          <a class="application-open" [routerLink]="['/argocd/applications', 'argocd', app.name]" [queryParams]="{ view: 'tree' }" [attr.aria-label]="app.label + ' 상세 열기'">
+          <div class="app-card-heading"><os-cicon [icon]="icons[app.managedBy === 'agent-release-control' ? 'container-runtime' : 'application']" [size]="22" /><strong>{{ app.label }}</strong><span class="selection-mark" aria-hidden="true">→</span></div>
           <code>{{ app.name }}</code>
           <div class="app-state-row"><span class="status" [class]="'status ' + tone(app.health || app.state)">{{ label(app.health || app.state) }}</span><span class="status" [class]="'status ' + tone(app.sync)">{{ label(app.sync) }}</span>@if (app.freshness && app.freshness !== 'Fresh') { <span class="stale-label">비교 지연</span> }</div>
           <div class="app-card-footer"><span>{{ app.destinationNamespace || '대상 조회 안 됨' }}</span><span>{{ short(app.deployedRevision) }}</span></div>
           @if (!app.available) { <p class="card-error">{{ app.detail }}</p> }
-        </button>
+          </a>
+          <button type="button" class="application-preview text-button" [attr.aria-label]="app.label + ' 요약 미리보기'" [attr.aria-pressed]="selected() === app.name" (click)="choose(app)">요약 미리보기</button>
+        </article>
       } @empty { <div class="empty-state">{{ busy() ? '관리 대상을 조회하고 있습니다.' : error() ? '관리 대상 목록을 읽지 못했습니다.' : '검색 조건에 맞는 애플리케이션이 없습니다.' }}</div> }
     </div>
   </section>

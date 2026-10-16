@@ -246,7 +246,8 @@ const server = http.createServer((req, res) => {
     if (a.startsWith('/api/v1/account/can-i/')) return send({ value: 'no' });
     if (a === '/api/v1/certificates' || a === '/api/v1/gpgkeys') return send({ items: [] });
     if (a === '/api/v1/extensions') return send({ items: [] });
-    if (a === '/api/v1/stream/applications' || a === '/api/v1/stream/applicationsets') {
+    const treeStream = a.match(/^\/api\/v1\/stream\/applications\/([^/]+)\/resource-tree$/);
+    if (a === '/api/v1/stream/applications' || a === '/api/v1/stream/applicationsets' || treeStream) {
       res.writeHead(200, {
         'content-type': 'text/event-stream',
         'cache-control': 'no-store',
@@ -258,7 +259,10 @@ const server = http.createServer((req, res) => {
       if (a.endsWith('/applications'))
         for (const application of apps.items)
           res.write('data: ' + JSON.stringify({ type: 'MODIFIED', application }) + '\n\n');
-      else res.write(': fixture heartbeat\n\n');
+      else if (treeStream) {
+        const nodes = projected.details[treeStream[1]]?.tree?.nodes || [];
+        res.write('data: ' + JSON.stringify({nodes: nodes.map(n => ({...n, parentRefs: n.parents.map(uid => ({uid})), health: {status: n.health, message: n.message}}))}) + '\n\n');
+      } else res.write(': fixture heartbeat\n\n');
       return;
     }
     const match = a.match(/^\/api\/v1\/applications\/([^/]+)(?:\/(.*))?$/);
@@ -408,6 +412,101 @@ try {
     await page.waitForURL(url => url.pathname === '/argocd/summary');
     await page.getByRole('link', { name: '원본 전체 관리 화면으로 이동', exact: true }).click();
     await page.waitForURL(origin + '/argocd/applications');
+  });
+  const detailApp = 'rcc-cc1-openclaw-personal';
+  const detailPath = '/argocd/applications/argocd/' + detailApp;
+  const native = page.locator('os-argocd-original-page');
+  const view = () => new URL(page.url()).searchParams.get('view');
+  const readyView = async name => {
+    await native.locator('.application-details__view-type [title="' + name + '"].selected').waitFor();
+    if (name === 'Tree') await native.locator('.application-resource-tree__node').first().waitFor();
+    if (name === 'List') await native.locator('.application-resource-list .argo-table-list__row').first().waitFor();
+  };
+  await check('summary cards navigate to the namespaced original detail route; preview remains a separate action', async () => {
+    await page.goto(origin + '/argocd/summary');
+    for (const app of projected.applications) {
+      const appCard = page.locator('.application-card').filter({hasText:app.name});
+      assert.equal(await appCard.getByRole('link').getAttribute('href'), '/argocd/applications/argocd/' + app.name + '?view=tree');
+    }
+    const card = page.locator('.application-card').filter({hasText:detailApp});
+    const link = card.getByRole('link');
+    assert.equal(await link.getAttribute('href'), detailPath + '?view=tree');
+    assert.equal(await card.getByRole('button', {name:/요약 미리보기/}).count(), 1);
+    await link.click();
+    await page.waitForURL(url => url.pathname === detailPath && url.searchParams.get('view') === 'tree');
+    await readyView('Tree');
+    assert.equal(await page.locator('os-argocd-page').count(), 0);
+  });
+  await check('original Tree/List/Pods/Network controls retain the application and update the selected view', async () => {
+    for (const name of ['List','Pods','Network','Tree']) {
+      await native.locator('.application-details__view-type [title="' + name + '"]').click();
+      await readyView(name);
+      assert.equal(new URL(page.url()).pathname, detailPath);
+      assert.equal(view(), name.toLowerCase());
+    }
+    await page.screenshot({path:path.join(root,'application-tree.png')});
+  });
+  await check('both reported tree/list deep links and reloads show actual resources rather than a summary or blank pane', async () => {
+    for (const name of ['Tree','List']) {
+      await page.goto(origin + detailPath + '?view=' + name.toLowerCase());
+      await readyView(name);
+      await page.reload();
+      await readyView(name);
+      assert.equal(new URL(page.url()).pathname, detailPath);
+      assert.equal(view(), name.toLowerCase());
+    }
+    await page.screenshot({path:path.join(root,'application-list.png')});
+  });
+  await check('original breadcrumb returns to Applications and its application link opens detail again', async () => {
+    await native.locator('.top-bar').getByRole('link', {name:'Applications',exact:true}).click();
+    await page.waitForURL(url => url.pathname === '/argocd/applications');
+    await native.locator('.applications-list__title').filter({hasText:detailApp}).click();
+    await page.waitForURL(url => url.pathname === detailPath);
+    await native.locator('.application-details').waitFor();
+  });
+  await check('browser back and forward restore list/detail and Tree/List without replacing the original pane', async () => {
+    await page.goto(origin + '/argocd/applications');
+    await native.locator('.applications-list__title').filter({hasText:detailApp}).click();
+    await page.waitForURL(url => url.pathname === detailPath);
+    await native.locator('.application-details__view-type [title="Tree"]').click();
+    await readyView('Tree');
+    await native.locator('.application-details__view-type [title="List"]').click();
+    await readyView('List');
+    await page.goBack();
+    await readyView('Tree');
+    await page.goForward();
+    await readyView('List');
+    await native.locator('.top-bar').getByRole('link', {name:'Applications',exact:true}).click();
+    await page.waitForURL(url => url.pathname === '/argocd/applications');
+    await page.goBack();
+    await readyView('List');
+  });
+  await check('original detail opens and closes the application resource drawer without losing its view', async () => {
+    await page.goto(origin + detailPath + '?view=tree');
+    await readyView('Tree');
+    await native.locator('.application-resource-tree__node--deployment').first().click();
+    await native.locator('.sliding-panel--opened').waitFor();
+    assert.ok(new URL(page.url()).searchParams.get('node'));
+    await page.screenshot({path:path.join(root,'application-resource-detail.png')});
+    await native.locator('.sliding-panel--opened > .sliding-panel__outside').click({position:{x:10,y:10}});
+    await native.locator('.sliding-panel--opened').waitFor({state:'detached'});
+    assert.equal(view(), 'tree');
+    assert.equal(new URL(page.url()).searchParams.has('node'), false);
+  });
+  await check('summary preview preserves old bookmarks and never replaces the primary detail navigation', async () => {
+    await page.goto(origin + '/argocd/summary');
+    const card = page.locator('.application-card').filter({hasText:detailApp});
+    await card.getByRole('button',{name:/요약 미리보기/}).click();
+    await page.waitForURL(url => url.pathname === '/argocd/summary' && url.searchParams.get('app') === detailApp);
+    await page.locator('.application-heading').getByText(detailApp,{exact:true}).waitFor();
+    await card.getByRole('link').click();
+    await readyView('Tree');
+    await page.getByRole('link',{name:'RCC 요약으로 돌아가기',exact:true}).click();
+    await page.waitForURL(url => url.pathname === '/argocd/summary');
+    await page.waitForFunction(() => !document.querySelector('os-argocd-original-page'));
+    await page.waitForTimeout(200);
+    assert.equal(streams.size,0);
+    assert.equal(state.writes.length,0);
   });
   await page.goto(origin + '/argocd/applications');
   await page
