@@ -3,10 +3,10 @@
   "name": "폴 (Pol)",
   "packageName": "polyon-region-control-center",
   "packageVersion": "0.1.0",
-  "id": "rcc-pol-20261016-48076",
-  "builtAt": "2026-10-16T11:49:49.984Z",
-  "sourceCommit": "219de548671be891bb42a8c650d9dde6de40f482",
+  "id": "rcc-pol-voice-20261016-48095",
+  "builtAt": "2026-10-16T12:36:54.377Z",
+  "sourceCommit": "c530e70b61eb555364ae0e9ba731fa362e2504bd",
   "modified": false,
-  "sourceDigest": "458a03d6c4be90a8098c2da58ff3fbbb9c54b11bc9ba9c3300fa6b6c05a2aba4",
+  "sourceDigest": "02ac1e0d350bc61b404992e40d637c64dc4c1cde440c63756dcee284ad914d30",
   "upstream": null
 }
