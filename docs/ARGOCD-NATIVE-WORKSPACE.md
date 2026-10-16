@@ -1,9 +1,10 @@
 # Argo CD 원본 전체 관리 화면
 
-RCC (Region Control Center)의 **Argo CD 관리**는 공식 Argo CD (Continuous
-Delivery) `v3.5.5` 프런트엔드 전체를 중앙 화면 안에서 실행합니다. 별도 창이나
-프레임으로 이동하지 않습니다. 주소는 `/argocd`이며 콘솔 관리자 로그인이 필요합니다.
-기존 재구성 요약 화면은 `/argocd/summary`에 보존합니다.
+RCC (Region Control Center)의 **Argo CD 관리 기본 화면은 RCC 배포 요약**입니다.
+메뉴나 `/argocd`로 들어가면 `/argocd/summary`가 열리며 콘솔 관리자 로그인이 필요합니다.
+**원본 전체 관리 화면으로 이동** 링크를 선택하면 `/argocd/applications`에서
+공식 Argo CD (Continuous Delivery) `v3.5.5` 프런트엔드 전체를 실행합니다.
+원본도 중앙 화면 안에서 열리며 별도 창이나 프레임으로 이동하지 않습니다.
 
 원본 화면 상단의 **RCC 요약으로 돌아가기** 버튼으로 기존 배포 요약을 엽니다.
 요약 화면에서는 **원본 전체 관리 화면으로 이동** 링크로 다시 원본을 엽니다.
@@ -65,4 +66,5 @@ RCC 메뉴로 이동했다 돌아와도 현재 주소에 맞춰 열립니다.
 
 원본 소스·의존성 잠금·빌드 어댑터와 인증 연결은
 `integration/argocd-original/README.md`를 기준으로 검증합니다. 기본 진입점은
-공식 React App 전체이며 이전 6개 탭 재구성 화면을 전체 포팅으로 보고하지 않습니다.
+RCC 요약이 기본이며, 명시적 원본 경로에서는 공식 React App 전체를 실행합니다.
+요약만으로 원본 전체 포팅을 대신하지 않으며 두 화면은 별도로 유지합니다.

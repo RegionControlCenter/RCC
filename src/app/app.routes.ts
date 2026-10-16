@@ -1,4 +1,5 @@
-import { Routes, UrlMatchResult, UrlSegment } from '@angular/router';
+import { inject } from '@angular/core';
+import { CanActivateFn, Router, Routes, UrlMatchResult, UrlSegment } from '@angular/router';
 import { RccOverviewPage } from './pages/rcc-overview';
 import { PluginHost } from './pages/plugin-host';
 import { MyInfo } from './pages/my-info';
@@ -10,6 +11,12 @@ import { AGENT_ADMIN_SECTIONS, agentAdminGuard } from './core/agent-nav';
 import { OC_SCREENS } from './pages/openclaw/oc-catalog';
 import { loadView } from './pages/openclaw/oc-views';
 import { KubernetesConsolePage } from './features/kubernetes/kubernetes-console-page';
+import { argoEntryDestination } from './pages/argocd-original-routing';
+
+const argoDefaultGuard: CanActivateFn = (_route, state) => {
+  const current = new URL(state.url, 'https://rcc.invalid');
+  return inject(Router).parseUrl(argoEntryDestination(current.search) + current.hash);
+};
 
 function kubernetesConsoleMatcher(segments: UrlSegment[]): UrlMatchResult | null {
   if (
@@ -72,7 +79,13 @@ export const routes: Routes = [
   {
     path: 'argocd',
     canActivate: [authenticatedGuard, consoleAdminGuard],
-    children: [{ path: '**', loadComponent: () => import('./pages/argocd-original-page').then(module => module.ArgoCdOriginalPage) }],
+    children: [
+      {
+        path: '', pathMatch: 'full', canActivate: [argoDefaultGuard],
+        loadComponent: () => import('./pages/argocd-page').then(module => module.ArgoCdPage),
+      },
+      { path: '**', loadComponent: () => import('./pages/argocd-original-page').then(module => module.ArgoCdOriginalPage) },
+    ],
   },
   {
     path: 'studio/directus',

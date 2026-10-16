@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { argoLegacyDestination } from './argocd-original-routing.ts';
+import { argoEntryDestination, argoLegacyDestination } from './argocd-original-routing.ts';
+test('RCC summary is the default while safe original lease returns and query bookmarks survive', () => {
+  assert.equal(argoEntryDestination(''), '/argocd/summary');
+  assert.equal(argoEntryDestination('?app=rcc-cc1-web&tab=diff'), '/argocd/summary?app=rcc-cc1-web&tab=diff');
+  const query = '?auto=1&nativeReturn=' + encodeURIComponent('/api/platform/argocd/console/settings/projects/rcc-platform');
+  assert.equal(argoEntryDestination(query), '/argocd/settings/projects/rcc-platform');
+  const denied = '?auto=1&nativeReturn=' + encodeURIComponent('https://evil.invalid/');
+  assert.equal(argoEntryDestination(denied), '/argocd/summary' + denied);
+});
 test('legacy application/detail bookmarks retain their existing summary and queries', () => {
   assert.equal(
     argoLegacyDestination('/argocd', '?app=rcc-cc1-web&tab=diff'),

@@ -1,5 +1,10 @@
 const UI = '/argocd';
 const OLD = '/api/platform/argocd/console';
+// RCC's own summary is the default. Explicit legacy read-bridge returns still
+// resume the reviewed original path through the existing local-only validator.
+export function argoEntryDestination(search: string): string {
+  return argoLegacyDestination(UI, search) ?? UI + '/summary' + search;
+}
 // Preserve legacy bookmarks and the original read bridge's expiring-lease return
 // without accepting an external redirect or normalizing a traversing pathname.
 export function argoLegacyDestination(pathname: string, search: string): string | null {

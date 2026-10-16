@@ -1,7 +1,7 @@
 <div class="argo-workspace">
   <header class="workspace-heading">
     <div class="heading-icon"><os-cicon [icon]="icons['deploy']" [size]="28" /></div>
-    <div><span class="eyebrow">기존 배포 요약</span><h1>Argo CD <span>배포 요약</span></h1><p>이 화면은 기존 요약입니다. <a routerLink="/argocd/applications">원본 전체 관리 화면으로 이동</a></p></div>
+    <div><span class="eyebrow">중앙 배포 관리</span><h1>Argo CD <span>배포 요약</span></h1><p>RCC 기본 관리 화면입니다. <a routerLink="/argocd/applications">원본 전체 관리 화면으로 이동</a></p></div>
     <div class="heading-actions"><span class="live-indicator" [class.stale]="!!error()">{{ error() ? '조회 확인 필요' : '30초 자동 갱신' }}</span><button type="button" class="btn btn-outline btn-sm" (click)="refresh()" [disabled]="busy()"><os-cicon [icon]="icons['restart']" />{{ busy() ? '조회 중' : '새로고침' }}</button></div>
   </header>
   <div class="workspace-meta"><span>Argo CD (Continuous Delivery) · 중앙 제어 서버 CC1</span><time>{{ checkedAt() ? time(checkedAt()) : '첫 조회 대기' }}</time></div>

@@ -387,6 +387,18 @@ const check = async (name, action) => {
   console.log(name);
 };
 try {
+  await check('default Argo entry and RCC menu open the RCC summary, not the original frontend', async () => {
+    await page.goto(origin + '/argocd');
+    await page.waitForURL(origin + '/argocd/summary');
+    await page.locator('os-argocd-page').waitFor();
+    assert.equal(await page.locator('os-argocd-original-page').count(), 0);
+    assert.equal(state.consoleCalls, 0);
+    await page.screenshot({ path: path.join(root, 'rcc-argocd-default-desktop.png') });
+    await page.goto(origin + '/argocd/');
+    await page.waitForURL(origin + '/argocd/summary');
+    await page.getByRole('link', { name: '원본 전체 관리 화면으로 이동', exact: true }).click();
+    await page.waitForURL(origin + '/argocd/applications');
+  });
   await page.goto(origin + '/argocd/applications');
   await page
     .locator('os-argocd-original-page')
@@ -491,6 +503,11 @@ try {
       await page.waitForTimeout(300);
       assert.equal(streams.size, 0);
       await page.locator('.os-nav a[href="/argocd"]').click();
+      await page.waitForURL(origin + '/argocd/summary');
+      await page.locator('os-argocd-page').waitFor();
+      assert.equal(await page.locator('os-argocd-original-page').count(), 0);
+      await page.getByRole('link', { name: '원본 전체 관리 화면으로 이동', exact: true }).click();
+      await page.waitForURL(origin + '/argocd/applications');
       await page
         .locator('os-argocd-original-page')
         .getByText('Applications', { exact: true })
@@ -511,6 +528,10 @@ try {
       await page.goto(origin + '/argocd?app=rcc-cc1-web&tab=diff');
       await page.waitForURL(origin + '/argocd/summary?app=rcc-cc1-web&tab=diff');
       assert.equal(await page.locator('os-argocd-original-page').count(), 0);
+      const target = '/api/platform/argocd/console/settings/projects/rcc-platform';
+      await page.goto(origin + '/argocd?auto=1&nativeReturn=' + encodeURIComponent(target));
+      await page.waitForURL(origin + '/argocd/settings/projects/rcc-platform');
+      await page.getByText('GENERAL', { exact: true }).first().waitFor();
     },
   );
   await check('the summary button stays reachable in a narrow viewport', async () => {
