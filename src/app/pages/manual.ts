@@ -9,7 +9,6 @@ import Cloud16 from '@carbon/icons/es/cloud/16';
 import Code16 from '@carbon/icons/es/code/16';
 import Application16 from '@carbon/icons/es/application/16';
 import Document16 from '@carbon/icons/es/document/16';
-import Wikis16 from '@carbon/icons/es/wikis/16';
 import { CarbonIcon } from '../os/carbon-icon';
 import { BackendUnavailable } from '../os/backend-unavailable';
 import {
@@ -33,7 +32,7 @@ interface ManualBlock {
 /**
  * Manual — Main Shell native Help Center.
  *
- * The visual hierarchy intentionally follows Oracle Help Center while the content remains owned by
+ * PolyON facet geometry provides the visual hierarchy while the content remains owned by
  * the Console Backend Manual Registry. The retired OpenSphere-shell-menual package is migration input only.
  * All document text is rendered through interpolation; no innerHTML or trusted HTML bypass exists.
  */
@@ -41,22 +40,22 @@ interface ManualBlock {
   selector: 'os-manual',
   imports: [ClarityModule, FormsModule, CarbonIcon, BackendUnavailable],
   template: `
-    <div class="manual-page" data-manual-contract="console-help-center-v2">
+    <div class="manual-page" data-manual-contract="console-help-center-v2" data-manual-design="polyon-facets-v1">
       <header class="manual-local-header">
-        <button type="button" class="manual-brand" (click)="closeDocument()" aria-label="OpenSphere Manual 홈">
-          <os-cicon [icon]="iconWikis" [size]="20" />
-          <span>OpenSphere Manual</span>
+        <button type="button" class="manual-brand" (click)="closeDocument()" aria-label="PolyON 매뉴얼 홈">
+          <svg class="manual-brand-mark" viewBox="0 0 36 40" aria-hidden="true"><path d="M18 1 35 11v18L18 39 1 29V11Z" fill="#2855ee"/><path d="m18 7 11 6v12l-11 6-11-6V13Z" fill="none" stroke="#fff" stroke-width="1.2"/><path d="m7 13 11 6 11-6M18 19v12" fill="none" stroke="#fff" stroke-width="1.2"/></svg>
+          <span><strong>PolyON</strong><small>매뉴얼</small></span>
         </button>
         <nav aria-label="Manual 보조 탐색">
-          <button type="button" (click)="closeDocument()">Help Center</button>
-          <button type="button" (click)="openOverview()">10 Perspectives</button>
+          <button type="button" (click)="closeDocument()">매뉴얼 홈</button>
+          <button type="button" (click)="openOverview()" [disabled]="!overviewDocument()">플랫폼 구조 <span aria-hidden="true">↗</span></button>
         </nav>
       </header>
 
       @if (selectedDocId()) {
         <section class="manual-reader-head">
           <div class="manual-shell-width">
-            <button type="button" class="manual-back" (click)="closeDocument()">Perspectives</button>
+            <button type="button" class="manual-back" (click)="closeDocument()">← 매뉴얼 홈</button><span class="manual-reader-kicker">문서</span>
             <strong>{{ detail()?.item?.title || '문서 불러오는 중' }}</strong>
           </div>
         </section>
@@ -74,15 +73,25 @@ interface ManualBlock {
           </div>
         } @else if (detail(); as d) {
           <main class="manual-reader manual-shell-width">
-            <aside class="manual-toc" aria-label="Perspective 문서 목록">
+            <aside class="manual-toc" aria-label="Perspective 문서 목록"><div class="manual-toc-heading"><span class="manual-facet-dot" aria-hidden="true"></span><strong>문서 탐색</strong><small>{{ perspectiveDocuments().length }}개 관점</small></div>
+              <label class="manual-mobile-doc-select">다른 문서 읽기
+                <select aria-label="매뉴얼 문서 선택" [ngModel]="selectedDocId()" (ngModelChange)="openDocument($event)">
+                  <option [value]="selectedDocId()">{{ d.item.title }}</option>
+                  @for (doc of perspectiveDocuments(); track doc.sourceId) {
+                    @if (doc.sourceId !== selectedDocId()) { <option [value]="doc.sourceId">{{ doc.title }}</option> }
+                  }
+                </select>
+              </label>
               <ul>
                 @for (doc of perspectiveDocuments(); track doc.sourceId) {
                   <li>
                     <button
                       type="button"
                       [class.active]="doc.sourceId === selectedDocId()"
+                      [attr.aria-current]="doc.sourceId === selectedDocId() ? 'page' : null"
+                      [attr.aria-label]="doc.title"
                       (click)="openDocument(doc.sourceId)"
-                    >{{ doc.title }}</button>
+                    ><span class="manual-toc-index" aria-hidden="true">{{ perspectiveNumber(doc) < 10 ? '0' : '' }}{{ perspectiveNumber(doc) }}</span><span>{{ perspectiveTitle(doc) }}</span></button>
                   </li>
                 }
               </ul>
@@ -90,25 +99,25 @@ interface ManualBlock {
 
             <article class="manual-article" [class.manual-overview-article]="d.item.title === 'OpenSphere 10 Perspectives'">
               @if (d.item.title === 'OpenSphere 10 Perspectives') {
-                <section class="manual-systems-grid" aria-label="OpenSphere Perspectives">
+                <div class="manual-overview-intro"><span class="manual-eyebrow">POLYON / PLATFORM MAP</span><h1>관점이 연결되는 구조</h1><p>플랫폼의 각 영역을 선택해 역할과 운영 기준을 확인하세요.</p></div><section class="manual-systems-grid" aria-label="OpenSphere Perspectives">
                   @for (doc of perspectiveDocuments(); track doc.sourceId) {
                     <button type="button" class="manual-system-card" (click)="openDocument(doc.sourceId)">
-                      <span class="manual-system-icon" aria-hidden="true"><os-cicon [icon]="iconApplication" [size]="24" /></span>
+                      <span class="manual-system-icon" aria-hidden="true">{{ perspectiveNumber(doc) < 10 ? '0' : '' }}{{ perspectiveNumber(doc) }}</span>
                       <span class="manual-system-copy">
-                        <strong>{{ doc.title }}</strong>
+                        <strong>{{ perspectiveTitle(doc) }}</strong>
                         <small>{{ leadOf(doc) }}</small>
                       </span>
                     </button>
                   }
                 </section>
               } @else {
-                <div class="manual-eyebrow">OPENSPHERE MANUAL</div>
+                <div class="manual-eyebrow">POLYON / MANUAL</div>
                 <h1>{{ d.item.title }}</h1>
                 <p class="manual-article-lead">{{ leadOf(d.item) }}</p>
 
                 @if (d.actionBindings.length) {
                   <section class="manual-action-note">
-                    <h2>Manual-backed actions</h2>
+                    <h2>문서에 연결된 운영 기준</h2>
                     @for (action of d.actionBindings; track action.id) {
                       <p><strong>{{ action.intent || action.id }}</strong> · {{ action.riskLevel }} · {{ action.confirmation }}</p>
                     }
@@ -159,44 +168,43 @@ interface ManualBlock {
         }
       } @else {
         <section class="manual-hero">
-          <div class="manual-hero-inner">
-            <p class="manual-kicker">OPENSPHERE HELP CENTER</p>
-            <h1>무엇을 도와드릴까요?</h1>
-            <p class="manual-hero-lead">10개의 Perspective로 플랫폼을 이해하고 설치·운영·확장 방법을 찾으세요.</p>
-            <form class="manual-search" (ngSubmit)="runSearch()" role="search">
-              <os-cicon [icon]="iconSearch" [size]="20" />
-              <input
-                name="manual-query"
-                [ngModel]="query()"
-                (ngModelChange)="query.set($event)"
-                placeholder="Perspective, Cluster Manager, Data & Identity, AI 에이전트 검색"
-                aria-label="Manual 검색"
-              />
-              <button type="submit" [disabled]="searchLoading() || !query().trim()">검색</button>
-            </form>
+          <img class="manual-hero-structure" src="/assets/polyon-manual-structure.svg" alt="" aria-hidden="true" />
+          <div class="manual-hero-inner manual-shell-width">
+            <div class="manual-hero-copy">
+              <p class="manual-kicker"><span aria-hidden="true">◈</span> POLYON KNOWLEDGE SYSTEM</p>
+              <h1>운영 지식을,<br /><span>하나의 구조로.</span></h1>
+              <p class="manual-hero-lead">설치에서 운영, 서비스 확장까지.<br />연결된 관점으로 PolyON의 구조와 실행 방법을 찾아보세요.</p>
+              <form class="manual-search" (ngSubmit)="runSearch()" role="search">
+                <os-cicon [icon]="iconSearch" [size]="20" />
+                <input name="manual-query" [ngModel]="query()" (ngModelChange)="query.set($event)"
+                  placeholder="호스트, 클러스터, 배포, 에이전트 검색" aria-label="Manual 검색" />
+                <button type="submit" [disabled]="searchLoading() || !query().trim()">검색 <span aria-hidden="true">↗</span></button>
+              </form>
+              <div class="manual-hero-caption"><span class="manual-status-dot" aria-hidden="true"></span>PolyON을 이해하고 운영하는 지식의 기준</div>
+            </div>
           </div>
         </section>
 
         <main class="manual-home manual-shell-width">
           @if (forbidden()) {
             <clr-alert [clrAlertType]="'warning'" [clrAlertClosable]="false">
-              <clr-alert-item><span class="alert-text">Manual을 조회할 권한이 없습니다.</span></clr-alert-item>
+              <clr-alert-item><span class="alert-text">매뉴얼을 조회할 권한이 없습니다.</span></clr-alert-item>
             </clr-alert>
           } @else if (docsError()) {
             <os-backend-unavailable
-              feature="Manual"
-              backend="Console Manual Registry (/api/manual)"
-              hint="Manual Registry 백엔드가 준비되면 Help Center가 자동 복구됩니다."
+              feature="PolyON 매뉴얼"
+              backend="매뉴얼 서비스"
+              hint="문서 서비스가 준비되면 자동으로 다시 불러옵니다."
               [detail]="docsError()"
             />
           } @else if (docsLoading()) {
-            <div class="manual-loading"><span class="spinner"></span><p>Manual Registry를 불러오고 있습니다.</p></div>
+            <div class="manual-loading"><span class="spinner"></span><p>매뉴얼을 불러오고 있습니다.</p></div>
           } @else {
             @if (hasSearched()) {
               <section class="manual-results" aria-live="polite">
                 <div class="manual-section-title">
-                  <div><span>SEARCH RESULTS</span><h2>‘{{ query() }}’ 검색 결과</h2></div>
-                  <button type="button" (click)="clearSearch()">Help Center로 돌아가기</button>
+                  <div><span>POLYON / SEARCH</span><h2>‘{{ query() }}’ 검색 결과</h2></div>
+                  <button type="button" (click)="clearSearch()">전체 문서로 돌아가기</button>
                 </div>
                 @if (searchLoading()) {
                   <div class="manual-loading compact"><span class="spinner spinner-inline"></span><p>검색 중…</p></div>
@@ -220,11 +228,12 @@ interface ManualBlock {
                 }
               </section>
             } @else {
+              <div class="manual-section-title manual-home-intro"><div><span>01 / EXPLORE</span><h2>필요한 관점에서 시작하세요</h2></div><p>운영·구축·전달, 각 영역의 지식이 하나로 연결됩니다.</p></div>
               <section class="manual-primary-grid" aria-label="주요 Perspective 그룹">
                 @for (band of primaryBands; track band) {
-                  <article class="manual-band-card">
+                  <article class="manual-band-card" [attr.data-band]="band">
                     <div class="manual-band-heading">
-                      <os-cicon [icon]="bandIcon(band)" [size]="20" />
+                      <span class="manual-band-symbol" aria-hidden="true"><os-cicon [icon]="bandIcon(band)" [size]="24" /></span>
                       <div><span>{{ bandLabel(band) }}</span><h2>{{ bandTitle(band) }}</h2></div>
                     </div>
                     <p>{{ bandDescription(band) }}</p>
@@ -232,7 +241,7 @@ interface ManualBlock {
                       @for (doc of documentsByBand(band); track doc.sourceId) {
                         <li>
                           <button type="button" (click)="openDocument(doc.sourceId)">
-                            <span class="manual-doc-number">{{ perspectiveNumber(doc) }}</span>
+                            <span class="manual-doc-number">{{ perspectiveNumber(doc) < 10 ? '0' : '' }}{{ perspectiveNumber(doc) }}</span>
                             <span><strong>{{ perspectiveTitle(doc) }}</strong><small>{{ shortSummary(doc) }}</small></span>
                             <os-cicon [icon]="iconArrow" [size]="16" />
                           </button>
@@ -245,13 +254,13 @@ interface ManualBlock {
 
               <section class="manual-deliver-section">
                 <div class="manual-section-title">
-                  <div><span>DELIVER</span><h2>서비스와 경험을 사용자에게 전달합니다</h2></div>
+                  <div><span>02 / DELIVER</span><h2>구조를 넘어, 경험으로 연결합니다</h2></div>
                   <p>Workspace에서 WebSite까지 외부 가치 전달 흐름을 연결합니다.</p>
                 </div>
                 <div class="manual-deliver-grid">
                   @for (doc of documentsByBand('deliver'); track doc.sourceId) {
                     <button type="button" class="manual-small-card" (click)="openDocument(doc.sourceId)">
-                      <span>{{ perspectiveNumber(doc) }}</span>
+                      <span>{{ perspectiveNumber(doc) < 10 ? '0' : '' }}{{ perspectiveNumber(doc) }}</span>
                       <strong>{{ perspectiveTitle(doc) }}</strong>
                       <small>{{ shortSummary(doc) }}</small>
                       <os-cicon [icon]="iconArrow" [size]="16" />
@@ -261,18 +270,18 @@ interface ManualBlock {
               </section>
 
               <section class="manual-promos">
-                <button type="button" class="manual-promo manual-promo-dark" (click)="openOverview()">
+                <button type="button" class="manual-promo manual-promo-dark" (click)="openOverview()" [disabled]="!overviewDocument()">
                   <os-cicon [icon]="iconDocument" [size]="24" />
                   <span>ARCHITECTURE</span>
-                  <h2>10 Perspective 구조와 운영 모델</h2>
+                  <h2>플랫폼의 전체 구조를 읽다</h2>
                   <p>세 개의 운영 밴드와 Perspective 간 관계를 한 번에 이해합니다.</p>
                   <strong>구조 살펴보기 →</strong>
                 </button>
-                <button type="button" class="manual-promo manual-promo-color" (click)="openFeaturedReference()">
+                <button type="button" class="manual-promo manual-promo-color" (click)="openFeaturedReference()" [disabled]="!referenceDocument()">
                   <os-cicon [icon]="iconApplication" [size]="24" />
                   <span>PLAYBOOKS</span>
                   <h2>설치·운영·확장 플레이북</h2>
-                  <p>정본 정책과 실제 운영 절차를 Manual Registry에서 찾아보세요.</p>
+                  <p>확인된 정책과 실제 운영 절차를 매뉴얼에서 찾아보세요.</p>
                   <strong>문서 시작하기 →</strong>
                 </button>
               </section>
@@ -280,8 +289,10 @@ interface ManualBlock {
           }
         </main>
       }
+      <footer class="manual-site-footer"><strong>PolyON <span>/ 매뉴얼</span></strong><p>구조를 이해하고, 확신을 가지고 운영하세요.</p><span aria-hidden="true">◇ ─ ◇ ─ ◇</span></footer>
     </div>
   `,
+  styleUrls: ['./manual.scss'],
   changeDetection: ChangeDetectionStrategy.Eager,
 })
 export class ManualPage implements OnInit {
@@ -295,7 +306,6 @@ export class ManualPage implements OnInit {
   readonly iconArrow = ArrowRight16;
   readonly iconDocument = Document16;
   readonly iconApplication = Application16;
-  readonly iconWikis = Wikis16;
   readonly primaryBands: ManualBand[] = ['operate', 'build'];
 
   readonly sources = signal<ManualSource[]>([]);
@@ -320,6 +330,9 @@ export class ManualPage implements OnInit {
       .filter((doc) => doc.tags.includes('perspective-home'))
       .sort((a, b) => this.perspectiveNumber(a) - this.perspectiveNumber(b)),
   );
+
+  readonly overviewDocument = computed(() => this.documents().find(doc => doc.tags.includes('perspective-overview')));
+  readonly referenceDocument = computed(() => this.documents().find(doc => doc.tags.includes('bootstrap') || doc.tags.includes('implementation-plan')));
 
   readonly contentBlocks = computed(() => {
     const detail = this.detail();
@@ -478,14 +491,12 @@ export class ManualPage implements OnInit {
   }
 
   openOverview(): void {
-    const overview = this.documents().find((doc) => doc.tags.includes('perspective-overview'));
+    const overview = this.overviewDocument();
     if (overview) void this.openDocument(overview.sourceId);
   }
 
   openFeaturedReference(): void {
-    const reference = this.documents().find((doc) =>
-      doc.tags.includes('bootstrap') || doc.tags.includes('implementation-plan'),
-    );
+    const reference = this.referenceDocument();
     if (reference) void this.openDocument(reference.sourceId);
   }
 

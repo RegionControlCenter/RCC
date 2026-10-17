@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="500" viewBox="0 0 680 500" fill="none">
+  <defs><pattern id="grid" width="80" height="46" patternUnits="userSpaceOnUse"><path d="m0 23 40-23 40 23-40 23Z" stroke="#6E91C7" stroke-opacity=".13"/></pattern></defs>
+  <path fill="url(#grid)" d="M0 0h680v500H0z"/>
+  <path d="m76 322 256-148 266 154-256 148Z" stroke="#6684B2" stroke-opacity=".5"/>
+  <path d="m118 346 256-148m-212 174 256-148m-212 174 256-148M76 322l266 154m-222-179 266 153m-222-179 266 153" stroke="#6684B2" stroke-opacity=".18"/>
+  <path d="M172 118v110l148 86m188-16-78-45m-98 161v48" stroke="#8EA6CB" stroke-dasharray="4 5"/>
+  <path d="m320 100 126 73v146l-126 73-126-73V173Z" stroke="#82A2D4" stroke-opacity=".55"/>
+  <path d="m320 117 112 65-112 65-112-65Z" fill="#4D7AFF"/>
+  <path d="m208 182 112 65v130l-112-65Z" fill="#2855EE"/>
+  <path d="m320 247 112-65v130l-112 65Z" fill="#1739AB"/>
+  <path d="m320 117 112 65-112 65-112-65Z" stroke="#87A6FF" stroke-width="1.5"/>
+  <path d="m320 247 112 65m-224 0 112-65m0 0v130" stroke="#91ADFF" stroke-opacity=".55"/>
+  <path d="m320 151 53 31-53 31-53-31Z" stroke="#D2DEFF" stroke-width="1.5"/>
+  <path d="m320 166 27 16-27 16-27-16Z" fill="#D2DEFF"/>
+  <path d="m172 57 64 37-64 37-64-37Z" fill="#61DECD"/>
+  <path d="m108 94 64 37v74l-64-37Z" fill="#23AA9B"/>
+  <path d="m172 131 64-37v74l-64 37Z" fill="#137D80"/>
+  <path d="m172 57 64 37v74l-64 37-64-37V94Z" stroke="#95EFE1" stroke-opacity=".75"/>
+  <path d="m172 57 64 111m-128 0L172 57m0 74v74" stroke="#D4FFF7" stroke-opacity=".28"/>
+  <path d="m508 251 70 41-70 41-70-41Z" fill="#C5D3EF"/>
+  <path d="m438 292 70 41v82l-70-41Z" fill="#839DC9"/>
+  <path d="m508 333 70-41v82l-70 41Z" fill="#49648F"/>
+  <path d="m508 251 70 41v82l-70 41-70-41v-82Z" stroke="#E0E8FA" stroke-opacity=".7"/>
+  <path d="m508 333 70 41m-140 0 70-41m0 0v82" stroke="#DCE7FB" stroke-opacity=".4"/>
+  <path d="m286 428 46 27 46-27M50 307l26 15-26 15m522-24 26 15-26 15" stroke="#6C8DBE" stroke-width="1.5"/>
+  <circle cx="320" cy="117" r="4" fill="#D5E3FF"/><circle cx="172" cy="57" r="3" fill="#B5FFF1"/><circle cx="508" cy="251" r="3" fill="#F1F5FF"/>
+  <path d="M552 115h38m-19-19v38M76 229h22m-11-11v22" stroke="#6C8DBE"/>
+</svg>

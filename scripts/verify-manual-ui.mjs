@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CONTRACT = 'console-help-center-v2';
+const DESIGN = 'polyon-facets-v1';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const mode = process.argv[2] || '--source';
 const distArg = process.argv[3];
@@ -25,6 +26,7 @@ const contract = JSON.parse(fs.readFileSync(contractPath, 'utf8'));
 if (contract.schema !== 'manual-ui.opensphere.io/v1' || contract.contract !== CONTRACT || contract.route !== '/manual') {
   fail('public/manual-contract.json does not declare the canonical Console Help Center contract');
 }
+if (contract.design !== DESIGN) fail('public/manual-contract.json does not declare the current PolyON design');
 
 const forbidden = [
   'os-source-chips',
@@ -37,10 +39,14 @@ if (mode === '--source') {
   const routes = read('src', 'app', 'app.routes.ts');
   for (const token of [
     `data-manual-contract="${CONTRACT}"`,
+    `data-manual-design="${DESIGN}"`,
     'manual-local-header',
     'manual-primary-grid',
     'manual-reader manual-shell-width',
   ]) requireText(manual, token, 'src/app/pages/manual.ts');
+  const design = read('src', 'app', 'pages', 'manual.scss');
+  forbidText(design, 'manual-help-center-hero.png', 'manual design');
+  forbidText(design, 'Georgia', 'manual design');
   requireText(routes, "path: 'manual', component: ManualPage", 'src/app/app.routes.ts');
   for (const token of forbidden) {
     forbidText(manual, token, 'src/app/pages/manual.ts');
@@ -53,11 +59,12 @@ if (mode === '--source') {
 if (mode === '--dist') {
   const dist = path.resolve(root, distArg || 'dist/opensphere-console/browser');
   const builtContract = JSON.parse(fs.readFileSync(path.join(dist, 'manual-contract.json'), 'utf8'));
+  if (builtContract.design !== DESIGN) fail(`built manual design is not ${DESIGN}`);
   if (builtContract.contract !== CONTRACT) fail(`built manual-contract.json is not ${CONTRACT}`);
   const bundles = fs.readdirSync(dist).filter((name) => /^main-.*\.js$/.test(name));
   if (bundles.length !== 1) fail(`expected exactly one main bundle, found ${bundles.length}`);
   const bundle = fs.readFileSync(path.join(dist, bundles[0]), 'utf8');
-  for (const token of [CONTRACT, 'manual-local-header', 'manual-primary-grid']) {
+  for (const token of [CONTRACT, DESIGN, 'manual-local-header', 'manual-primary-grid']) {
     requireText(bundle, token, bundles[0]);
   }
   for (const token of forbidden) forbidText(bundle, token, bundles[0]);

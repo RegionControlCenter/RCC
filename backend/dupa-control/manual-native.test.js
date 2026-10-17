@@ -75,7 +75,7 @@ test('native manual.ts consumes ManualService and implements the Help Center lan
   assert.match(manualPage, /openDocument\(docParam, false\)/);
   assert.doesNotMatch(manualPage, /const docParam = this\.route\.snapshot\.queryParamMap\.get\('doc'\)/);
 
-  // Oracle Help Center-inspired information architecture: hero search, 3 operating bands,
+  // PolyON facet identity retains hero search, 3 operating bands,
   // 10 Perspective data cards and a full document reader (not the old registry datagrid/panel).
   assert.match(manualPage, /class="manual-hero"/);
   assert.match(manualPage, /data-manual-contract="console-help-center-v2"/);
