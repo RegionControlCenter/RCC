@@ -83,6 +83,9 @@ export const routes: Routes = [
       { path: 'applications', loadComponent: () => import('./pages/argocd-page').then(module => module.ArgoCdPage), data: {argoMode:'list'} },
       { path: 'applications/:appnamespace/:name', loadComponent: () => import('./pages/argocd-page').then(module => module.ArgoCdPage), data: {argoMode:'detail'} },
       { path: 'applications/:name', loadComponent: () => import('./pages/argocd-page').then(module => module.ArgoCdPage), data: {argoMode:'detail'} },
+      { path: 'settings', loadComponent: () => import('./pages/argocd-settings-page').then(module => module.ArgoCdSettingsPage) },
+      { path: 'settings/:section', loadComponent: () => import('./pages/argocd-settings-page').then(module => module.ArgoCdSettingsPage) },
+      { path: 'settings/:section/:id', loadComponent: () => import('./pages/argocd-settings-page').then(module => module.ArgoCdSettingsPage) },
       { path: 'original', children: [
         {path:'',redirectTo:'applications',pathMatch:'full'},
         {path:'**',loadComponent: () => import('./pages/argocd-original-page').then(module => module.ArgoCdOriginalPage)}

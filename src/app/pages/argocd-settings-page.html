@@ -1,0 +1,55 @@
+<div class="argo-settings-workspace" data-argo-settings="native-v1">
+  <header class="settings-heading">
+    <img src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="72" height="72" />
+    <div><span class="eyebrow">중앙 배포 관리</span><h1>Argo CD <span>설정</span></h1><p>기존 서버의 설정을 같은 값으로 확인합니다.</p></div>
+    <button type="button" class="btn btn-outline btn-sm" (click)="load()" [disabled]="busy()">{{ busy()?'조회 중…':'새로고침' }}</button>
+  </header>
+  <nav class="workspace-tabs" aria-label="Argo CD 관리 탐색"><a routerLink="/argocd/summary">배포 요약</a><a routerLink="/argocd/applications">애플리케이션</a><a routerLink="/argocd/settings" aria-current="page">설정</a></nav>
+  <nav class="settings-breadcrumb" aria-label="설정 경로"><a routerLink="/argocd/settings">설정 홈</a>@if(definition();as s){<span aria-hidden="true">/</span><a [routerLink]="['/argocd/settings',s.id]">{{s.title}}</a>}@if(item();as selected){<span aria-hidden="true">/</span><strong>{{selected.name}}</strong>}</nav>
+  @if(!section()){
+    <section class="settings-intro"><span>하나의 설정 원본</span><h2>연결부터 접근 범위까지</h2><p>원본 관리 화면과 동일한 저장소·클러스터·프로젝트 설정을 사용합니다.</p></section>
+    @if(error()){<div class="settings-error" role="alert"><strong>설정에 연결하지 못했습니다.</strong><p>{{error()}}</p><button type="button" class="btn btn-sm btn-outline" (click)="load()" [disabled]="busy()">다시 시도</button></div>}
+    <div class="settings-grid">
+      @for(s of sections;track s.id){
+        <a class="setting-card" [routerLink]="['/argocd/settings',s.id]">
+          <span class="setting-symbol" aria-hidden="true">{{s.symbol}}</span>
+          <div><h2>{{s.title}}</h2><p>{{s.description}}</p>
+            <small [class.failed]="counts()[s.id]?.error">
+              @if(s.id==='appearance'){브라우저 설정}
+              @else if(counts()[s.id]?.error){조회 실패 · {{counts()[s.id].error}}}
+              @else if(counts()[s.id]?.count!==null&&counts()[s.id]?.count!==undefined){등록 {{counts()[s.id].count}}개}
+              @else if(busy()){조회 중…}
+              @else{조회 전}
+            </small>
+          </div><span class="card-arrow" aria-hidden="true">↗</span>
+        </a>
+      }
+    </div>
+  }@else{
+    <div class="settings-layout">
+      <aside><nav aria-label="설정 영역">@for(s of sections;track s.id){<a [routerLink]="['/argocd/settings',s.id]" [attr.aria-current]="s.id===section()?'page':null"><span aria-hidden="true">{{s.symbol}}</span>{{s.title}}</a>}</nav></aside>
+      <main class="settings-content">
+        <div class="section-heading"><div><h2>{{definition()?.title||'설정 주소 확인'}}</h2><p>{{definition()?.description}}</p></div>@if(itemId()&&definition()){<a class="btn btn-sm btn-outline" [routerLink]="['/argocd/settings',section()]" [queryParams]="{q:search()||null}">목록으로</a>}</div>
+        @if(section()!=='appearance'&&definition()){
+          <p class="settings-policy"><strong>서버 설정 조회 전용</strong> · 현재 연동 권한에서는 설정 생성·수정·삭제가 허용되지 않습니다. 동기화 권한과는 별개입니다.</p>
+        }
+        @if(error()){<div class="settings-error" role="alert"><strong>설정을 표시하지 못했습니다.</strong><p>{{error()}}</p><button type="button" class="btn btn-sm btn-outline" (click)="load()" [disabled]="busy()">다시 시도</button></div>}
+        @else if(busy()){<p class="loading-state" role="status">서버의 현재 설정을 불러오고 있습니다.</p>}
+        @else if(section()==='appearance'){
+          <section class="appearance-card"><h3>Argo CD 화면 테마</h3><p>이 브라우저의 원본 관리 화면과 같은 테마 값을 사용합니다. 서버 설정과 PolyON의 공통 테마는 변경하지 않습니다.</p><label for="argo-theme">테마 선택</label><select id="argo-theme" [ngModel]="themeDraft()" (ngModelChange)="themeDraft.set($event)"><option value="auto">시스템 설정</option><option value="light">밝게</option><option value="dark">어둡게</option></select><div class="theme-preview" [attr.data-theme]="themeDraft()"><span>화면 테마 미리보기</span><strong>Argo CD</strong><p>설정과 배포 상태를 읽기 편하게.</p></div><button type="button" class="btn btn-primary btn-sm" (click)="saveTheme()" [disabled]="themeDraft()===theme()">테마 저장</button></section>
+          @if(preferenceError()){<p class="settings-error" role="alert">{{preferenceError()}}</p>}@if(preferenceMessage()){<p class="settings-success" role="status">{{preferenceMessage()}}</p>}
+        }@else if(item();as selected){
+          <section class="item-heading"><div><h3>{{selected.name}}</h3><p>{{selected.subtitle}}</p></div><span class="status-tag" [class.failed]="isFailure(selected.status)">{{statusLabel(selected.status)}}</span></section>
+          @for(g of selected.groups;track $index){<section class="setting-group"><h3>{{g.title}}</h3>@if(!g.fields.length){<p class="empty-state">등록된 정보가 없습니다.</p>}<dl>@for(f of g.fields;track $index){<div><dt>{{f.label}}</dt><dd>{{f.value}}</dd></div>}</dl></section>}
+          @if(selected.project){<a class="btn btn-outline btn-sm" routerLink="/argocd/applications" [queryParams]="{project:selected.project}">프로젝트 애플리케이션 보기</a>}
+        }@else if(definition()){
+          <div class="list-toolbar"><label for="argo-setting-search">설정 검색<input id="argo-setting-search" type="search" [ngModel]="search()" (ngModelChange)="setSearch($event)" placeholder="이름·주소·상태·프로젝트" /></label><span>{{filtered().length}} / {{items().length}}개</span></div>
+          @if(!items().length){<div class="empty-state"><h3>등록된 항목이 없습니다.</h3><p>서버 조회는 완료됐으며 이 설정 영역은 비어 있습니다.</p></div>}
+          @else if(!filtered().length){<div class="empty-state"><h3>검색 결과가 없습니다.</h3><button type="button" class="btn btn-link btn-sm" (click)="setSearch('')">검색 초기화</button></div>}
+          @else{<ul class="settings-list">@for(row of filtered();track row.id){<li><a [routerLink]="detailLink(row)" [queryParams]="{q:search()||null}"><div><strong>{{row.name}}</strong>@if(row.subtitle!==row.name){<span>{{row.subtitle}}</span>}@if(row.project){<span>프로젝트 · {{row.project}}</span>}</div><span class="status-tag" [class.failed]="isFailure(row.status)">{{statusLabel(row.status)}}</span><span aria-hidden="true">→</span></a></li>}</ul>}
+        }
+      </main>
+    </div>
+  }
+  <footer class="settings-footer"><span>@if(checkedAt()){확인 {{checkedAt()}} · 한국 시간}@else{같은 서버 · 같은 설정}</span><a [routerLink]="originalUrl()">원본 설정 화면과 대조 ↗</a></footer>
+</div>

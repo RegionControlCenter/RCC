@@ -46,3 +46,5 @@ node --test backend/opensphere-console-backend/argocd-{console,native}.test.js \
 빌드와 화면을 비교하고 실제 RCC 셸에서 메뉴 복귀·스크롤·편집기·인증 취소·
 추가 인증 전후 실행 횟수를 확인한다. 이는 운영 사용자의 실제 로그인 증거가
 아니므로 운영 로그인 검증과 별도로 보고한다.
+
+후속 Telegram48264의 `/argocd/settings/**`는 같은 읽기 연결을 사용하는 자체 설정 페이지다. 원본은 `/argocd/original/settings/**`로 별도 보존하며 기존 서버 설정 쓰기 제한을 변경하지 않는다.
