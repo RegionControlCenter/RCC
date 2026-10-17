@@ -59,7 +59,7 @@ test('Kubernetes and Linux hosts have separate main navigation with stable route
   const entry = read('deploy/rcc/subshells/linux-host-manager/entry.js');
 
   assert.match(shell, /navigationForPlugin\(p, controlCenterId\)/);
-  assert.match(shell, /@if \(psp\.isAdmin\(\)\) \{\s*<a clrVerticalNavLink routerLink="\/cc\/kubernetes" queryParamsHandling="preserve"/);
+  assert.match(shell, /@if \(psp\.isAdmin\(\)\) \{\s*<a class="nav-link" routerLink="\/cc\/kubernetes" queryParamsHandling="preserve"/);
   assert.match(shell, /routerLink="\/cc\/hosts"[^>]*>[\s\S]*?>Linux 호스트/);
   assert.match(admin, /os-managed-target-selector[\s\S]*?managed-linux-host/);
   assert.match(admin, /hostSection: item.id/);
@@ -240,9 +240,9 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   assert.match(agentNav, /AGENT_ADMIN_SECTIONS = \['overview', 'llm', 'gateways', 'system', 'skills', 'activity', 'retention', 'version'\]/);
   assert.match(agentNav, /health\?\.permissions\?\.admin \|\| psp\.isAdmin\(\)/, 'same gate as the former 콘솔 관리 group');
   const shellNav = read('src/app/os/os-shell.ts');
-  assert.match(shellNav, /@if \(agentAdmin\(\)\) \{\s*<a clrVerticalNavLink routerLink="\/agent" routerLinkActive="active">/);
+  assert.match(shellNav, /@if \(agentAdmin\(\)\) \{\s*<a class="nav-link" routerLink="\/agent" routerLinkActive="active"/);
   assert.doesNotMatch(shellNav, /@for \(item of agentNav/, 'functional menus belong to the second-level layout');
-  assert.match(shellNav, /class="openclaw-product-logo"[^>]*src="\/logos\/products\/openclaw\.svg"[^>]*\/>OpenClaw/);
+  assert.match(shellNav, /class="openclaw-product-logo"[^>]*src="\/logos\/products\/openclaw\.svg"[^>]*\/><span class="os-rail-label">OpenClaw/);
   const agentLayout = read('src/app/pages/agent-layout.ts');
   assert.doesNotMatch(agentLayout, /class="agent-brand"/, 'product brand is in the first-level menu only');
   assert.match(agentLayout, /aria-label="OpenClaw 관리 메뉴"/);

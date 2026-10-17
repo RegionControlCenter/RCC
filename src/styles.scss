@@ -167,76 +167,20 @@ body { letter-spacing: 0.16px; color: var(--os-ink); }
 body * { font-family: var(--os-font) !important; }
 body code, body kbd, body pre, body samp, .os-mono { font-family: var(--os-font-mono) !important; }
 
-/* [예외 등록 #3] 밴드 라벨(운영/구축/전달) ≈ ACC "Pinned" 섹션 라벨 — 라이트 nav용 그레이. */
-.os-band-label {
-  font-size: 0.72rem; letter-spacing: 0.01em;
-  color: var(--os-ink-subtle); padding: 0.9rem 1.1rem 0.25rem;
-}
-
-/* [예외 등록 #6] nav 라이트 테마(ACC식 화이트) — 항목=다크그레이, hover/active=옅은 회색, active=블루 좌측 바.
- * 콘텐츠와 분리하는 우측 hairline. 플러그인 기여 트리(os-nav-node)도 동일 적용. */
+/* 1차 메뉴는 고정 아이콘 바다. 그룹 분류는 구분선으로만 표시한다. */
+.os-band-label { flex:0 0 1px;height:1px;padding:0;margin:.55rem .7rem;background:var(--os-hairline); }
+/* 이름은 축약하지 않는다. 아이콘 링크의 전체 툴팁/접근성 이름으로 유지한다. */
+.os-rail-label { position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0; }
 .os-nav {
-  border-right: 1px solid var(--os-hairline);
-  clr-vertical-nav-group, .nav-group, .nav-group-children, .nav-group-content {
-    background: transparent !important;
-  }
-  .nav-group .nav-trigger,
-  .nav-group-children .nav-link,
-  a[clrVerticalNavLink] {
-    color: var(--os-ink-muted) !important;
-  }
-  .nav-group .nav-trigger:hover,
-  .nav-group-children .nav-link:hover,
-  a[clrVerticalNavLink]:hover {
-    color: var(--os-ink) !important;
-    background: rgba(0, 0, 0, 0.05) !important;   /* 그레이 레일 위 미세 darken */
-    box-shadow: inset 3px 0 0 var(--os-accent);  /* 호버 표시 막대 — 항목(메뉴바) 전체 높이 */
-  }
-  .nav-group-children .nav-link.active,
-  a[clrVerticalNavLink].active {
-    color: var(--os-ink) !important;
-    background: #ffffff !important;               /* 그레이 레일 위 화이트 active(2단/콘텐츠와 연결) */
-    box-shadow: inset 3px 0 0 var(--os-accent);   /* ACC식 블루 좌측 액센트 바 */
-  }
-  /* Clarity 기본 인디케이터(::before 4px azure 바, 모든 상태) 완전 제거 — 우리 box-shadow 바와 중복 방지.
-   * 외곽(Clarity ::before) 삭제 → 안쪽(우리 sphere-blue box-shadow) 단일 막대만 남김. */
-  a[clrVerticalNavLink]::before,
-  .nav-link::before,
-  .nav-trigger::before { display: none !important; content: none !important; }
-  .nav-trigger .nav-trigger-icon { color: var(--os-ink-muted) !important; }
-}
-
-/* nav 아이콘 균일화 — Clarity 기본 아이콘 슬롯(16px)이 20px 아이콘을 가둬 잘림·비대칭·크기 들쭉을 만든다.
- * 슬롯과 svg를 20px로 고정 + 중앙 정렬 → 모든 1단 아이콘 동일 크기·상하중앙. */
-.os-nav a[clrVerticalNavLink] > os-cicon,
-.os-nav .nav-link > os-cicon,
-.os-nav .nav-trigger > os-cicon,
-.os-nav a[clrVerticalNavLink] > os-rawicon,
-.os-nav .nav-link > os-rawicon,
-.os-nav .nav-trigger > os-rawicon {
-  flex: 0 0 20px; width: 20px !important; height: 20px !important; min-width: 20px !important;
-  display: inline-flex !important; align-items: center; justify-content: center;
-  margin-inline-end: 0.65rem;   /* 아이콘-텍스트 간격(os-cicon·os-rawicon 일관) */
-}
-.os-nav os-cicon svg, .os-nav os-rawicon svg { display: block; width: 20px !important; height: 20px !important; }
-
-/* 1단 메뉴 항목 간격 — Clarity 기본(32px)이 답답 → 여유 높이(IBM Cloud 사이드냅 유사). 아이콘은 계속 중앙. */
-.os-nav a[clrVerticalNavLink],
-.os-nav .nav-link,
-.os-nav .nav-group .nav-trigger {
-  min-height: 2.375rem !important;       /* 패딩 -3px 반영 위해 높이도 44→38px */
-  padding-top: 0.45rem !important;       /* 0.65rem → 0.45rem (위/아래 약 -3px) */
-  padding-bottom: 0.45rem !important;
-  margin-bottom: 2px;                     /* 각 메뉴바 간 2px 간격 */
-}
-
-/* 접힘 레일(is-collapsed): 밴드 라벨 → 얇은 회색 구분선, 플러그인 배지 숨김(ACC 레일처럼). */
-.os-nav.is-collapsed {
-  .os-band-label {
-    height: 1px; padding: 0; margin: 0.55rem 0.7rem; overflow: hidden;
-    color: transparent; background: var(--os-hairline);
-  }
-  .os-plugin-badge { display: none; }
+  box-sizing:border-box;border-right:1px solid var(--os-hairline);
+  a.nav-link { display:flex;align-items:center;justify-content:center;flex:0 0 56px;width:100%;min-height:56px;height:56px;padding:0;margin:0;color:var(--os-ink-muted);text-decoration:none; }
+  a.nav-link:hover { color:var(--os-ink);background:rgba(0,0,0,.05);box-shadow:inset 3px 0 0 var(--os-accent); }
+  a.nav-link.active { color:var(--os-ink);background:#fff;box-shadow:inset 3px 0 0 var(--os-accent); }
+  a.nav-link.active os-cicon, a.nav-link.active os-rawicon { color:var(--os-accent); }
+  a.nav-link:focus-visible { outline:2px solid var(--os-accent);outline-offset:-3px; }
+  a.nav-link::before { display:none;content:none; }
+  a.nav-link > os-cicon, a.nav-link > os-rawicon { flex:0 0 24px;width:24px!important;height:24px!important;min-width:24px;display:inline-flex;align-items:center;justify-content:center;margin:0; }
+  os-cicon svg, os-rawicon svg { display:block;width:24px!important;height:24px!important; }
 }
 
 /* ── 2단(보조) 내비 표준 — OpenSphere AI Hub(/p/ai) 방식: Clarity clr-vertical-nav, 흰 배경, 왼쪽 blue bar active.

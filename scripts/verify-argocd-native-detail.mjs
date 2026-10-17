@@ -623,7 +623,7 @@ try {
   });
   await check('canvas height contains every 100-percent node at desktop, short, narrow and mobile viewport sizes',async()=>{
     for(const size of [{width:1600,height:1080},{width:1280,height:800},{width:760,height:900},{width:390,height:844}]){
-      await page.setViewportSize(size);await noScroll();if(size.width===390)await page.getByRole('button',{name:'메뉴 접기/펼치기',exact:true}).click();await page.screenshot({path:root+'/natural-canvas-'+size.width+'.png'});
+      await page.setViewportSize(size);await noScroll();assert.equal((await page.locator('.os-nav-col').boundingBox()).width,64);await page.screenshot({path:root+'/natural-canvas-'+size.width+'.png'});
     }
     await page.setViewportSize({width:1600,height:1080});await noScroll();
   });

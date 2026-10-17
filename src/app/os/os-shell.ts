@@ -1,11 +1,10 @@
-import { Component, computed, effect, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, inject, ChangeDetectionStrategy } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { CarbonIcon } from './carbon-icon';
 import { OsRawIcon } from './os-raw-icon';
 import { iconByToken } from './carbon-icon-catalog';
 import { IconLibraryService } from './icon-library.service';
-import Menu20 from '@carbon/icons/es/menu/20';
 import Dashboard16 from '@carbon/icons/es/dashboard/16';
 import Application16 from '@carbon/icons/es/application/16';
 import Document16 from '@carbon/icons/es/document/16';
@@ -16,8 +15,6 @@ import Kubernetes16 from '@carbon/icons/es/kubernetes/16';
 import { MANAGEMENT_CARBON_ICONS } from './management-carbon-icons';
 import ChatBot16 from '@carbon/icons/es/chat-bot/16';
 import Settings16 from '@carbon/icons/es/settings/16';
-import ChevronLeft16 from '@carbon/icons/es/chevron--left/16';
-import ChevronRight16 from '@carbon/icons/es/chevron--right/16';
 import { AuthService } from '../core/auth.service';
 import { ControlCenterContextService } from '../core/control-center-context.service';
 import { ExtensionHostService, NavNode } from '../core/extension-host.service';
@@ -66,9 +63,6 @@ interface NavBand {
     <a class="os-skip-link" href="#main-content">본문으로 건너뛰기</a>
     <div class="main-container">
       <header class="header">
-        <button class="os-hamburger" (click)="navCollapsed.set(!navCollapsed())" title="메뉴 접기/펼치기" aria-label="메뉴 토글">
-          <os-cicon [icon]="iconMenu" [size]="20" />
-        </button>
         <div class="branding">
           <a routerLink="/" class="nav-link os-brand" title="PolyON Region Control Center">
             <img class="os-brand-logo" src="/brand/triangles-logo.svg" alt="" aria-hidden="true" />
@@ -100,80 +94,53 @@ interface NavBand {
         </div>
       </header>
       <div class="content-container">
-        <div class="os-nav-col" [class.mobile-collapsed]="navCollapsed()">
-          <clr-vertical-nav
-            class="os-nav"
-            [clrVerticalNavCollapsible]="true"
-            [clrVerticalNavCollapsed]="navCollapsed()"
-            (clrVerticalNavCollapsedChange)="navCollapsed.set($event)"
-          >
-          <a
-            clrVerticalNavLink
-            routerLink="/"
-            routerLinkActive="active"
-            [routerLinkActiveOptions]="{ exact: true }"
-            ><os-cicon clrVerticalNavIcon [icon]="iconHome" [size]="20" />홈</a
-          >
-          @if (psp.isAdmin()) {
-            <a clrVerticalNavLink routerLink="/cc/kubernetes" queryParamsHandling="preserve" routerLinkActive="active" ariaCurrentWhenActive="page">
-              <os-cicon clrVerticalNavIcon [icon]="iconKubernetes" [size]="20" />Kubernetes
+        <div class="os-nav-col">
+          <nav class="os-nav" aria-label="주요 메뉴">
+            <a class="nav-link" routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page" title="홈" aria-label="홈">
+              <os-cicon [icon]="iconHome" [size]="24" /><span class="os-rail-label">홈</span>
             </a>
-            <a clrVerticalNavLink routerLink="/cc/hosts" routerLinkActive="active" ariaCurrentWhenActive="page">
-              <os-cicon clrVerticalNavIcon [icon]="iconLinuxHosts" [size]="20" />Linux 호스트
-            </a>
-          }
-          <!-- 1단 'OpenClaw' = OpenClaw 관리 메뉴(에이전트 관리자 전용). 대화창은 헤더 'AI 에이전트' 버튼(오른쪽 패널). -->
-          @if (agentAdmin()) {
-            <a clrVerticalNavLink routerLink="/agent" routerLinkActive="active">
-              <img clrVerticalNavIcon class="openclaw-product-logo" src="/logos/products/openclaw.svg" alt="" width="20" height="20" />OpenClaw
-            </a>
-          }
-          @if (psp.isAdmin()) {
-            <a clrVerticalNavLink class="argocd-product-link" routerLink="/argocd" routerLinkActive="active" ariaCurrentWhenActive="page">
-              <img clrVerticalNavIcon class="argocd-product-logo" src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="32" height="32" />Argo CD 관리
-            </a>
-          }
-          <a clrVerticalNavLink routerLink="/studio/directus" routerLinkActive="active">
-            <os-cicon clrVerticalNavIcon [icon]="iconDirectus" [size]="20" />Directus
-          </a>
-          @for (band of bands(); track band.band) {
-            <div class="os-band-label">{{ band.band }}</div>
-            @for (item of band.items; track item.path) {
-              <a clrVerticalNavLink [routerLink]="item.path" routerLinkActive="active">
-                @if (pluginSvg(item); as svg) {
-                  <os-rawicon clrVerticalNavIcon [svg]="svg" [size]="20" />
-                } @else {
-                  <os-cicon clrVerticalNavIcon [icon]="iconFor(item)" [size]="20" />
-                }
-                {{ item.label }}
-              </a>
-            }
-            <!-- 플러그인이 기여한 재귀 메뉴 트리(임의 깊이·동적) — DUPA nav 기여 -->
-            @for (node of treesForBand(band.band); track node.id) {
-              <os-nav-node [node]="node" />
-            }
-          }
-          <!-- 콘솔 관리(Model A) — 1단 하단 별도 항목, 진입 시 2단 보조메뉴(AdminLayout). 관리자 전용. -->
-          </clr-vertical-nav>
-          <!-- 하단 바 (Azure DevOps): 펼침=한 행 [⚙ 콘솔 관리 … «], 접힘=세로 스택 [⚙]/[»].
-               콘솔 관리(설정)와 접기/펼치기 토글이 한 바에 공존. 상단 접기/펼치기는 헤더 햄버거가 담당. -->
-          <div class="os-nav-foot" [class.collapsed]="navCollapsed()">
             @if (psp.isAdmin()) {
-              <a class="os-foot-settings" routerLink="/manage" routerLinkActive="active" title="콘솔 관리" aria-label="콘솔 관리">
-                <os-cicon [icon]="iconSettings" [size]="16" /><span class="lbl">콘솔 관리</span>
+              <a class="nav-link" routerLink="/cc/kubernetes" queryParamsHandling="preserve" routerLinkActive="active" ariaCurrentWhenActive="page" title="Kubernetes" aria-label="Kubernetes">
+                <os-cicon [icon]="iconKubernetes" [size]="24" /><span class="os-rail-label">Kubernetes</span>
+              </a>
+              <a class="nav-link" routerLink="/cc/hosts" routerLinkActive="active" ariaCurrentWhenActive="page" title="Linux 호스트" aria-label="Linux 호스트">
+                <os-cicon [icon]="iconLinuxHosts" [size]="24" /><span class="os-rail-label">Linux 호스트</span>
               </a>
             }
-            <button
-              class="os-foot-toggle"
-              (click)="navCollapsed.set(!navCollapsed())"
-              [title]="navCollapsed() ? '메뉴 펼치기' : '메뉴 접기'"
-              aria-label="메뉴 접기/펼치기"
-            >
-              <span class="os-chev2">
-                <os-cicon [icon]="navCollapsed() ? iconChevRight : iconChevLeft" [size]="16" />
-                <os-cicon [icon]="navCollapsed() ? iconChevRight : iconChevLeft" [size]="16" />
-              </span>
-            </button>
+            <!-- OpenClaw 관리는 에이전트 관리자 전용. 대화창은 기존 헤더 버튼이 소유한다. -->
+            @if (agentAdmin()) {
+              <a class="nav-link" routerLink="/agent" routerLinkActive="active" ariaCurrentWhenActive="page" title="OpenClaw" aria-label="OpenClaw">
+                <img class="openclaw-product-logo" src="/logos/products/openclaw.svg" alt="" aria-hidden="true" width="24" height="24" /><span class="os-rail-label">OpenClaw</span>
+              </a>
+            }
+            @if (psp.isAdmin()) {
+              <a class="nav-link" routerLink="/argocd" routerLinkActive="active" ariaCurrentWhenActive="page" title="Argo CD 관리" aria-label="Argo CD 관리">
+                <img class="argocd-product-logo" src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="38.4" height="38.4" /><span class="os-rail-label">Argo CD 관리</span>
+              </a>
+            }
+            <a class="nav-link" routerLink="/studio/directus" routerLinkActive="active" ariaCurrentWhenActive="page" title="Directus" aria-label="Directus">
+              <os-cicon [icon]="iconDirectus" [size]="24" /><span class="os-rail-label">Directus</span>
+            </a>
+            @for (band of bands(); track band.band) {
+              <div class="os-band-label" role="separator" [attr.aria-label]="band.band"></div>
+              @for (item of band.items; track item.path) {
+                <a class="nav-link" [routerLink]="item.path" routerLinkActive="active" ariaCurrentWhenActive="page" [title]="item.label" [attr.aria-label]="item.label">
+                  @if (pluginSvg(item); as svg) { <os-rawicon [svg]="svg" [size]="24" /> }
+                  @else { <os-cicon [icon]="iconFor(item)" [size]="24" /> }
+                  <span class="os-rail-label">{{ item.label }}</span>
+                </a>
+              }
+              <!-- 기여한 경로는 확장 없이 직접 접근 가능한 아이콘 링크로 유지한다. -->
+              @for (node of treesForBand(band.band); track node.id) { <os-nav-node [node]="node" /> }
+            }
+          </nav>
+          <!-- 관리 링크는 스크롤되는 메뉴와 분리해 바 하단에 고정한다. -->
+          <div class="os-nav-foot">
+            @if (psp.isAdmin()) {
+              <a class="os-foot-settings" routerLink="/manage" routerLinkActive="active" ariaCurrentWhenActive="page" title="콘솔 관리" aria-label="콘솔 관리">
+                <os-cicon [icon]="iconSettings" [size]="19.2" /><span class="os-rail-label">콘솔 관리</span>
+              </a>
+            }
           </div>
         </div>
         <main id="main-content" class="content-area" tabindex="-1">
@@ -189,15 +156,9 @@ interface NavBand {
   changeDetection: ChangeDetectionStrategy.Eager,
   styles: [
     `
-      /* 제품 메뉴는 해당 제품 로고를 원래 비율·색상으로 표시한다. */
-      .openclaw-product-logo { width:20px; height:20px; object-fit:contain; }
-      .os-nav .argocd-product-logo { width:32px;height:32px;object-fit:contain;flex:0 0 32px;min-width:32px;min-height:32px; }
-      .os-nav .argocd-product-link { position:relative; }
-      .os-nav-col.mobile-collapsed .argocd-product-logo { position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);margin:0; }
-      @media (max-width:600px) { .os-nav-col.mobile-collapsed .argocd-product-logo { left:1.25rem; } }
-      /* 관리 그룹: 그룹 머리 아이콘을 다른 1단 링크와 같은 크기·간격으로. */
-      .os-agent-nav-section { padding: 0.5rem 0 0.15rem 2.6rem; font-size: 0.62rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--os-ink-subtle, #8d8d8d); }
-      .os-agent-nav os-cicon.nav-icon { width: 20px !important; height: 20px !important; margin-right: 13px !important; }
+      /* 기존 제품 로고는 원본 비율/색상을 유지하며 메뉴에서20% 확대한다. */
+      .openclaw-product-logo { width:24px;height:24px;object-fit:contain;flex:none; }
+      .argocd-product-logo { width:38.4px;height:38.4px;object-fit:contain;flex:none; }
 
       /* ACC식 헤더 — 차콜 바 + 하단 sphere-blue 라인. 절대중앙 검색을 위해 position:relative,
        * 모든 항목 수직 중앙(align-items:center).
@@ -214,15 +175,6 @@ interface NavBand {
         height: var(--os-header-height);
         border-bottom: 2px solid var(--os-accent);
       }
-
-      /* 헤더 햄버거 — nav 레일↔드로어 토글. 헤더 높이에 수직 중앙 정렬. */
-      .os-hamburger {
-        display: inline-flex; align-items: center; justify-content: center;
-        flex: 0 0 auto; width: 36px; height: 36px; margin: 0 0.1rem 0 0.25rem;
-        background: transparent; border: 0; color: var(--os-header-ink);
-        cursor: pointer; border-radius: 4px;
-      }
-      .os-hamburger:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
 
       /* [예외 등록 #5] 브랜딩 — TRIANGLES 로고 + 워드마크(ACC 패턴). */
       .os-brand { display: flex; align-items: center; gap: 0.5rem; text-decoration: none; }
@@ -260,41 +212,15 @@ interface NavBand {
         background: rgba(255, 255, 255, 0.08);
         color: #fff;
       }
-      /* 좌측 nav 컬럼 = [nav(flex:1, 스크롤)] + [하단 바]. 풀 높이. */
-      .os-nav-col { display: flex; flex-direction: column; align-self: stretch; }
-      .os-nav-col .os-nav { flex: 1 1 auto; min-height: 0; }
-
-      /* Clarity 기본 접기 토글(상단 «) 숨김 — aria-label로 정확히 타겟(그룹 트리거 .nav-trigger와 구분). */
-      ::ng-deep .os-nav button.nav-trigger[aria-label='Toggle vertical navigation'] { display: none !important; }
-
-      /* 하단 바(Azure DevOps): 펼침=한 행 [⚙ 콘솔 관리 … «], 접힘=세로 스택 [⚙]/[»]. 기어 위치 양쪽 일관. */
-      .os-nav-foot {
-        display: flex; align-items: center; flex: 0 0 auto;
-        background: var(--os-nav-bg); border-top: 1px solid var(--os-hairline); border-right: 1px solid var(--os-hairline);
-      }
-      .os-foot-settings {
-        display: flex; align-items: center; gap: 0.55rem; flex: 1 1 auto;
-        min-height: 2.75rem; padding: 0 0.85rem; color: var(--os-ink-muted);
-        text-decoration: none; cursor: pointer;
-      }
-      .os-foot-settings os-cicon { color: var(--os-ink-muted); }
-      .os-foot-settings:hover { background: rgba(0, 0, 0, 0.05); color: var(--os-ink); }
-      .os-foot-settings.active { background: #ffffff; color: var(--os-ink); font-weight: 600; box-shadow: inset 3px 0 0 var(--os-accent); }
-      .os-foot-settings.active os-cicon { color: var(--os-accent); }
-      .os-foot-toggle {
-        display: flex; align-items: center; justify-content: center; flex: 0 0 auto;
-        width: 2.75rem; height: 2.75rem; background: transparent; border: 0;
-        color: var(--os-ink-muted); cursor: pointer;
-      }
-      .os-foot-toggle:hover { background: rgba(0, 0, 0, 0.05); color: var(--os-ink); }
-      .os-chev2 { display: inline-flex; align-items: center; }
-      .os-chev2 os-cicon + os-cicon { margin-left: -9px; }
-
-      /* 접힘(레일): 세로 스택, 가운데 정렬, 라벨 숨김. */
-      .os-nav-foot.collapsed { flex-direction: column; }
-      .os-nav-foot.collapsed .os-foot-settings { justify-content: center; padding: 0; width: 100%; min-height: 2.5rem; }
-      .os-nav-foot.collapsed .lbl { display: none; }
-      .os-nav-foot.collapsed .os-foot-toggle { width: 100%; }
+      /* 1차 메뉴는 모든 화면에서 같은64px의 고정 바다. 확장 상태/드로어/토글은 없다. */
+      .os-nav-col { display:flex;flex-direction:column;align-self:stretch;flex:0 0 64px;width:64px;min-width:64px;min-height:0;background:var(--os-nav-bg); }
+      .os-nav-col .os-nav { display:flex;flex-direction:column;flex:1 1 auto;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin; }
+      .os-nav-foot { display:flex;align-items:center;justify-content:center;flex:0 0 auto;background:var(--os-nav-bg);border-top:1px solid var(--os-hairline);border-right:1px solid var(--os-hairline); }
+      .os-foot-settings { display:flex;align-items:center;justify-content:center;flex:1 1 auto;min-height:56px;padding:0;color:var(--os-ink-muted);text-decoration:none; }
+      .os-foot-settings:hover { background:rgba(0,0,0,.05);color:var(--os-ink); }
+      .os-foot-settings.active { background:#fff;color:var(--os-ink);box-shadow:inset 3px 0 0 var(--os-accent); }
+      .os-foot-settings.active os-cicon { color:var(--os-accent); }
+      .os-foot-settings:focus-visible { outline:2px solid var(--os-accent);outline-offset:-3px; }
 
       /* ACC식 아바타(계정 메뉴 트리거) — 보라 그라데이션 배지 + 이니셜. */
       .os-account { display: inline-flex; align-items: center; }
@@ -339,13 +265,7 @@ interface NavBand {
         .branding { display: none; }
         .header-actions { padding-right: .15rem; }
         .os-avatar { width: 32px; }
-        .content-container { position: relative; }
-        .os-nav-col {
-          position: absolute; inset: 0 auto 0 0; z-index: 10; width: 12rem;
-          background: var(--os-nav-bg); box-shadow: 4px 0 12px rgba(0, 0, 0, .14);
-        }
-        .os-nav-col.mobile-collapsed { width: 2.5rem; box-shadow: none; }
-        .content-area { width: 100%; padding: 1rem 1rem 1.5rem 3.5rem !important; }
+        .content-area { flex:1 1 0;width:auto;padding:1rem 1rem 1.5rem !important; }
       }
       /* Workspace 전환기 (헌법 §6 · D-B) */
       .os-ws-switch {
@@ -402,24 +322,14 @@ export class OsShell {
   /** 아바타 이니셜 — 사용자명 첫 글자(대문자). */
   readonly initial = computed(() => (this.auth.user()?.trim()?.[0] ?? '?').toUpperCase());
 
-  /** 좌측 nav 접기 상태(레일↔드로어) — 헤더 햄버거가 토글. 리로드 후에도 유지(localStorage). */
-  readonly navCollapsed = signal(
-    localStorage.getItem('os.navCollapsed') === '1' || window.matchMedia('(max-width: 600px)').matches,
-  );
-  private readonly _persistNav = effect(() => {
-    localStorage.setItem('os.navCollapsed', this.navCollapsed() ? '1' : '0');
-  });
-  readonly iconMenu = Menu20;
   readonly iconHome = Dashboard16;
   readonly iconAgent = ChatBot16;
   readonly iconManual = Document16;
   readonly iconSettings = Settings16;
-  readonly iconChevLeft = ChevronLeft16;
-  readonly iconChevRight = ChevronRight16;
   readonly iconDirectus = Application16;
   readonly iconKubernetes = MANAGEMENT_CARBON_ICONS.kubernetes;
   readonly iconLinuxHosts = MANAGEMENT_CARBON_ICONS['bare-metal-server'];
-  /** nav 항목 → Carbon 아이콘(접힘 레일 필수). 경로 키워드 매핑, 기본 Grid. */
+  /** nav 항목 → Carbon 아이콘(고정 아이콘 바). 경로 키워드 매핑, 기본 Grid. */
   /** 플러그인 항목의 1단 아이콘 SVG(큐레이션에 없는 토큰 → 전체 라이브러리). 큐레이션/네이티브는 null(os-cicon 사용). */
   pluginSvg(item: NavItem): string | null {
     const path = item.path || '';
