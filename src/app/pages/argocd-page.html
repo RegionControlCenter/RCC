@@ -2,7 +2,7 @@
   @if (!detailPage) {
   <div class="catalog-page" [attr.inert]="previewOpen() || syncOpen() || releaseApplication() ? '' : null">
   <header class="workspace-heading">
-    <div class="heading-icon argocd-heading-brand"><img src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="44" height="44" /></div>
+    <div class="heading-icon argocd-heading-brand"><img src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="72" height="72" /></div>
     <div class="heading-copy"><span class="eyebrow">중앙 배포 관리</span><h1>Argo CD <span>{{ listPage ? '애플리케이션' : '배포 요약' }}</span></h1><p>배포 대상과 자원 상태를 확인합니다. <a routerLink="/argocd/applications" [queryParams]="catalogQuery()">애플리케이션 목록</a> · <a routerLink="/argocd/original/applications">원본 전체 관리 화면으로 이동</a></p></div>
     <div class="heading-actions"><span class="live-indicator" [class.stale]="!!error()">{{ error() ? '조회 확인 필요' : '30초 자동 갱신' }}</span><button type="button" class="btn btn-outline btn-sm" (click)="refresh()" [disabled]="busy()"><os-cicon [icon]="icons['restart']" />{{ busy() ? '조회 중' : '새로고침' }}</button></div>
   </header>
@@ -69,7 +69,7 @@
   </div>
 
   } @else {
-    <nav class="native-breadcrumb" aria-label="애플리케이션 경로"><a class="argocd-breadcrumb-link" routerLink="/argocd/applications" [queryParams]="catalogQuery()"><img src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="24" height="24" />애플리케이션</a><span aria-hidden="true">/</span><strong>{{ selected() }}</strong><select aria-label="상세 애플리케이션 선택" [ngModel]="selected()" (ngModelChange)="changeApplication($event)">@for (item of applications(); track item.name) { <option [value]="item.name">{{ item.label }} · {{ item.name }}</option> }</select><a routerLink="/argocd/summary" [queryParams]="catalogQuery()">배포 요약</a></nav>
+    <nav class="native-breadcrumb" aria-label="애플리케이션 경로"><a class="argocd-breadcrumb-link" routerLink="/argocd/applications" [queryParams]="catalogQuery()"><img src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="36" height="36" />애플리케이션</a><span aria-hidden="true">/</span><strong>{{ selected() }}</strong><select aria-label="상세 애플리케이션 선택" [ngModel]="selected()" (ngModelChange)="changeApplication($event)">@for (item of applications(); track item.name) { <option [value]="item.name">{{ item.label }} · {{ item.name }}</option> }</select><a routerLink="/argocd/summary" [queryParams]="catalogQuery()">배포 요약</a></nav>
     @if (error() || detailError()) { <div class="notice danger" role="alert">{{ error() || detailError() }}<button type="button" class="text-button" (click)="refresh()">다시 조회</button></div> }
     @if (busy() && !active()) { <p class="loading-line" role="status">애플리케이션 상세를 조회하고 있습니다.</p> }
     @if (nodeError() && !selectedNode()) { <div class="notice warning" role="alert">{{ nodeError() }}<button type="button" class="text-button" (click)="closeNode()">선택 해제</button></div> }

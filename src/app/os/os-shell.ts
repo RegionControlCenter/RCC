@@ -129,8 +129,8 @@ interface NavBand {
             </a>
           }
           @if (psp.isAdmin()) {
-            <a clrVerticalNavLink routerLink="/argocd" routerLinkActive="active" ariaCurrentWhenActive="page">
-              <img clrVerticalNavIcon class="argocd-product-logo" src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="20" height="20" />Argo CD 관리
+            <a clrVerticalNavLink class="argocd-product-link" routerLink="/argocd" routerLinkActive="active" ariaCurrentWhenActive="page">
+              <img clrVerticalNavIcon class="argocd-product-logo" src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="32" height="32" />Argo CD 관리
             </a>
           }
           <a clrVerticalNavLink routerLink="/studio/directus" routerLinkActive="active">
@@ -190,8 +190,11 @@ interface NavBand {
   styles: [
     `
       /* 제품 메뉴는 해당 제품 로고를 원래 비율·색상으로 표시한다. */
-      .openclaw-product-logo, .argocd-product-logo { width:20px; height:20px; object-fit:contain; }
-      .os-nav .argocd-product-logo { flex:0 0 20px;min-width:20px;min-height:20px; }
+      .openclaw-product-logo { width:20px; height:20px; object-fit:contain; }
+      .os-nav .argocd-product-logo { width:32px;height:32px;object-fit:contain;flex:0 0 32px;min-width:32px;min-height:32px; }
+      .os-nav .argocd-product-link { position:relative; }
+      .os-nav-col.mobile-collapsed .argocd-product-logo { position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);margin:0; }
+      @media (max-width:600px) { .os-nav-col.mobile-collapsed .argocd-product-logo { left:1.25rem; } }
       /* 관리 그룹: 그룹 머리 아이콘을 다른 1단 링크와 같은 크기·간격으로. */
       .os-agent-nav-section { padding: 0.5rem 0 0.15rem 2.6rem; font-size: 0.62rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--os-ink-subtle, #8d8d8d); }
       .os-agent-nav os-cicon.nav-icon { width: 20px !important; height: 20px !important; margin-right: 13px !important; }
