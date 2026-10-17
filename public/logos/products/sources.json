@@ -86,5 +86,11 @@
     "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/linux.svg",
     "originUrl": "https://raw.githubusercontent.com/openplatform-labs/logos/main/logos/linux.svg",
     "sha256": "ee7e85d245e8cac3de69ad0e5ad131ccf5cead034f407fcdec410fcf24710185"
+  },
+  {
+    "product": "directus",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/directus.svg",
+    "originUrl": "https://raw.githubusercontent.com/openplatform-labs/logos/main/logos/directus.svg",
+    "sha256": "ca1542dfcad1903f6bab41ffa0ff3561fed5d2b611e3e264a6961c732cc0e0bb"
   }
 ]
