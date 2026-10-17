@@ -19,10 +19,25 @@
 
   <section class="application-catalog" aria-labelledby="app-catalog-heading">
     <div class="section-heading"><div><h2 id="app-catalog-heading">애플리케이션</h2><span>카드를 누르면 자원 관계와 애플리케이션 상세 화면이 열립니다.</span></div><span class="result-count">{{ filtered().length }}개 표시</span></div>
-    <div class="catalog-filters">
-      <label class="search-control"><os-cicon [icon]="icons['application']" /><input class="clr-input" type="search" aria-label="애플리케이션 검색" placeholder="이름, 프로젝트, 네임스페이스 검색" [ngModel]="catalogFilters().search" (ngModelChange)="setCatalogFilter('search', $event)" /></label>
-      <label>프로젝트<select class="clr-select" aria-label="프로젝트 필터" [ngModel]="catalogFilters().project" (ngModelChange)="setCatalogFilter('project', $event)"><option value="">전체 프로젝트</option>@for (item of projects(); track item) { <option [value]="item">{{ item }}</option> }</select></label>
+    <div class="unified-search">
+      <div class="catalog-filters">
+        <label class="search-control"><os-cicon [icon]="icons['application']" /><input id="argo-application-search" class="clr-input" type="search" role="combobox" autocomplete="off" aria-label="애플리케이션 검색" aria-autocomplete="list" aria-controls="argo-search-options" aria-describedby="argo-search-help" [attr.aria-expanded]="searchFocused()" [attr.aria-activedescendant]="activeSuggestionId()" placeholder="이름 검색 또는 프로젝트·라벨·클러스터 조건 선택" [ngModel]="searchDraft()" (ngModelChange)="updateSearchDraft($event)" (focus)="searchFocused.set(true)" (click)="searchFocused.set(true)" (blur)="searchFocused.set(false)" (keydown)="searchKey($event)" /></label>
+      </div>
+      @if (searchFocused()) {
+        <div id="argo-search-options" class="search-suggestions" role="listbox" aria-label="검색 조건 제안">
+          @for (option of searchSuggestions(); track option.id; let index = $index) {
+            <button type="button" role="option" tabindex="-1" [id]="'argo-search-option-' + index" [attr.aria-selected]="index === suggestionIndex()" [class.active]="index === suggestionIndex()" (pointerdown)="$event.preventDefault()" (click)="chooseSearchSuggestion(option)"><span>{{ option.label }}</span>@if (option.count !== undefined) { <span class="suggestion-count">{{ option.count }}개</span> } @if (option.kind === 'field') { <span aria-hidden="true">→</span> }</button>
+          } @empty { <p class="filter-note">조회된 값에 맞는 조건이 없습니다. 조건 이름 뒤에서 다시 검색하세요.</p> }
+        </div>
+      }
     </div>
+    <p id="argo-search-help" class="search-help">일반 검색은 입력 즉시 적용됩니다. 조건은 제안에서 선택하세요. 같은 종류는 하나라도 일치, 다른 종류는 모두 일치해야 합니다. 라벨·주석은 키별로 조합하며, 주석은 키와 공개 값만 검색합니다.</p>
+    @if (catalogFilters().search || searchConditions().length) {
+      <div class="search-chips" aria-label="적용된 검색 조건">
+        @if (catalogFilters().search) { <button type="button" class="search-chip" [attr.aria-label]="'검색어 제거: ' + catalogFilters().search" (click)="clearSearchText()"><span>검색: {{ catalogFilters().search }}</span><span aria-hidden="true">×</span></button> }
+        @for (condition of searchConditions(); track condition.field + ':' + condition.value) { <button type="button" class="search-chip" [attr.aria-label]="'조건 제거: ' + conditionLabel(condition)" (click)="removeSearchCondition(condition)"><span>{{ conditionLabel(condition) }}</span><span aria-hidden="true">×</span></button> }
+      </div>
+    }
     @if (favoriteError()) { <div class="notice warning" role="status">{{ favoriteError() }}</div> }
     <div class="catalog-layout">
     <aside class="application-filters" aria-label="애플리케이션 필터">
@@ -37,12 +52,7 @@
           }
         </fieldset>
       }
-      <details class="label-filters" open><summary>라벨</summary>
-        @for (option of labelOptions(); track option.value) {
-          <label class="facet-option label-option"><input type="checkbox" [attr.aria-label]="'라벨: ' + option.value" [ngModel]="catalogFilters().labels.includes(option.value)" (ngModelChange)="toggleCatalogFacet('labels', option.value)" /><code>{{ option.value }}</code><span class="facet-count">{{ option.count }}</span></label>
-        } @empty { <p class="filter-note">조회된 애플리케이션 라벨이 없습니다.</p> }
-      </details>
-      <p class="filter-note">상태별 건수는 같은 상태 그룹의 선택을 제외한 나머지 조건을 반영합니다. 라벨 건수는 라벨 조건을 제외합니다.</p>
+      <p class="filter-note">상태별 건수는 같은 상태 그룹의 선택을 제외한 나머지 검색·필터 조건을 반영합니다.</p>
     </aside>
     <div class="application-grid" [attr.aria-busy]="busy()">
       @for (app of filtered(); track app.name) {

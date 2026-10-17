@@ -7,7 +7,8 @@ export interface ArgoApplication {
   desiredRevision?: string | null; deployedRevision?: string | null; comparedAt?: string | null; freshness?: string;
   health?: string; sync?: string; autoSync?: boolean; prune?: boolean; selfHeal?: boolean; sourceBound?: boolean;
   syncEnabled?: boolean; pendingOperation?: boolean; managedBy?: string; images?: string[];
-  labels?: Record<string, string>;
+  labels?: Record<string, string>; annotations?: Record<string, string>; annotationKeys?: string[];
+  destinationServer?: string; destinationName?: string; repositoryUrl?: string;
   conditions?: { type: string; message: string }[]; resources?: ArgoResource[];
   history?: { id: number; revision: string | null; deployedAt: string | null; startedAt: string | null; actor: string }[];
   operation?: { phase: string; revision: string | null; startedAt: string | null; finishedAt: string | null; message: string };
@@ -50,14 +51,101 @@ export function applicationSummary(apps: ArgoApplication[]) {
 }
 export function filterApplications(apps: ArgoApplication[], search: string, project: string, state: string): ArgoApplication[] {
   const query = search.trim().toLocaleLowerCase('ko-KR');
-  return apps.filter(a => (!query || [a.name, a.label, a.project, a.destinationNamespace, a.path].some(v => v?.toLocaleLowerCase('ko-KR').includes(query)))
+  return apps.filter(a => (!query || [a.name, a.label, a.project, a.destinationNamespace, a.destinationName, a.destinationServer, a.repository, a.repositoryUrl, a.targetRevision, a.path, ...Object.entries(a.labels || {}).map(([k,v])=>k+'='+v), ...(a.annotationKeys || []), ...Object.entries(a.annotations || {}).map(([k,v])=>k+'='+v)].some(v => v?.toLocaleLowerCase('ko-KR').includes(query)))
     && (!project || a.project === project) && (!state || (state === 'attention' ? !a.available || a.state !== 'Healthy' || a.freshness !== 'Fresh' : a.sync === state)));
 }
 
 export type ApplicationFacet = 'sync' | 'health' | 'operation';
+export type ApplicationSearchField = 'project' | 'label' | 'annotation' | 'cluster' | 'namespace' | 'repository' | 'revision' | 'autosync';
+export interface ApplicationCondition { field: ApplicationSearchField; value: string }
+export const APPLICATION_SEARCH_FIELDS: Array<{id:ApplicationSearchField; label:string; query:string; aliases:string[]}> = [
+  {id:'project',label:'프로젝트',query:'project',aliases:['project','프로젝트']},
+  {id:'label',label:'라벨',query:'labels',aliases:['label','labels','라벨']},
+  {id:'annotation',label:'주석',query:'annotation',aliases:['annotation','annotations','주석']},
+  {id:'cluster',label:'클러스터',query:'cluster',aliases:['cluster','클러스터']},
+  {id:'namespace',label:'네임스페이스',query:'namespace',aliases:['namespace','ns','네임스페이스']},
+  {id:'repository',label:'저장소',query:'repository',aliases:['repository','repo','저장소']},
+  {id:'revision',label:'대상 개정',query:'revision',aliases:['revision','targetrevision','대상개정','개정']},
+  {id:'autosync',label:'자동 동기화',query:'autosync',aliases:['autosync','자동동기화']},
+];
+export function applicationSearchInput(raw:string): {field:ApplicationSearchField; value:string} | null {
+  const split = raw.indexOf(':'); if (split < 0) return null;
+  const prefix = raw.slice(0, split).trim().toLowerCase().replace(/\s+/g,'');
+  const field = APPLICATION_SEARCH_FIELDS.find(f=>f.aliases.includes(prefix));
+  return field ? {field:field.id,value:raw.slice(split+1).trim()} : null;
+}
+export function validApplicationCondition(field:ApplicationSearchField, value:string):boolean {
+  return !!value && value.length <= 2048 && !/[\u0000-\u001f\u007f]/.test(value)
+    && (field !== 'autosync' || ['enabled','disabled','unknown'].includes(value));
+}
+export function applicationSearchValues(app:ArgoApplication, field:ApplicationSearchField):string[] {
+  switch (field) {
+    case 'project': return app.project ? [app.project] : [];
+    case 'label': return Object.entries(app.labels || {}).flatMap(([k,v])=>[k,k+'='+v]);
+    case 'annotation': return [...new Set([...(app.annotationKeys || []), ...Object.entries(app.annotations || {}).flatMap(([k,v])=>[k,k+'='+v])])];
+    case 'cluster': return [...new Set([app.destinationName,app.destinationServer].filter((v):v is string=>!!v))];
+    case 'namespace': return app.destinationNamespace ? [app.destinationNamespace] : [];
+    case 'repository': return [...new Set([app.repositoryUrl,app.repository].filter((v):v is string=>!!v))];
+    case 'revision': return app.targetRevision ? [app.targetRevision] : [];
+    case 'autosync': return [!app.available || typeof app.autoSync !== 'boolean' ? 'unknown' : app.autoSync ? 'enabled' : 'disabled'];
+  }
+}
+export function applicationConditionLabel(condition:ApplicationCondition):string {
+  const field = APPLICATION_SEARCH_FIELDS.find(f=>f.id===condition.field)!;
+  const value = condition.field === 'autosync' ? ({enabled:'사용',disabled:'사용 안 함',unknown:'확인 안 됨'}[condition.value] || condition.value) : condition.value;
+  return field.label + ': ' + value;
+}
+export function applicationConditions(filters:ApplicationFilters):ApplicationCondition[] {
+  return [...(filters.project ? [{field:'project' as const,value:filters.project}] : []),
+    ...filters.labels.map(value=>({field:'label' as const,value})), ...filters.conditions];
+}
+function matchesApplicationConditions(app:ArgoApplication, filters:ApplicationFilters):boolean {
+  const selected = applicationConditions(filters).filter(c=>c.field!=='label'); // legacy label matching below
+  return APPLICATION_SEARCH_FIELDS.filter(f=>f.id!=='label').every(field=>{
+    const values = selected.filter(c=>c.field===field.id).map(c=>c.value);
+    if (!values.length) return true;
+    const actual = applicationSearchValues(app,field.id);
+    if (field.id !== 'annotation') return values.some(v=>actual.includes(v));
+    const keys = new Set(values.map(v=>v.split('=')[0]));
+    return [...keys].every(key=>values.filter(v=>v.split('=')[0]===key).some(v=>actual.includes(v)));
+  });
+}
+export function addApplicationCondition(filters:ApplicationFilters, condition:ApplicationCondition):ApplicationFilters {
+  if (!validApplicationCondition(condition.field,condition.value) || applicationConditions(filters).some(c=>c.field===condition.field && c.value===condition.value)) return filters;
+  if (condition.field === 'project' && !filters.project) return {...filters,project:condition.value};
+  if (condition.field === 'label') return {...filters,labels:[...filters.labels,condition.value]};
+  return {...filters,conditions:[...filters.conditions,condition].slice(0,100)};
+}
+export function removeApplicationCondition(filters:ApplicationFilters, condition:ApplicationCondition):ApplicationFilters {
+  return {...filters,project:condition.field==='project' && filters.project===condition.value ? '' : filters.project,
+    labels:condition.field==='label' ? filters.labels.filter(v=>v!==condition.value) : filters.labels,
+    conditions:filters.conditions.filter(c=>!(c.field===condition.field && c.value===condition.value))};
+}
+export interface ApplicationSearchSuggestion { id:string; kind:'field'|'condition'|'text'; label:string; value:string; field?:ApplicationSearchField; count?:number }
+export function applicationSearchSuggestions(apps:ArgoApplication[], filters:ApplicationFilters, favorites:readonly string[], raw:string):ApplicationSearchSuggestion[] {
+  const text = raw.trim(), parsed = applicationSearchInput(text), query=(parsed ? parsed.value : text).toLocaleLowerCase('ko-KR');
+  const selected = applicationConditions(filters);
+  const fields = parsed ? APPLICATION_SEARCH_FIELDS.filter(f=>f.id===parsed.field) : APPLICATION_SEARCH_FIELDS;
+  const results:ApplicationSearchSuggestion[]=[];
+  if (text && !parsed) results.push({id:'text',kind:'text',label:'일반 검색: '+text,value:text.slice(0,500)});
+  if (!parsed) for (const field of fields) if (!query || field.aliases.some(a=>a.includes(query))) results.push({id:'field-'+field.id,kind:'field',field:field.id,label:field.label+' 조건 선택',value:field.id+':'});
+  for (const field of fields) {
+    if (!parsed && !query) continue;
+    const candidates = new Set(apps.flatMap(app=>applicationSearchValues(app,field.id)));
+    if (field.id === 'autosync') for (const value of ['enabled','disabled','unknown']) candidates.add(value);
+    const without = {...filters,project:field.id==='project'?'':filters.project,labels:field.id==='label'?[]:filters.labels,conditions:filters.conditions.filter(c=>c.field!==field.id)};
+    const eligible = filterApplicationCatalog(apps,without,favorites);
+    for (const value of [...candidates].sort((a,b)=>a.localeCompare(b))) {
+      const condition = {field:field.id,value}, label=applicationConditionLabel(condition);
+      if (selected.some(c=>c.field===field.id && c.value===value) || query && !value.toLocaleLowerCase('ko-KR').includes(query) && !label.toLocaleLowerCase('ko-KR').includes(query)) continue;
+      results.push({id:'condition-'+field.id+'-'+value,kind:'condition',field:field.id,value,label,count:eligible.filter(app=>applicationSearchValues(app,field.id).includes(value)).length});
+    }
+  }
+  return results.slice(0,30);
+}
 export interface ApplicationFilters {
   search: string; project: string; favoritesOnly: boolean; attentionOnly: boolean;
-  sync: string[]; health: string[]; operation: string[]; labels: string[];
+  sync: string[]; health: string[]; operation: string[]; labels: string[]; conditions: ApplicationCondition[];
 }
 export const APPLICATION_FACETS: Array<{ id: ApplicationFacet; label: string; options: Array<{ value: string; label: string }> }> = [
   { id: 'sync', label: '동기화 상태', options: [
@@ -70,7 +158,7 @@ export const APPLICATION_FACETS: Array<{ id: ApplicationFacet; label: string; op
     { value: 'Failed', label: '동기화 실패' }, { value: 'NotRun', label: '실행 기록 없음' }, { value: 'Unknown', label: '확인 안 됨' }] },
 ];
 export function emptyApplicationFilters(): ApplicationFilters {
-  return { search: '', project: '', favoritesOnly: false, attentionOnly: false, sync: [], health: [], operation: [], labels: [] };
+  return { search: '', project: '', favoritesOnly: false, attentionOnly: false, sync: [], health: [], operation: [], labels: [], conditions: [] };
 }
 export function applicationFacetValue(app: ArgoApplication, facet: ApplicationFacet): string {
   if (!app.available) return 'Unknown';
@@ -98,17 +186,17 @@ export function applicationPreviewSummary(app: ArgoApplication) {
     issues:issues.filter((issue,index,all)=>all.findIndex(other=>other.message===issue.message)===index)};
 }
 export function filterApplicationCatalog(apps: ArgoApplication[], filters: ApplicationFilters, favorites: readonly string[], omit?: ApplicationFacet | 'labels'): ArgoApplication[] {
-  const base = filterApplications(apps, filters.search, filters.project, filters.attentionOnly ? 'attention' : '');
-  const labels = new Map<string, string[]>();
+  const base = filterApplications(apps, filters.search, '', filters.attentionOnly ? 'attention' : '');
+  const labels = new Map<string, Array<string | null>>();
   for (const selected of filters.labels) {
     const separator = selected.indexOf('=');
-    if (separator < 1) continue;
-    const key = selected.slice(0, separator), value = selected.slice(separator + 1);
+    const key = separator < 0 ? selected : selected.slice(0, separator), value = separator < 0 ? null : selected.slice(separator + 1);
+    if (!key) continue;
     labels.set(key, [...(labels.get(key) || []), value]);
   }
-  return base.filter(app => (!filters.favoritesOnly || favorites.includes(app.name))
+  return base.filter(app => matchesApplicationConditions(app, filters) && (!filters.favoritesOnly || favorites.includes(app.name))
     && APPLICATION_FACETS.every(facet => facet.id === omit || !filters[facet.id].length || filters[facet.id].includes(applicationFacetValue(app, facet.id)))
-    && (omit === 'labels' || [...labels].every(([key, values]) => Object.hasOwn(app.labels || {}, key) && values.includes(app.labels![key]))));
+    && (omit === 'labels' || [...labels].every(([key, values]) => Object.hasOwn(app.labels || {}, key) && (values.includes(null) || values.includes(app.labels![key])))));
 }
 export function applicationFacetCounts(apps: ArgoApplication[], filters: ApplicationFilters, favorites: readonly string[], facet: ApplicationFacet): Record<string, number> {
   const counts = Object.fromEntries(APPLICATION_FACETS.find(f => f.id === facet)!.options.map(o => [o.value, 0]));
@@ -129,11 +217,19 @@ export function readApplicationFilters(params: { get(key: string): string | null
   filters.search = (params.get('search') || '').slice(0, 500); filters.project = (params.get('project') || '').slice(0, 253);
   filters.favoritesOnly = params.get('favorites') === 'true'; filters.attentionOnly = params.get('attention') === 'true';
   for (const facet of APPLICATION_FACETS) filters[facet.id] = [...new Set(params.getAll(facet.id))].filter(v => facet.options.some(o => o.value === v));
-  filters.labels = [...new Set(params.getAll('labels'))].filter(v => v.length <= 380 && v.indexOf('=') > 0).slice(0, 100);
+  filters.labels = [...new Set(params.getAll('labels'))].filter(v => v.length <= 380 && /^[^=\s]+(?:=.*)?$/.test(v)).slice(0, 100);
+  for (const field of APPLICATION_SEARCH_FIELDS) {
+    const values = [...new Set(params.getAll(field.query))].slice(0, 100);
+    for (const value of field.id === 'project' ? values.slice(1) : field.id === 'label' ? [] : values) {
+      if (validApplicationCondition(field.id, value) && !filters.conditions.some(c => c.field === field.id && c.value === value)) filters.conditions.push({field:field.id,value});
+    }
+  }
   return filters;
 }
 export function applicationFilterQuery(filters: ApplicationFilters): Record<string, string | string[] | null> {
-  return { search: filters.search || null, project: filters.project || null, favorites: filters.favoritesOnly ? 'true' : null,
+  const grouped = Object.fromEntries(APPLICATION_SEARCH_FIELDS.filter(f=>!['project','label'].includes(f.id)).map(f=>[f.query, filters.conditions.filter(c=>c.field===f.id).map(c=>c.value)]));
+  const projects = [...new Set([filters.project, ...filters.conditions.filter(c=>c.field==='project').map(c=>c.value)].filter(Boolean))];
+  return { ...Object.fromEntries(Object.entries(grouped).map(([k,v])=>[k,v.length?v:null])), search: filters.search || null, project: projects.length > 1 ? projects : projects[0] || null, favorites: filters.favoritesOnly ? 'true' : null,
     attention: filters.attentionOnly ? 'true' : null, sync: filters.sync.length ? filters.sync : null,
     health: filters.health.length ? filters.health : null, operation: filters.operation.length ? filters.operation : null,
     labels: filters.labels.length ? filters.labels : null };

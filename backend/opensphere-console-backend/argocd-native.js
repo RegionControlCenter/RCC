@@ -10,8 +10,8 @@ const REPOSITORY = 'http://polyon-gitea.polyon-rcc-change.svc.cluster.local:3000
 const REGISTRY = Object.freeze({
   'rcc-cc1-web': { project: 'rcc-platform', namespace: 'polyon-rcc', path: 'environments/cc1/rcc-web', label: '중앙 관리 웹', sync: true },
   'rcc-cc1-pilot': { project: 'rcc-platform', namespace: 'rcc-gitops-pilot', path: 'environments/cc1/pilot', label: '격리 시험 배포', sync: true },
-  'rcc-cc1-openclaw-system': { project: 'rcc-openclaw-updates', namespace: 'polyon-rcc-agent', path: 'environments/cc1/openclaw/system', label: '공용 22 에이전트', sync: false },
-  'rcc-cc1-openclaw-personal': { project: 'rcc-openclaw-updates', namespace: 'polyon-rcc-agent', path: 'environments/cc1/openclaw/personal', label: '개인 22 에이전트', sync: false },
+  'rcc-cc1-openclaw-system': { project: 'rcc-openclaw-updates', namespace: 'polyon-rcc-agent', path: 'environments/cc1/openclaw/system', label: '공용 폴 (Pol) 에이전트', sync: false },
+  'rcc-cc1-openclaw-personal': { project: 'rcc-openclaw-updates', namespace: 'polyon-rcc-agent', path: 'environments/cc1/openclaw/personal', label: '개인 폴 (Pol) 에이전트', sync: false },
 });
 const NAME = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -63,15 +63,35 @@ function sourceBound(name, object) {
     && !spec?.sources?.length && spec?.destination?.server === 'https://kubernetes.default.svc'
     && spec?.destination?.namespace === entry.namespace;
 }
+// Search uses the same fixed Application reads. Annotation contents are not
+// exported wholesale: keys support presence search; only public metadata values
+// already allowed in declaration inspection can be offered as exact conditions.
+const PUBLIC_ANNOTATIONS = new Set(['argocd.argoproj.io/tracking-id', 'argocd.argoproj.io/sync-wave', 'rcc.polyon.io/delivery-owner']);
+const metadataKey = key => key.length <= 317 && /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\/)?[a-zA-Z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?$/.test(key);
+function searchAnnotations(raw) {
+  const entries = Object.entries(raw || {}).filter(([key]) => metadataKey(key)
+    && key !== 'kubectl.kubernetes.io/last-applied-configuration'
+    && !/password|passwd|token|secret|authorization|credential|api[-_]?key|private[-_]?key/i.test(key)).slice(0, 100);
+  return { annotationKeys: entries.map(([key]) => key), annotations: Object.fromEntries(entries.filter(([key, value]) =>
+    PUBLIC_ANNOTATIONS.has(key) && typeof value === 'string' && value.length <= 380 && safeText(value, 380) === value)) };
+}
+function searchLocation(value) {
+  try { const url = new URL(value); if (!['http:', 'https:'].includes(url.protocol)) return '';
+    url.username = ''; url.password = ''; url.search = ''; url.hash = ''; return url.href.slice(0, 2048); } catch { return ''; }
+}
 function projectApp(name, object) {
   const dto = projectApplication(name, { ok: true, body: object }, Date.now()), entry = REGISTRY[name];
   return { ...dto, label: entry.label, uid: object.metadata?.uid, generation: object.metadata?.generation,
     sourceBound: sourceBound(name, object), managedBy: entry.sync ? 'reviewed-git-delivery' : 'agent-release-control',
     syncEnabled: entry.sync && sourceBound(name, object),
-    // Application labels only, never annotations or a broader Kubernetes read.
+    // Bounded metadata projection; no broader Kubernetes read or arbitrary annotation values.
     labels: Object.fromEntries(Object.entries(object.metadata?.labels || {}).filter(([key, value]) =>
       key.length <= 317 && /^(?:[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\/)?[a-zA-Z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?$/.test(key)
       && typeof value === 'string' && /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9_.-]{0,61}[a-zA-Z0-9])?)?$/.test(value)).slice(0, 100)),
+    ...searchAnnotations(object.metadata?.annotations),
+    repositoryUrl: searchLocation(object.spec?.source?.repoURL),
+    destinationServer: searchLocation(object.spec?.destination?.server),
+    destinationName: safeText(object.spec?.destination?.name, 253),
     images: (object.status?.summary?.images || []).map(image => safeText(image, 240)).slice(0, 15),
     resources: (object.status?.resources || []).filter(item => item.kind !== 'Secret').slice(0, 300).map(item => ({
       group: safeText(item.group, 100), kind: safeText(item.kind, 80), name: safeText(item.name, 253),
@@ -196,7 +216,7 @@ function createArgoNativeApi({ verifyReader, argoRequest, k8sRequest, restReques
     })) };
   }
   async function sync(req, actor, name, input) {
-    if (!REGISTRY[name].sync) fail(403, '이 애플리케이션은 22 릴리스 관리 경로에서 변경합니다.');
+    if (!REGISTRY[name].sync) fail(403, '이 애플리케이션은 폴 릴리스 관리 경로에서 변경합니다.');
     if (actor.assurance !== 'aal2') fail(403, '동기화에는 추가 인증이 필요합니다.', 'mfa-required');
     if (!actor.permissions?.includes('console.git.change')) fail(403, '배포 변경 권한이 필요합니다.');
     if (Object.keys(input).some(k => !['revision', 'uid', 'generation', 'reason', 'idempotencyKey','strategy'].includes(k))

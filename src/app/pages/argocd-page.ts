@@ -15,7 +15,7 @@ import { formatKstDateTime } from '../core/kst-date-time';
 import { CarbonIcon } from '../os/carbon-icon';
 import { MANAGEMENT_CARBON_ICONS } from '../os/management-carbon-icons';
 import { ARGO_TABS, ArgoApplication, ArgoDetail, ArgoEvent, ArgoManaged, ArgoNode, ArgoOperation, ArgoTab, DeliveryProof,
-  APPLICATION_FACETS, ApplicationFacet, ApplicationFilters, applicationSummary, applicationPreviewSummary, applicationFacetCounts, applicationLabelOptions,
+  APPLICATION_FACETS, ApplicationFacet, ApplicationFilters, applicationSummary, applicationPreviewSummary, applicationFacetCounts, ApplicationCondition, ApplicationSearchSuggestion, applicationConditions, applicationConditionLabel, applicationSearchInput, applicationSearchSuggestions, addApplicationCondition, removeApplicationCondition,
   applicationFilterQuery, readApplicationFilters, emptyApplicationFilters, filterApplicationCatalog, applicationSyncState, argoLabel, argoTone, flattenArgoTree, resourceKey } from './argocd-native-model';
 
 const API = '/api/platform/argocd/applications';
@@ -43,14 +43,19 @@ export class ArgoCdPage implements OnDestroy {
   readonly catalogFilters = signal<ApplicationFilters>(emptyApplicationFilters());
   readonly favorites = signal<string[]>([]); readonly favoriteError = signal('');
   readonly facetDefinitions = APPLICATION_FACETS;
-  readonly facetCounts = computed(() => Object.fromEntries(APPLICATION_FACETS.map(f => [f.id, applicationFacetCounts(this.applications(), this.catalogFilters(), this.favorites(), f.id)])) as Record<ApplicationFacet, Record<string, number>>);
-  readonly labelOptions = computed(() => applicationLabelOptions(this.applications(), this.catalogFilters(), this.favorites()));
-  readonly catalogQuery = computed(() => applicationFilterQuery(this.catalogFilters()));
+  readonly facetCounts = computed(() => Object.fromEntries(APPLICATION_FACETS.map(f => [f.id, applicationFacetCounts(this.applications(), this.effectiveFilters(), this.favorites(), f.id)])) as Record<ApplicationFacet, Record<string, number>>);
+  readonly searchDraft = signal(''); readonly searchFocused = signal(false); readonly suggestionIndex = signal(0);
+  readonly effectiveFilters = computed(() => this.searchDraft().trim() && !applicationSearchInput(this.searchDraft()) ? {...this.catalogFilters(),search:this.searchDraft().trim().slice(0,500)} : this.catalogFilters());
+  readonly searchSuggestions = computed(() => applicationSearchSuggestions(this.applications(), this.catalogFilters(), this.favorites(), this.searchDraft()));
+  readonly searchConditions = computed(() => applicationConditions(this.catalogFilters()));
+  readonly conditionLabel = applicationConditionLabel;
+  readonly activeSuggestionId = computed(() => this.searchFocused() && this.searchSuggestions().length ? 'argo-search-option-' + Math.min(this.suggestionIndex(), this.searchSuggestions().length - 1) : null);
+  readonly catalogQuery = computed(() => applicationFilterQuery(this.effectiveFilters()));
   readonly syncHistoryQuery = computed(() => ({...this.catalogQuery(), tab: 'history'}));
   readonly detailQuery = computed(() => ({...this.catalogQuery(), view: 'tree'}));
-  readonly filtersActive = computed(() => { const f=this.catalogFilters(); return !!(f.search || f.project || f.favoritesOnly || f.attentionOnly || f.sync.length || f.health.length || f.operation.length || f.labels.length); });
+  readonly filtersActive = computed(() => { const f=this.effectiveFilters(); return !!(f.search || f.project || f.favoritesOnly || f.attentionOnly || f.sync.length || f.health.length || f.operation.length || f.labels.length || f.conditions.length); });
   readonly projects = computed(() => [...new Set(this.applications().map(a => a.project).filter(Boolean))] as string[]);
-  readonly filtered = computed(() => filterApplicationCatalog(this.applications(), this.catalogFilters(), this.favorites()));
+  readonly filtered = computed(() => filterApplicationCatalog(this.applications(), this.effectiveFilters(), this.favorites()));
   readonly summary = computed(() => applicationSummary(this.applications()));
   readonly detail = signal<ArgoDetail | null>(null);
   readonly detailBusy = signal(false); readonly detailError = signal('');
@@ -96,7 +101,9 @@ export class ArgoCdPage implements OnDestroy {
   private nodeController: AbortController | null = null; private nodeEpoch = 0;
   private nodeFocus: HTMLElement | null = null;
   private readonly querySubscription = combineLatest([this.route.paramMap, this.route.queryParamMap]).subscribe(([path,params]) => {
-    this.catalogFilters.set(readApplicationFilters(params));
+    const restored=readApplicationFilters(params);
+    if (JSON.stringify(applicationFilterQuery(restored)) !== JSON.stringify(applicationFilterQuery(this.catalogFilters()))) this.searchDraft.set('');
+    this.catalogFilters.set(restored); this.suggestionIndex.set(0);
     const name = this.detailPage ? path.get('name') || '' : params.get('app') || '';
     const rawTab = params.get('tab') as ArgoTab;
     const tab = this.detailPage ? ARGO_TABS.includes(rawTab) ? rawTab : 'resources' : 'overview';
@@ -126,14 +133,33 @@ export class ArgoCdPage implements OnDestroy {
       });
     });
   }
+  updateSearchDraft(value:string):void { this.searchDraft.set(value.slice(0,2048)); this.suggestionIndex.set(0); this.searchFocused.set(true); }
+  chooseSearchSuggestion(option:ApplicationSearchSuggestion):void {
+    if (option.kind === 'field') { this.searchDraft.set(option.value); this.suggestionIndex.set(0); this.searchFocused.set(true); return; }
+    if (option.kind === 'text') this.catalogFilters.update(f=>({...f,search:option.value}));
+    else if (option.field) this.catalogFilters.update(f=>addApplicationCondition(f,{field:option.field!,value:option.value}));
+    this.searchDraft.set(''); this.searchFocused.set(false); this.suggestionIndex.set(0); this.saveCatalogQuery();
+  }
+  searchKey(event:KeyboardEvent):void {
+    if (event.isComposing) return;
+    const options=this.searchSuggestions();
+    if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); this.searchFocused.set(false); return; }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault(); this.searchFocused.set(true);
+      this.suggestionIndex.set(options.length ? (this.suggestionIndex() + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length : 0);
+      requestAnimationFrame(()=>{ const id=this.activeSuggestionId(); if(id) document.getElementById(id)?.scrollIntoView({block:'nearest'}); });
+    } else if (event.key === 'Enter' && options.length) { event.preventDefault(); this.chooseSearchSuggestion(options[Math.min(this.suggestionIndex(),options.length-1)]); }
+  }
+  removeSearchCondition(condition:ApplicationCondition):void { this.catalogFilters.set(removeApplicationCondition(this.effectiveFilters(),condition)); this.searchDraft.set(''); this.saveCatalogQuery(); }
+  clearSearchText():void { this.catalogFilters.update(f=>({...f,search:''})); this.saveCatalogQuery(); }
   setCatalogFilter(key: 'search' | 'project' | 'favoritesOnly' | 'attentionOnly', value: string | boolean): void {
-    this.catalogFilters.update(f => ({...f, [key]: value})); this.saveCatalogQuery(key === 'search');
+    this.catalogFilters.set({...this.effectiveFilters(), [key]: value}); this.searchDraft.set(''); this.saveCatalogQuery(key === 'search');
   }
   toggleCatalogFacet(key: ApplicationFacet | 'labels', value: string): void {
     this.catalogFilters.update(f => ({...f, [key]: f[key].includes(value) ? f[key].filter(v => v !== value) : [...f[key], value]}));
     this.saveCatalogQuery();
   }
-  resetCatalogFilters(): void { this.catalogFilters.set(emptyApplicationFilters()); this.saveCatalogQuery(); }
+  resetCatalogFilters(): void { this.searchDraft.set(''); this.searchFocused.set(false); this.catalogFilters.set(emptyApplicationFilters()); this.saveCatalogQuery(); }
   private saveCatalogQuery(replaceUrl = false): void {
     void this.router.navigate([], { relativeTo: this.route, queryParams: this.catalogQuery(), queryParamsHandling: 'merge', replaceUrl });
   }

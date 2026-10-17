@@ -56,7 +56,7 @@ test('URLs round-trip multi-select bookmarks with bounded invalid input',()=>{
   const p=new URLSearchParams();for(const [key,value] of Object.entries(applicationFilterQuery(f)))for(const item of Array.isArray(value)?value:value===null?[]:[value])p.append(key,item);
   assert.deepEqual(readApplicationFilters(p),f);
   assert.deepEqual(readApplicationFilters(new URLSearchParams('sync=Synced&sync=Synced&sync=invalid&labels=bad&favorites=false')).sync,['Synced']);
-  assert.deepEqual(readApplicationFilters(new URLSearchParams('labels=bad')).labels,[]);
+  assert.deepEqual(readApplicationFilters(new URLSearchParams('labels=bad%20key')).labels,[]);
 });
 test('favorites persist per subject, handle corrupt data, normalize and reject unavailable storage',()=>{
   const values=new Map<string,string>(),storage={getItem:(key:string)=>values.get(key)??null,setItem:(key:string,value:string)=>{values.set(key,value);}};

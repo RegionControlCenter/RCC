@@ -296,3 +296,24 @@ test('native preparation never permits different snapshots, unreviewed revisions
     assert.equal(f.calls.some(c=>c[0]==='kube'&&c[1]==='PATCH'),false);assert.equal(f.store.length,0);
   }
 });
+
+test('search metadata projects public annotation values and keys, never embedded config or credentials',()=>{
+ const value=application();value.metadata.annotations={
+  'example.io/owner':'private-value', 'rcc.polyon.io/delivery-owner':'argocd',
+  'argocd.argoproj.io/sync-wave':'password=do-not-export',
+  'kubectl.kubernetes.io/last-applied-configuration':'embedded-config',
+  'example.io/token':'private-token', 'invalid key':'bad',
+ };
+ const result=projectApp('rcc-cc1-web',value);
+ assert.deepEqual(result.annotations,{'rcc.polyon.io/delivery-owner':'argocd'});
+ assert.deepEqual(result.annotationKeys,['example.io/owner','rcc.polyon.io/delivery-owner','argocd.argoproj.io/sync-wave']);
+ for(const privateValue of ['private-value','do-not-export','embedded-config','private-token'])assert.ok(!JSON.stringify(result).includes(privateValue));
+ assert.equal(result.repositoryUrl,REPOSITORY);assert.equal(result.destinationServer,'https://kubernetes.default.svc/');
+ value.spec.source.repoURL='https://user:private-password@git.invalid/repo?token=private-query#private-fragment';
+ assert.equal(projectApp('rcc-cc1-web',value).repositoryUrl,'https://git.invalid/repo');
+});
+test('Pol display names preserve the fixed system/personal identities and release control',()=>{
+ for(const [name,role]of [['rcc-cc1-openclaw-system','공용'],['rcc-cc1-openclaw-personal','개인']]){
+  const result=projectApp(name,application(name));assert.equal(result.name,name);assert.equal(result.label,role+' 폴 (Pol) 에이전트');assert.equal(result.syncEnabled,false);assert.equal(result.managedBy,'agent-release-control');assert.equal(result.sourceBound,true);
+ }
+});

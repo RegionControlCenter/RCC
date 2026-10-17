@@ -40,6 +40,16 @@ h2 { font-size: .9rem; line-height: 1.5; font-weight: 600; }
 .clr-input, .clr-select, .clr-textarea { font-size: .62rem; color: var(--os-ink, #20262e); max-width: 100%; }
 .search-control .clr-input { width: 100%; border: 0; height: 1.65rem; }
 .catalog-filters select { max-width: 11rem; }
+.unified-search { position:relative;min-width:0; }
+.search-suggestions { position:absolute;z-index:20;top:100%;left:0;right:0;max-height:360px;overflow-y:auto;padding:6px;background:var(--argo-surface);border:1px solid var(--argo-border);border-radius:5px;box-shadow:0 8px 24px #12243a26; }
+.search-suggestions button { display:flex;align-items:center;gap:12px;text-align:left;width:100%;padding:10px 12px;border:0;border-radius:3px;background:transparent;color:inherit;font:inherit;font-size:13px; }
+.search-suggestions button.active,.search-suggestions button:hover { background:var(--os-hover-bg,#edf3ff);outline:1px solid var(--argo-accent);outline-offset:-1px; }
+.search-suggestions button > span:first-child { min-width:0;overflow-wrap:anywhere;flex:1; }.suggestion-count { flex:none;color:var(--argo-muted);font-variant-numeric:tabular-nums; }
+.search-help { color:var(--argo-muted);font-size:11px;line-height:18px;margin:0 0 12px; }
+.search-chips { display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;min-width:0; }
+.search-chip { display:inline-flex;align-items:center;gap:10px;max-width:100%;border:1px solid var(--argo-border);border-radius:16px;padding:5px 10px;background:var(--argo-surface);color:inherit;font-size:12px;text-align:left;line-height:18px; }
+.search-chip > span:first-child { min-width:0;overflow-wrap:anywhere; }.search-chip > span:last-child { flex:none;font-size:17px; }
+@media (forced-colors:active) { .search-suggestions button.active { outline:2px solid Highlight; }.search-chip { border-color:ButtonText; } }
 .catalog-layout { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 18px; align-items: start; margin-bottom: 24px; }
 .application-filters { padding: 16px; border: 1px solid var(--argo-border); border-radius: 5px; background: var(--argo-surface); min-width: 0; }
 .filter-heading { display: flex; align-items: center; gap: 8px; justify-content: space-between; margin-bottom: 14px; }
