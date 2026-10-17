@@ -74,5 +74,17 @@
     "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/argocd-2.svg",
     "originUrl": "https://raw.githubusercontent.com/openplatform-labs/logos/main/logos/argocd-2.svg",
     "sha256": "946ce9ce2e6a2513846c2ec90095fd1938ee079d8aa0f5ac2039db7cb37532bb"
+  },
+  {
+    "product": "kubernetes",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/kubernetes-2-icon.svg",
+    "originUrl": "https://raw.githubusercontent.com/openplatform-labs/logos/main/logos/kubernetes-2-icon.svg",
+    "sha256": "8253c15339196bd566a300530323df4af91f781458e511b6446b57dcef387e85"
+  },
+  {
+    "product": "linux",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/linux.svg",
+    "originUrl": "https://raw.githubusercontent.com/openplatform-labs/logos/main/logos/linux.svg",
+    "sha256": "ee7e85d245e8cac3de69ad0e5ad131ccf5cead034f407fcdec410fcf24710185"
   }
 ]

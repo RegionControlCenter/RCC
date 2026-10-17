@@ -12,7 +12,6 @@ import UserMultiple16 from '@carbon/icons/es/user--multiple/16';
 import UserAdmin16 from '@carbon/icons/es/user--admin/16';
 import Grid16 from '@carbon/icons/es/grid/16';
 import Kubernetes16 from '@carbon/icons/es/kubernetes/16';
-import { MANAGEMENT_CARBON_ICONS } from './management-carbon-icons';
 import ChatBot16 from '@carbon/icons/es/chat-bot/16';
 import Settings16 from '@carbon/icons/es/settings/16';
 import { AuthService } from '../core/auth.service';
@@ -101,10 +100,10 @@ interface NavBand {
             </a>
             @if (psp.isAdmin()) {
               <a class="nav-link" routerLink="/cc/kubernetes" queryParamsHandling="preserve" routerLinkActive="active" ariaCurrentWhenActive="page" title="Kubernetes" aria-label="Kubernetes">
-                <os-cicon [icon]="iconKubernetes" [size]="24" /><span class="os-rail-label">Kubernetes</span>
+                <img class="kubernetes-product-logo" src="/logos/products/kubernetes.svg" alt="" aria-hidden="true" width="24" height="24" /><span class="os-rail-label">Kubernetes</span>
               </a>
               <a class="nav-link" routerLink="/cc/hosts" routerLinkActive="active" ariaCurrentWhenActive="page" title="Linux 호스트" aria-label="Linux 호스트">
-                <os-cicon [icon]="iconLinuxHosts" [size]="24" /><span class="os-rail-label">Linux 호스트</span>
+                <img class="linux-host-product-logo" src="/logos/products/linux.svg" alt="" aria-hidden="true" width="24" height="24" /><span class="os-rail-label">Linux 호스트</span>
               </a>
             }
             <!-- OpenClaw 관리는 에이전트 관리자 전용. 대화창은 기존 헤더 버튼이 소유한다. -->
@@ -157,7 +156,7 @@ interface NavBand {
   styles: [
     `
       /* 기존 제품 로고는 원본 비율/색상을 유지하며 메뉴에서20% 확대한다. */
-      .openclaw-product-logo { width:24px;height:24px;object-fit:contain;flex:none; }
+      .openclaw-product-logo, .kubernetes-product-logo, .linux-host-product-logo { width:24px;height:24px;object-fit:contain;flex:none; }
       .argocd-product-logo { width:38.4px;height:38.4px;object-fit:contain;flex:none; }
 
       /* ACC식 헤더 — 차콜 바 + 하단 sphere-blue 라인. 절대중앙 검색을 위해 position:relative,
@@ -327,8 +326,6 @@ export class OsShell {
   readonly iconManual = Document16;
   readonly iconSettings = Settings16;
   readonly iconDirectus = Application16;
-  readonly iconKubernetes = MANAGEMENT_CARBON_ICONS.kubernetes;
-  readonly iconLinuxHosts = MANAGEMENT_CARBON_ICONS['bare-metal-server'];
   /** nav 항목 → Carbon 아이콘(고정 아이콘 바). 경로 키워드 매핑, 기본 Grid. */
   /** 플러그인 항목의 1단 아이콘 SVG(큐레이션에 없는 토큰 → 전체 라이브러리). 큐레이션/네이티브는 null(os-cicon 사용). */
   pluginSvg(item: NavItem): string | null {
