@@ -128,7 +128,8 @@ not screenshots, source archives or browser storage.
 Direct receiving and MX delivery are configured; no mandatory external relay is
 added. Outbound TCP25 to multiple external MX servers timed out despite host and
 OCI security egress allowances. External direct delivery is therefore incomplete;
-webmail currently limits recipients to the two installed domains. A successful
+webmail accepts external recipients into Stalwart’s authenticated submission queue
+while warning that acceptance is not confirmed delivery. A successful
 internal message or healthy Pod does not prove external delivery. The public IP
 was ephemeral and lacked a PTR record at assessment. Resolve provider-side
 outbound routing and stable-address/reverse-DNS conditions before external use.
