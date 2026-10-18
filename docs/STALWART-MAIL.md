@@ -1,54 +1,85 @@
-# PolyON Mail · Stalwart management
+# PolyON Mail · complete Stalwart management
 
 ## Scope and navigation
 
-`/mail` is an administrator-only native RCC page. The fixed icon rail and global
-search link to it. `/mail/domains`, `/mail/accounts`, and `/mail/queue` support
-lists, direct detail URLs, browser history, and explicit confirmation dialogs.
-It is not an iframe or an automatic redirect to the upstream administrator UI.
+`/mail` opens the complete Stalwart management workspace within RCC. Its canonical
+route is `/mail/manage`; the `path` query parameter preserves the selected original
+page for direct links and reloads. Management, Settings and Account retain the
+original lists, detail/edit forms, search and edition/permission restrictions.
+This is not an external link or a hand-selected replacement for the original UI.
 
-Both `cmars.kr` and `sigmadrive.net` are served by the same Stalwart instance.
-The former SigmaDrive mail destination is not used. The common canonical mail
-host is `mail.cmars.kr`; both domains have matching `mail`, `smtp`, and `webmail`
-entry points. Webmail is a separate JMAP application at
-`https://webmail.cmars.kr/`; the SigmaDrive webmail hostname redirects there.
+The complete, version-matched `stalwartlabs/webui` v1.0.11 application lives in
+`vendor/stalwart-webui`. The running Stalwart v0.16.26 server supplies its schema:
+150 objects, 360 forms, 72 lists and three layouts at integration time. With the
+installed Community edition and full administrator identity, 130 original menu
+links are available; 12 original edition-restricted entries remain restricted.
+They are not silently replaced or unlocked by RCC.
 
-## Management boundary
+The four native quick-operation areas remain separate: `/mail/overview`,
+`/mail/domains`, `/mail/accounts` and `/mail/queue`. They keep their narrow API,
+explicit confirmation dialogs, ordinary-mailbox protection and operational facts.
 
-The fixed `/api/platform/mail` endpoints use the existing console-administrator
-authorization and multi-factor mutation policy. General RCC users cannot access
-them. The backend reads with a dedicated, limited Stalwart service identity.
-Writes go to the private `stalwart-control` service, which accepts only these
-validated management routes and the console actor. It does not accept arbitrary
-JMAP, mailbox-reading, mail-sending, impersonation, or arbitrary upstream URLs.
+Both `cmars.kr` and `sigmadrive.net` use the same Stalwart instance. The former
+SigmaDrive mail destination is not used. The canonical mail host is
+`mail.cmars.kr`; both domains have matching mail, smtp and webmail entry points.
+Webmail is a separate JMAP application at `https://webmail.cmars.kr/`; the
+SigmaDrive webmail hostname redirects there.
 
-The private writer inherits Stalwart's ordinary User permissions because the
-server requires a creator to hold the permissions it grants to a new User. It
-also has the explicit management and reload/cache actions required by the
-verified operations. Its credential is mounted only in the mail namespace.
-The RCC backend's limited read identity is not broadened. The private service
-is restricted by NetworkPolicy and has no public ingress.
+## Complete-management authentication and transport
 
-Supported operations:
+The same-origin `/stalwart-console/` subapplication isolates original styles from
+the RCC shell. A per-load challenge and exact parent/source/origin checks bridge
+the existing RCC administrator session. Only the actual RCC access token enters
+frame memory; it is not persisted there, embedded at build time or placed in URLs.
+Logout, identity changes and destruction clear the connection. Direct standalone
+frame access asks the operator to reconnect through RCC, not enter a Stalwart
+administrator password. No synthetic production user token or forged user session
+is used.
 
-- Operational status, observed backup results, direct-delivery connectivity,
-  certificate names and expiry, domains, accounts, and queued-envelope metadata.
-- Domain registration and enabled/description changes. DNS and certificate
-  management remain explicit; recommended DNS text is not evidence of published DNS.
-- Ordinary mailbox creation, quota/description/login settings and password reset.
-  Administrator and custom-role service accounts are protected from this editor.
-- Retry the existing selected queue item, or cancel that selected item.
-  Neither action creates a new mail submission.
+`/api/platform/mail-console` authenticates every request with the existing RCC
+console-administrator policy. Reads can use a valid ordinary assurance session;
+mutations and active delivery diagnostics require the existing `aal2` additional
+authentication. A pre-write MFA denial opens RCC's existing challenge. Completing
+it does not replay the write: the operator must select Save/Create again. Unknown
+write outcomes must be checked before retrying. Request IDs correlate audit intent
+and are not a durable idempotency journal.
 
-Passwords, authentication objects, private keys and mailbox contents are not
-included in reads or audit records. Password reset replaces existing password
-and app credentials; the confirmation explains this. Unknown write results must
-be checked by refreshing before another attempt; no automatic mutation replay
-is performed. Request identifiers are audit correlation, not a durable write journal.
+Only the versioned original protocol routes and server-schema object methods are
+accepted. The fixed private `stalwart-console-control:8083` broker uses a dedicated
+Stalwart **Admin** service identity, `rcc-full-console@cmars.kr`, because complete
+management needs broader authority than the original four quick-operation areas.
+Its password is mounted only in the mail namespace. RCC receives only a separate
+broker token. This is an explicit new full-management identity; the existing
+limited reader and narrow writer are not broadened. There is no public broker
+Ingress, arbitrary upstream URL, authentication bypass or automatic mutation retry.
+
+The original Account section refers to the connected Stalwart administration
+identity, not a mailbox user's RCC identity. Ordinary mailbox management remains
+under Management → Directory → Accounts. Service-identity credential rotation must
+also update the private credential Secret to preserve the management connection.
+
+Original metrics/tracing/delivery streams use authenticated fetch streaming. RCC
+and short-lived stream tokens travel in headers, not browser URLs. Streams stop on
+connection teardown and cannot outlive the RCC token or the server-side duration
+limit. Features restricted by the installed edition retain their original status.
+
+## Native quick-operation boundary
+
+The fixed `/api/platform/mail` endpoints keep console-admin authorization and
+multi-factor mutation policy. Reads use the dedicated limited identity. Writes
+use the existing private `stalwart-control:8082` service with validated routes,
+not arbitrary JMAP, impersonation, mailbox reading or mail sending.
+
+Supported quick operations are observed operational/backup/delivery status;
+domain registration and enabled/description changes; ordinary mailbox creation,
+quota/description/login changes and password reset; and selected queue retry or
+cancel. Password reset replaces password and app credentials as explained by its
+confirmation. Administrator and custom-role accounts are protected in this editor.
+Passwords, private keys and message contents do not enter quick reads or audits.
 
 ## Backend configuration
 
-Read-only directory mounts, not embedded application secrets:
+Read-only directory mounts, never embedded application secrets:
 
 ```
 RCC_STALWART_URL=http://stalwart-primary.polyon-mail.svc.cluster.local:8080
@@ -56,46 +87,56 @@ RCC_STALWART_CREDENTIAL_FILE=/var/run/rcc-stalwart/credentials.json
 RCC_STALWART_BROKER_URL=http://stalwart-control.polyon-mail.svc.cluster.local:8082
 RCC_STALWART_BROKER_TOKEN_FILE=/var/run/rcc-stalwart/broker-token
 RCC_STALWART_OPERATIONS_FILE=/var/run/rcc-mail-operations/operations.json
+RCC_STALWART_CONSOLE_BROKER_URL=http://stalwart-console-control.polyon-mail.svc.cluster.local:8083
+RCC_STALWART_CONSOLE_TOKEN_FILE=/var/run/rcc-stalwart-full-console/broker-token
 ```
 
-The credential Secret is `polyon-stalwart-management`; the non-secret operational
-ConfigMap is `polyon-mail-operational-status`. Existing backend security context,
-authentication, deployment settings, Argo permissions and application identities
-are preserved. Web image changes use the existing reviewed/signed GitOps delivery.
+The quick-operation Secret is `polyon-stalwart-management`; the full broker-token
+Secret is `polyon-stalwart-full-console`. Operational facts use ConfigMap
+`polyon-mail-operational-status`. Existing backend security context, authentication,
+Argo permissions and application identities are preserved. Web changes use the
+existing reviewed/signed GitOps delivery. The opt-in
+`deploy/rcc/stalwart-backend.patch.json` records these mounts/environment settings
+for restore; apply only after the mail Secrets and services exist.
+
+## Source, build and license
+
+Run `npm run build:stalwart` using Node 24 before building Angular. It compiles the
+complete original app with RCC integration and copies it to
+`public/stalwart-console/`. Production builds prohibit baked-in access-token and
+debug overrides. The “통합 소스” link offers corresponding modified source and
+original AGPL/alternative-license notices as `source.tar.gz`; it excludes node
+modules, build outputs, local environment files and private application secrets.
+The compiled directory is generated and not committed. Upstream source is pinned
+with provenance and its original copyright/license notices preserved.
+
+Run `npm run test:mail` with Node 24. Full verification includes all available
+original menu routes with actual server responses, a task-owned empty Group's
+create/edit/delete round trip, pre-write MFA without automatic replay, and
+separate native quick-operation regression checks. Loopback fixtures must never
+impersonate production users or submit external mail. Check frozen original Argo
+assets, signed plugin files and source/dist manual contracts before release.
 
 ## Operational facts and limitations
 
-Stalwart v0.16.26 uses private OCI Object Storage for mail/attachment blobs and
-a local persistent volume for RocksDB metadata. Encrypted cold backups include
-owned volumes, configuration and all blobs. The daily backup window is 04:15
-Asia/Seoul; a single-node installation briefly pauses the mail services.
+Stalwart uses private OCI Object Storage for mail/attachment blobs and local
+persistent RocksDB metadata. Encrypted cold backups include owned volumes,
+configuration and all blobs. Daily backup is 04:15 Asia/Seoul; on a single node,
+mail services briefly pause. Restore credentials through private root-only files,
+not screenshots, source archives or browser storage.
 
-Stalwart is configured for direct receiving and direct MX delivery, not a
-mandatory external relay. At installation, outbound TCP port 25 to multiple
-external MX servers timed out even though host and OCI security rules allowed
-egress. External direct delivery is therefore incomplete. Webmail currently
-limits recipients to the two installed domains. A successful internal mail test
-or a healthy application pod does not prove external delivery.
-
-The node public address was ephemeral and lacked a PTR record at assessment.
-Resolve the provider-side outbound path and stable-address/reverse-DNS conditions
-before enabling external recipients. The status page shows observed connection
-results, and marks operational snapshots older than 15 minutes as needing a check.
-
-## Verification
-
-Run `npm run test:mail` with the project's Node 24 runtime. Browser checks use
-sanitized actual read responses with isolated mutations; synthetic queue tests
-are explicitly separated from real-server mailbox/domain checks. Live canaries
-must not impersonate a production user or submit external mail.
-
-Build the Angular application without modifying the frozen original Argo assets,
-verify source/dist manual contracts, and compare all original Argo and signed
-plugin files with the deployed parent image before release.
+Direct receiving and MX delivery are configured; no mandatory external relay is
+added. Outbound TCP25 to multiple external MX servers timed out despite host and
+OCI security egress allowances. External direct delivery is therefore incomplete;
+webmail currently limits recipients to the two installed domains. A successful
+internal message or healthy Pod does not prove external delivery. The public IP
+was ephemeral and lacked a PTR record at assessment. Resolve provider-side
+outbound routing and stable-address/reverse-DNS conditions before external use.
+A provider investigation draft exists but has not been submitted automatically.
 
 ## Product logo
 
-The owner-provided Stalwart asset is served unchanged from
-`/logos/products/stalwart.svg`, using the provided statically.io logo source.
-The fixed rail displays it at 32px; native management headers use 64px (48px
-on mobile). It does not replace PolyON branding or other product logos.
+The exact owner-provided Stalwart asset is served unchanged from
+`/logos/products/stalwart.svg`. The fixed rail uses 32px and workspace headers
+64px (48px mobile). The embedded original application also uses this supplied
+asset. PolyON branding and other product logos are not replaced.

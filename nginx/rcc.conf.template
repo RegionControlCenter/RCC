@@ -175,6 +175,35 @@ server {
         add_header Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=(), usb=()" always;
     }
 
+    # Complete Stalwart WebUI: actual RCC administrator identity on every API
+    # request; streaming authorization stays in headers, never query strings.
+    location ^~ /api/platform/mail-console/ {
+        set $backend polyon-rcc-backend.polyon-rcc.svc.cluster.local;
+        proxy_pass http://$backend:8080$request_uri;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-OS-Correlation-ID $rcc_correlation_id;
+        client_max_body_size 20m;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+    }
+
+    # Version-matched management subapplication, isolated from RCC styles.
+    # All data access still passes the authenticated mail-console API above.
+    location ^~ /stalwart-console/ {
+        try_files $uri $uri/ /stalwart-console/index.html;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; object-src 'none'" always;
+        add_header X-Content-Type-Options nosniff always;
+        add_header Referrer-Policy no-referrer always;
+        add_header Cache-Control "no-store" always;
+        add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+    }
+
     location /api/platform/ {
         set $backend polyon-rcc-backend.polyon-rcc.svc.cluster.local;
         proxy_pass http://$backend:8080$request_uri;

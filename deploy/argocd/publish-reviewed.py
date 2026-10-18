@@ -110,7 +110,7 @@ if authorization.get('sourceMessage') == '48104' and (
     raise SystemExit('Original page flow is bound to Telegram 48104 and its follow-up, and may change only the reviewed RCC web image and navigation documentation; original assets, backend, authority and delivery ownership remain unchanged')
 if authorization.get('sourceMessage') == '48293' and (
         authorization.get('requester') != '7506104055' or
-        authorization.get('scope') != 'RCC native Stalwart mail management' or
+        authorization.get('scope') not in ['RCC native Stalwart mail management', 'RCC complete Stalwart management in RCC'] or
         any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'STALWART-MAIL.md'] for file in payload.get('files', []))):
     raise SystemExit('Stalwart management is bound to Telegram 48293 and its RCC integration follow-up; only the reviewed RCC web image and mail guide may change, preserving existing authentication, Argo authority and delivery ownership')
 if authorization.get('sourceMessage') == '48279' and (

@@ -4,7 +4,7 @@
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
-    "prebuild": "node scripts/verify-manual-ui.mjs --source && node scripts/build-argocd-original.mjs --ensure",
+    "prebuild": "node scripts/build-stalwart-console.mjs && node scripts/verify-manual-ui.mjs --source && node scripts/build-argocd-original.mjs --ensure",
     "build:argocd": "node scripts/build-argocd-original.mjs",
     "build": "ng build",
     "postbuild": "node scripts/verify-manual-ui.mjs --dist dist/opensphere-console/browser",
@@ -25,7 +25,8 @@
     "test:security": "node --test backend/os-shell/domains/ingress-delete.test.js backend/network-reconciler/contract.test.js backend/network-reconciler/transport.test.js backend/opensphere-console-backend/agent-self-status.test.js backend/dupa-control/platform-control-plane.test.js backend/dupa-control/platform-readiness.test.js backend/dupa-control/module-package.test.js backend/dupa-control/linux-host-manager-package.test.js backend/dupa-control/rcc-subshell-delivery.test.js backend/dupa-control/rcc-subshell-dom.test.js backend/dupa-control/rcc-main-shell-navigation.test.js backend/dupa-control/agent-sandbox.test.js backend/dupa-control/maintenance-credential-boundary.test.js backend/dupa-control/rcc-deployment-contract.test.js backend/dupa-control/rcc-runtime-wiring.test.js backend/dupa-control/host-operation-conformance.test.js backend/dupa-control/backend-image-packaging.test.js backend/dupa-control/observability-binding.test.js backend/supabase/supabase-contract.test.mjs backend/recovery/recovery-contract.test.mjs backend/recovery/entrypoint.test.mjs backend/opensphere-console-backend/supabase-auth.test.js backend/opensphere-console-backend/kubernetes-read-proxy.test.js backend/opensphere-console-backend/agent-signature.test.js backend/opensphere-console-backend/host-api.test.js backend/opensphere-console-backend/beszel-metrics-api.test.js backend/opensphere-console-backend/operation-api.test.js backend/opensphere-console-backend/maintenance-coordinator.test.js backend/opensphere-console-backend/manual-api.test.js backend/opensphere-console-backend/mfa-assurance.test.js backend/opensphere-console-backend/cli-token-policy.test.js backend/opensphere-console-backend/cli-supabase-contract.test.js backend/opensphere-console-backend/platform-control-governance.test.js backend/opensphere-console-backend/notification-contract.test.js backend/opensphere-console-backend/external-channel-contract.test.js backend/opensphere-console-backend/recovery-owner.test.js backend/notification-dispatcher/contract.test.js backend/dupa-control/rcc-agent-contract.test.js backend/opensphere-console-backend/agent-api.test.js backend/rcc-ops-mcp/contract.test.js",
     "test:voice": "node --test src/app/core/agent-voice-controller.spec.ts",
     "test:voice:browser": "node scripts/test-agent-voice-continuity.cjs",
-    "test:mail": "node --test backend/opensphere-console-backend/stalwart-api.test.js"
+    "test:mail": "node --test backend/opensphere-console-backend/stalwart-api.test.js backend/opensphere-console-backend/stalwart-console-api.test.js",
+    "build:stalwart": "node scripts/build-stalwart-console.mjs"
   },
   "private": true,
   "packageManager": "npm@11.6.2",

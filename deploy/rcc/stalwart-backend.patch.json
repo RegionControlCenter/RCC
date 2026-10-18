@@ -1,0 +1,89 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "polyon-rcc-backend",
+    "namespace": "polyon-rcc"
+  },
+  "spec": {
+    "template": {
+      "spec": {
+        "volumes": [
+          {
+            "name": "rcc-stalwart-management",
+            "secret": {
+              "secretName": "polyon-stalwart-management",
+              "defaultMode": 288
+            }
+          },
+          {
+            "name": "rcc-mail-operations",
+            "configMap": {
+              "name": "polyon-mail-operational-status",
+              "defaultMode": 288
+            }
+          },
+          {
+            "name": "rcc-stalwart-full-console",
+            "secret": {
+              "secretName": "polyon-stalwart-full-console",
+              "defaultMode": 288
+            }
+          }
+        ],
+        "containers": [
+          {
+            "name": "api",
+            "env": [
+              {
+                "name": "RCC_STALWART_URL",
+                "value": "http://stalwart-primary.polyon-mail.svc.cluster.local:8080"
+              },
+              {
+                "name": "RCC_STALWART_CREDENTIAL_FILE",
+                "value": "/var/run/rcc-stalwart/credentials.json"
+              },
+              {
+                "name": "RCC_STALWART_BROKER_URL",
+                "value": "http://stalwart-control.polyon-mail.svc.cluster.local:8082"
+              },
+              {
+                "name": "RCC_STALWART_BROKER_TOKEN_FILE",
+                "value": "/var/run/rcc-stalwart/broker-token"
+              },
+              {
+                "name": "RCC_STALWART_OPERATIONS_FILE",
+                "value": "/var/run/rcc-mail-operations/operations.json"
+              },
+              {
+                "name": "RCC_STALWART_CONSOLE_BROKER_URL",
+                "value": "http://stalwart-console-control.polyon-mail.svc.cluster.local:8083"
+              },
+              {
+                "name": "RCC_STALWART_CONSOLE_TOKEN_FILE",
+                "value": "/var/run/rcc-stalwart-full-console/broker-token"
+              }
+            ],
+            "volumeMounts": [
+              {
+                "name": "rcc-stalwart-management",
+                "mountPath": "/var/run/rcc-stalwart",
+                "readOnly": true
+              },
+              {
+                "name": "rcc-mail-operations",
+                "mountPath": "/var/run/rcc-mail-operations",
+                "readOnly": true
+              },
+              {
+                "name": "rcc-stalwart-full-console",
+                "mountPath": "/var/run/rcc-stalwart-full-console",
+                "readOnly": true
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

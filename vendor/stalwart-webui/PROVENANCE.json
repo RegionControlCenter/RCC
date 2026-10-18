@@ -1,0 +1,15 @@
+{
+  "project": "https://github.com/stalwartlabs/webui",
+  "tag": "v1.0.11",
+  "matchingServerVersion": "0.16.26",
+  "sourceArchiveSha256": "7b36916fc0f256a9932a1e50f0cb138d20a20486ae1b0755d43107c60133ff36",
+  "officialReleaseSha256": "d67e68caba02024301c79da9f15fe465de9bf5382cee54bdf9c309a97b4179a5",
+  "modifications": [
+    "RCC session bridge and same-origin base path",
+    "Header-authenticated event streams",
+    "No frame credential persistence or embedded token",
+    "Owner-provided logo",
+    "Corresponding source download"
+  ],
+  "license": "original AGPL-3.0-only OR LicenseRef-SEL notices retained"
+}

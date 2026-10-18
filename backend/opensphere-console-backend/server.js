@@ -14,6 +14,7 @@ const { createArgoStatusApi, STATUS_PATH: ARGOCD_STATUS_PATH } = require('./argo
 const { createArgoConsole, credentials: argoConsoleCredentials } = require('./argocd-console');
 const { createArgoNativeApi, createArgoClient } = require('./argocd-native');
 const { createStalwartApi } = require('./stalwart-api');
+const { createStalwartConsoleApi } = require('./stalwart-console-api');
 const { createHostApi, PLUGIN_API_NAMESPACE: HOST_PLUGIN_API_NAMESPACE } = require('./host-api');
 const {
   createBeszelMetricsApi,
@@ -801,6 +802,7 @@ function loadBeszelMetricsSource() {
 
 const beszelMetricsSource = loadBeszelMetricsSource();
 const argoStatusApi = createArgoStatusApi({ verifyReader: verifyConsoleAdmin, k8sRequest });
+const stalwartConsoleApi = createStalwartConsoleApi({verifyAdmin:verifyConsoleAdmin, audit:(actor,event)=>logAudit(actor,event.action,'cc1:stalwart-console','requested','RCC complete Stalwart management',{targetType:'stalwart-console',payloadDigest:toHashHex(JSON.stringify(event))})});
 const stalwartApi = createStalwartApi({verifyAdmin:verifyConsoleAdmin,
   audit:(actor,event)=>logAudit(actor,event.action,'cc1:stalwart:'+event.target,'allowed',
     event.reason||'RCC authorized Stalwart management',{targetType:'stalwart-management',payloadDigest:toHashHex(JSON.stringify(event))})});
@@ -2552,6 +2554,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (await argoConsole.handle(req, res)) return undefined;
     if (await argoNativeApi.handle(req, res)) return undefined;
+    if (await stalwartConsoleApi.handle(req, res)) return undefined;
     if (await stalwartApi.handle(req, res)) return undefined;
     if (p === '/healthz') { res.writeHead(200); return res.end('ok'); }
     if (p === '/readyz') {

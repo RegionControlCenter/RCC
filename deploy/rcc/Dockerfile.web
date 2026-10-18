@@ -13,6 +13,8 @@ COPY --from=console-src angular.json tsconfig.json tsconfig.app.json tsconfig.sp
 COPY --from=console-src scripts ./scripts
 COPY --from=console-src public ./public
 COPY --from=console-src src ./src
+COPY --from=console-src vendor/stalwart-webui ./vendor/stalwart-webui
+RUN npm ci --prefix vendor/stalwart-webui --ignore-scripts --no-audit --no-fund
 RUN npm run build -- --configuration production
 
 # Signed subShell packaging. The private key is supplied as a BuildKit secret

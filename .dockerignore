@@ -7,3 +7,6 @@ dist
 .angular
 *.md
 okta.env
+
+# Include original notices/readme in the complete management source bundle.
+!vendor/stalwart-webui/**/*.md

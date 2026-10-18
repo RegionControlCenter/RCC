@@ -20,7 +20,7 @@ export class StalwartPage implements OnDestroy {
   readonly pending=signal<{path:string;body:Record<string,unknown>;label:string;target:string;destination:string}|null>(null);
   domainDraft={name:'',description:'',enabled:true};accountDraft={email:'',description:'',quotaGiB:5,enabled:true,password:''};passwordDraft='';reason='';
   private controller:AbortController|null=null;private epoch=0;private disposed=false;
-  private readonly subscription=this.route.paramMap.subscribe(p=>{this.section.set(p.get('section')||'');this.id.set(p.get('id')||'');});
+  private readonly subscription=this.route.paramMap.subscribe(p=>{this.section.set(p.get('section')==='overview'?'':p.get('section')||'');this.id.set(p.get('id')||'');});
   constructor(){effect(()=>{const subject=this.auth.subject(),ready=this.auth.authorizationReady(),valid=this.auth.hasValidToken(),admin=this.perspective.isAdmin();this.auth.tokenExp();this.section();this.id();untracked(()=>{this.cancel();this.clear();if(ready&&subject&&valid&&admin)void this.load();});});}
   private clear(){this.status.set(null);this.domains.set([]);this.accounts.set([]);this.queue.set([]);this.currentDomain.set(null);this.currentAccount.set(null);this.currentQueue.set(null);this.pending.set(null);this.error.set('');this.notice.set('');this.domainDraft={name:'',description:'',enabled:true};this.accountDraft={email:'',description:'',quotaGiB:5,enabled:true,password:''};this.passwordDraft='';this.reason='';}
   private cancel(){this.epoch++;this.controller?.abort();this.controller=null;this.loading.set(false);this.writing.set(false);}

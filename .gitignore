@@ -72,3 +72,7 @@ Thumbs.db
 
 # Local Okta application credentials; never commit or package.
 /okta.env
+
+# Pinned Stalwart WebUI build; corresponding source is vendored.
+/public/stalwart-console/
+/vendor/stalwart-webui/dist/

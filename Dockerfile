@@ -13,6 +13,8 @@ COPY OpenSphere-console/angular.json OpenSphere-console/tsconfig.json OpenSphere
 COPY OpenSphere-console/scripts ./scripts
 COPY OpenSphere-console/public ./public
 COPY OpenSphere-console/src ./src
+COPY OpenSphere-console/vendor/stalwart-webui ./vendor/stalwart-webui
+RUN npm ci --prefix vendor/stalwart-webui --ignore-scripts --no-audit --no-fund
 RUN npm run build -- --configuration production
 
 FROM docker.io/library/golang@sha256:523c3effe300580ed375e43f43b1c9b091b68e935a7c3a92bfcc4e7ed55b18c2 AS cli-build

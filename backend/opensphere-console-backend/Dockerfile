@@ -17,6 +17,8 @@ COPY opensphere-console-backend/argocd-status.js ./argocd-status.js
 COPY opensphere-console-backend/argocd-console.js ./argocd-console.js
 COPY opensphere-console-backend/argocd-native.js ./argocd-native.js
 COPY opensphere-console-backend/stalwart-api.js ./stalwart-api.js
+COPY opensphere-console-backend/stalwart-console-api.js ./stalwart-console-api.js
+COPY opensphere-console-backend/stalwart-console-objects.json ./stalwart-console-objects.json
 COPY opensphere-console-backend/agent-signature.js ./agent-signature.js
 COPY opensphere-console-backend/host-api.js ./host-api.js
 COPY opensphere-console-backend/prometheus-metrics.js ./prometheus-metrics.js
