@@ -802,7 +802,7 @@ function loadBeszelMetricsSource() {
 
 const beszelMetricsSource = loadBeszelMetricsSource();
 const argoStatusApi = createArgoStatusApi({ verifyReader: verifyConsoleAdmin, k8sRequest });
-const stalwartConsoleApi = createStalwartConsoleApi({verifyAdmin:verifyConsoleAdmin, audit:(actor,event)=>logAudit(actor,event.action,'cc1:stalwart-console','requested','RCC complete Stalwart management',{targetType:'stalwart-console',payloadDigest:toHashHex(JSON.stringify(event))})});
+const stalwartConsoleApi = createStalwartConsoleApi({verifyAdmin:verifyConsoleAdmin, audit:(actor,event)=>logAudit(actor,event.action,'cc1:stalwart-console','requested','RCC complete Stalwart management',{targetType:'stalwart-console',phase:'intent',...( /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(event.requestId||'') ? {requestId:event.requestId} : {}),payloadDigest:toHashHex(JSON.stringify(event))})});
 const stalwartApi = createStalwartApi({verifyAdmin:verifyConsoleAdmin,
   audit:(actor,event)=>logAudit(actor,event.action,'cc1:stalwart:'+event.target,'allowed',
     event.reason||'RCC authorized Stalwart management',{targetType:'stalwart-management',payloadDigest:toHashHex(JSON.stringify(event))})});
