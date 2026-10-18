@@ -92,5 +92,11 @@
     "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/directus.svg",
     "originUrl": "https://raw.githubusercontent.com/openplatform-labs/logos/main/logos/directus.svg",
     "sha256": "ca1542dfcad1903f6bab41ffa0ff3561fed5d2b611e3e264a6961c732cc0e0bb"
+  },
+  {
+    "product": "stalwart",
+    "url": "https://cdn.statically.io/gh/openplatform-labs/logos@main/logos/stalwart.svg",
+    "sha256": "707e3dbf62b528836ce0e5fa815e7f3062d85fb19789e77ef443fcbf5ff9dd30",
+    "usage": "RCC fixed navigation and native mail management header; original bytes preserved"
   }
 ]

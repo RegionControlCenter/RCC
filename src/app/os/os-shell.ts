@@ -114,7 +114,7 @@ interface NavBand {
             }
             @if (psp.isAdmin()) {
               <a class="nav-link" routerLink="/mail" routerLinkActive="active" ariaCurrentWhenActive="page" title="Stalwart 메일 관리" aria-label="Stalwart 메일 관리">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 6.5 6.5 3h11L21 6.5v11L17.5 21h-11L3 17.5z" stroke="currentColor" stroke-width="1.6"/><path d="m4 7 8 6 8-6M4 17l6-5m10 5-6-5" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="os-rail-label">Stalwart 메일 관리</span>
+                <img class="stalwart-product-logo" src="/logos/products/stalwart.svg" alt="" aria-hidden="true" width="32" height="32" /><span class="os-rail-label">Stalwart 메일 관리</span>
               </a>
               <a class="nav-link" routerLink="/argocd" routerLinkActive="active" ariaCurrentWhenActive="page" title="Argo CD 관리" aria-label="Argo CD 관리">
                 <img class="argocd-product-logo" src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="38.4" height="38.4" /><span class="os-rail-label">Argo CD 관리</span>
@@ -160,6 +160,7 @@ interface NavBand {
     `
       /* 기존 제품 로고는 원본 비율/색상을 유지하며 메뉴에서20% 확대한다. */
       .openclaw-product-logo, .kubernetes-product-logo, .linux-host-product-logo, .directus-product-logo { width:24px;height:24px;object-fit:contain;flex:none; }
+      .stalwart-product-logo { width:32px;height:32px;object-fit:contain;flex:none; }
       .argocd-product-logo { width:38.4px;height:38.4px;object-fit:contain;flex:none; }
 
       /* ACC식 헤더 — 차콜 바 + 하단 sphere-blue 라인. 절대중앙 검색을 위해 position:relative,

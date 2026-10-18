@@ -92,3 +92,10 @@ must not impersonate a production user or submit external mail.
 Build the Angular application without modifying the frozen original Argo assets,
 verify source/dist manual contracts, and compare all original Argo and signed
 plugin files with the deployed parent image before release.
+
+## Product logo
+
+The owner-provided Stalwart asset is served unchanged from
+`/logos/products/stalwart.svg`, using the provided statically.io logo source.
+The fixed rail displays it at 32px; native management headers use 64px (48px
+on mobile). It does not replace PolyON branding or other product logos.
