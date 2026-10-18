@@ -113,6 +113,9 @@ interface NavBand {
               </a>
             }
             @if (psp.isAdmin()) {
+              <a class="nav-link" routerLink="/mail" routerLinkActive="active" ariaCurrentWhenActive="page" title="Stalwart 메일 관리" aria-label="Stalwart 메일 관리">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 6.5 6.5 3h11L21 6.5v11L17.5 21h-11L3 17.5z" stroke="currentColor" stroke-width="1.6"/><path d="m4 7 8 6 8-6M4 17l6-5m10 5-6-5" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="os-rail-label">Stalwart 메일 관리</span>
+              </a>
               <a class="nav-link" routerLink="/argocd" routerLinkActive="active" ariaCurrentWhenActive="page" title="Argo CD 관리" aria-label="Argo CD 관리">
                 <img class="argocd-product-logo" src="/logos/products/argocd.svg" alt="" aria-hidden="true" width="38.4" height="38.4" /><span class="os-rail-label">Argo CD 관리</span>
               </a>

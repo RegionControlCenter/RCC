@@ -67,7 +67,7 @@ export class SearchService {
   constructor() { void this.capabilities.load(); }
 
   private available(result: SearchResult): boolean {
-    if (result.path === '/argocd' && !this.psp.isAdmin()) return false;
+    if ((result.path === '/argocd'||result.path.startsWith('/mail')) && !this.psp.isAdmin()) return false;
     const feature = this.featureForPath[result.path] ?? (result.path.startsWith('/agent/oc/') ? 'agent' : undefined);
     return !feature || this.capabilities.isNavigable(feature);
   }
@@ -99,6 +99,7 @@ export class SearchService {
   private readonly STATIC: SearchResult[] = [
     { label: '홈', sublabel: 'PolyON RCC', path: '/', kind: 'page' },
     { label: 'Argo CD 관리', sublabel: '배포 · 동기화 · 건강 상태', path: '/argocd', kind: 'page' },
+    { label: 'Stalwart 메일 관리', sublabel: '메일 · 도메인 · 계정 · 발송 대기열', path: '/mail', kind: 'page' },
     { label: 'Backbone Service Stack', sublabel: '관리 · BBSS 가용성', path: '/manage/bbss', kind: 'page' },
     { label: 'BBSS Supabase', sublabel: '관리 · Data & Identity 기반', path: '/manage/bbss/supabase', kind: 'page' },
     { label: 'BBSS Gitea', sublabel: '관리 · Declarative Change 기반', path: '/manage/bbss/gitea', kind: 'page' },

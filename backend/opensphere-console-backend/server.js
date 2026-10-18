@@ -13,6 +13,7 @@ const { createRegistry } = require('../kubernetes-clusters/client');
 const { createArgoStatusApi, STATUS_PATH: ARGOCD_STATUS_PATH } = require('./argocd-status');
 const { createArgoConsole, credentials: argoConsoleCredentials } = require('./argocd-console');
 const { createArgoNativeApi, createArgoClient } = require('./argocd-native');
+const { createStalwartApi } = require('./stalwart-api');
 const { createHostApi, PLUGIN_API_NAMESPACE: HOST_PLUGIN_API_NAMESPACE } = require('./host-api');
 const {
   createBeszelMetricsApi,
@@ -800,6 +801,9 @@ function loadBeszelMetricsSource() {
 
 const beszelMetricsSource = loadBeszelMetricsSource();
 const argoStatusApi = createArgoStatusApi({ verifyReader: verifyConsoleAdmin, k8sRequest });
+const stalwartApi = createStalwartApi({verifyAdmin:verifyConsoleAdmin,
+  audit:(actor,event)=>logAudit(actor,event.action,'cc1:stalwart:'+event.target,'allowed',
+    event.reason||'RCC authorized Stalwart management',{targetType:'stalwart-management',payloadDigest:toHashHex(JSON.stringify(event))})});
 const argoConsole = createArgoConsole({
   ...argoConsoleCredentials(process.env.RCC_ARGO_CONSOLE_CREDENTIAL_DIR),
   publicOrigin: process.env.CONSOLE_PUBLIC_URL,
@@ -2548,6 +2552,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (await argoConsole.handle(req, res)) return undefined;
     if (await argoNativeApi.handle(req, res)) return undefined;
+    if (await stalwartApi.handle(req, res)) return undefined;
     if (p === '/healthz') { res.writeHead(200); return res.end('ok'); }
     if (p === '/readyz') {
       try { return json(res, 200, await requireSupabase()); }
