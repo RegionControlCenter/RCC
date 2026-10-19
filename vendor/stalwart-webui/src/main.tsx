@@ -4,9 +4,11 @@
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
-import { StrictMode } from 'react';
+import {rccFeatureFromPath} from './lib/rccFeatures';
+import {openRccExtension} from './services/rccBridge';
+import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, useLocation } from 'react-router-dom';
 import './i18n';
 import './index.css';
 import App from './App';
@@ -40,6 +42,8 @@ loadLogoOnce();
 
 const basePath = getBasePath();
 
+function ExtensionAwarePanel(){const location=useLocation();const feature=rccFeatureFromPath(location.pathname);useEffect(()=>{if(feature)openRccExtension(feature);},[feature]);return feature?<p style={{padding:32}}>PolyON 고급 관리로 연결하고 있습니다.</p>:<AdminPanel/>;}
+
 const router = createBrowserRouter(
   [
     {
@@ -53,7 +57,7 @@ const router = createBrowserRouter(
           path: ':section/*',
           element: (
             <ProtectedRoute>
-              <AdminPanel />
+              <ExtensionAwarePanel />
             </ProtectedRoute>
           ),
         },
@@ -61,7 +65,7 @@ const router = createBrowserRouter(
           index: true,
           element: (
             <ProtectedRoute>
-              <AdminPanel />
+              <ExtensionAwarePanel />
             </ProtectedRoute>
           ),
         },

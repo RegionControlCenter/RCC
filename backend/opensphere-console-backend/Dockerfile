@@ -16,6 +16,8 @@ COPY --chown=1001:1001 kubernetes-clusters /app/kubernetes-clusters
 COPY opensphere-console-backend/argocd-status.js ./argocd-status.js
 COPY opensphere-console-backend/argocd-console.js ./argocd-console.js
 COPY opensphere-console-backend/argocd-native.js ./argocd-native.js
+COPY opensphere-console-backend/mail-extensions-api.js ./mail-extensions-api.js
+COPY opensphere-console-backend/mail-ai-gateway.js ./mail-ai-gateway.js
 COPY opensphere-console-backend/stalwart-api.js ./stalwart-api.js
 COPY opensphere-console-backend/stalwart-console-api.js ./stalwart-console-api.js
 COPY opensphere-console-backend/stalwart-console-objects.json ./stalwart-console-objects.json

@@ -15,6 +15,8 @@ const { createArgoConsole, credentials: argoConsoleCredentials } = require('./ar
 const { createArgoNativeApi, createArgoClient } = require('./argocd-native');
 const { createStalwartApi } = require('./stalwart-api');
 const { createStalwartConsoleApi } = require('./stalwart-console-api');
+const { createMailExtensionsApi } = require('./mail-extensions-api');
+const { createMailAiGateway } = require('./mail-ai-gateway');
 const { createHostApi, PLUGIN_API_NAMESPACE: HOST_PLUGIN_API_NAMESPACE } = require('./host-api');
 const {
   createBeszelMetricsApi,
@@ -803,6 +805,7 @@ function loadBeszelMetricsSource() {
 const beszelMetricsSource = loadBeszelMetricsSource();
 const argoStatusApi = createArgoStatusApi({ verifyReader: verifyConsoleAdmin, k8sRequest });
 const stalwartConsoleApi = createStalwartConsoleApi({verifyAdmin:verifyConsoleAdmin, audit:(actor,event)=>logAudit(actor,event.action,'cc1:stalwart-console','requested','RCC complete Stalwart management',{targetType:'stalwart-console',phase:'intent',...( /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(event.requestId||'') ? {requestId:event.requestId} : {}),payloadDigest:toHashHex(JSON.stringify(event))})});
+const mailExtensionsApi = createMailExtensionsApi({verifyAuthed,requireAal2,tokenFile:process.env.RCC_MAIL_EXTENSIONS_TOKEN_FILE,url:process.env.RCC_MAIL_EXTENSIONS_URL,audit:(actor,event)=>logAudit(actor,event.action,event.target,'requested','PolyON mail extension change',{targetType:'mail-extension',phase:'intent',payloadDigest:toHashHex(JSON.stringify(event))})});
 const stalwartApi = createStalwartApi({verifyAdmin:verifyConsoleAdmin,
   audit:(actor,event)=>logAudit(actor,event.action,'cc1:stalwart:'+event.target,'allowed',
     event.reason||'RCC authorized Stalwart management',{targetType:'stalwart-management',payloadDigest:toHashHex(JSON.stringify(event))})});
@@ -949,6 +952,7 @@ const agentApi = createAgentApi({
   },
 });
 agentApi.start();
+const mailAiGateway = createMailAiGateway({tokenFile:process.env.RCC_MAIL_EXTENSIONS_TOKEN_FILE,loadPolicy:async()=>{const rows=await restRequest('agent_policy',{query:'select=*&id=eq.1'});return rows[0]||{};},withCredential:agentRuntimeController.withLlmCredential,allowedHosts:agentApi.settings.allowedHosts,customEndpoints:agentApi.settings.customEndpoints});
 console.log(JSON.stringify({ level: 'info', msg: 'rcc agent plane', configured: agentApi.configured, namespace: AGENT_NAMESPACE }));
 
 const notificationApi = createNotificationApi({
@@ -2554,6 +2558,8 @@ const server = http.createServer(async (req, res) => {
   try {
     if (await argoConsole.handle(req, res)) return undefined;
     if (await argoNativeApi.handle(req, res)) return undefined;
+    if (await mailAiGateway.handle(req, res)) return undefined;
+    if (await mailExtensionsApi.handle(req, res)) return undefined;
     if (await stalwartConsoleApi.handle(req, res)) return undefined;
     if (await stalwartApi.handle(req, res)) return undefined;
     if (p === '/healthz') { res.writeHead(200); return res.end('ok'); }

@@ -1,0 +1,945 @@
+<section class="advanced-workspace">
+  <div class="heading">
+    <div class="brand">
+      <img src="/logos/products/stalwart.svg" width="64" height="64" alt="Stalwart" />
+      <div>
+        <p>PolyON Mail · 고급 관리</p>
+        <h1>{{ page().title }}</h1>
+        <p class="description">{{ page().description }}</p>
+      </div>
+    </div>
+    <div class="actions">
+      @if (isAdmin()) {
+        <a routerLink="/mail/manage" [queryParams]="{ path: '/Management/x:Domain' }">전체 관리</a
+        ><a routerLink="/mail/overview">운영 요약</a>
+      }
+      <button type="button" (click)="load()" [disabled]="loading() || writing() || dirty()">
+        새로고침
+      </button>
+    </div>
+  </div>
+  <nav aria-label="메일 고급 관리">
+    @for (item of navigation(); track item.id) {
+      <a
+        [routerLink]="'/mail/advanced/' + item.id"
+        [class.active]="feature() === item.id"
+        [attr.aria-current]="feature() === item.id ? 'page' : null"
+        >{{ item.title }}</a
+      >
+    }
+  </nav>
+  @if (error()) {
+    <p class="error" role="alert">{{ error() }}</p>
+  }
+  @if (notice()) {
+    <p class="notice" role="status">{{ notice() }}</p>
+  }
+  @if (loading()) {
+    <p role="status">메일 서버 상태를 확인하고 있습니다.</p>
+  }
+  @if (!loading() && manifest()['features'].includes(feature())) {
+    @if (feature() === 'dashboard') {
+      <div class="stats">
+        <article>
+          <span>도메인</span><strong>{{ data()['domains']?.length || 0 }}</strong>
+        </article>
+        <article>
+          <span>일반 메일 계정</span><strong>{{ data()['accounts']?.length || 0 }}</strong>
+        </article>
+        <article>
+          <span>24시간 관측 기록</span><strong>{{ data()['eventCount24h'] || 0 }}</strong>
+        </article>
+        <article>
+          <span>암호화 보관 사본</span><strong>{{ data()['archiveCount'] || 0 }}</strong>
+        </article>
+      </div>
+      <p class="muted">
+        서버 확인 {{ date(data()['checkedAt']) }} · 수집기
+        {{ date(data()['worker']?.['lastSuccess']) }} {{ data()['worker']?.['error'] || '' }}
+      </p>
+      <h2>최근 메일 처리 기록</h2>
+      <div class="event-list">
+        @for (row of data()['latest'] || []; track row.id) {
+          <a
+            [routerLink]="
+              '/mail/advanced/' + (row.direction === 'inbound' ? 'inbound' : 'outbound')
+            "
+            [queryParams]="{ id: row.id }"
+            ><time>{{ date(row.createdAt) }}</time
+            ><strong>{{ row.type }}</strong
+            ><span>{{ row.from || row.accountName || '서버 관측' }}</span
+            ><span>{{ row.status || row.reason || row.details || '' }}</span></a
+          >
+        } @empty {
+          <p>수집된 기록이 아직 없습니다. 새 이벤트가 발생하면 표시됩니다.</p>
+        }
+      </div>
+    }
+    @if (feature() === 'tenants') {
+      <div class="section-heading">
+        <p>조직에 배정된 일반 메일함만 관리합니다. 서버 관리자·연동 계정은 제외합니다.</p>
+        @if (isAdmin()) {
+          <button (click)="select('new')">조직 추가</button>
+        }
+      </div>
+      <div class="cards">
+        @for (org of rows(); track org['id']) {
+          <article>
+            <div class="section-heading">
+              <h2>{{ org['name'] }}</h2>
+              <span class="badge">{{ org['enabled'] ? '사용' : '중지' }}</span>
+            </div>
+            <p>배정 용량 {{ org['quotaGiB'] }} GiB</p>
+            <div class="chips">
+              @for (domain of org['domainIds']; track domain) {
+                <span>{{ label(domain) }}</span>
+              }
+            </div>
+            <p class="muted">구성원 {{ org['members'].length }}명</p>
+            <div class="actions">
+              @if (canManageOrganization(org)) {
+                <button (click)="select(org['id'])">조직 편집</button>
+              }
+              @if (canEditOrganization(org)) {
+                <button (click)="beginAccount(org)">일반 계정 추가</button>
+              }
+            </div>
+            <div class="account-list">
+              @for (account of inventory()['accounts']; track account['id']) {
+                @if (org['domainIds'].includes(account['domainId'])) {
+                  <div>
+                    <span
+                      >{{ account['email']
+                      }}<small
+                        >{{ bytes(account['usedBytes']) }} / {{ account['quotaGiB'] }} GiB</small
+                      ></span
+                    >
+                    @if (canEditOrganization(org)) {
+                      <button (click)="beginAccount(org, account)">설정</button>
+                    }
+                  </div>
+                }
+              }
+            </div>
+          </article>
+        } @empty {
+          <p>등록된 조직이 없습니다. 전체 관리자가 도메인과 구성원을 배정할 수 있습니다.</p>
+        }
+      </div>
+    }
+    @if (['inbound', 'outbound', 'live'].includes(feature())) {
+      <div class="toolbar">
+        @if (feature() === 'live') {
+          <button (click)="toggleLive()">
+            {{ running() ? '추적 일시정지' : '실시간 추적 시작' }}</button
+          ><span>{{ running() ? '연결됨' : '일시정지' }} · 최근 300건 표시</span>
+        } @else {
+          <form (submit)="$event.preventDefault(); applySearch()">
+            <label
+              >기록 검색<input
+                name="query"
+                [(ngModel)]="query"
+                placeholder="주소·처리 상태·추적 식별자" /></label
+            ><button type="submit">검색</button>
+          </form>
+          <span
+            >{{ data()['matched'] || 0 }}건{{
+              data()['truncated'] ? ' · 조회 범위 제한' : ''
+            }}</span
+          >
+        }
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>시각</th>
+              <th>이벤트</th>
+              <th>보낸 사람 / 계정</th>
+              <th>받는 사람</th>
+              <th>결과</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of feature() === 'live' ? liveRows() : rows(); track row['id']) {
+              <tr>
+                <td>{{ date(row['createdAt']) }}</td>
+                <td>
+                  <button class="text-button" (click)="select(row['id'])">{{ row['type'] }}</button>
+                </td>
+                <td>{{ row['from'] || row['accountName'] || '—' }}</td>
+                <td>{{ row['to'] || row['recipient'] || '—' }}</td>
+                <td>{{ row['status'] || row['reason'] || row['details'] || '—' }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="5">조건에 맞는 수집 기록이 없습니다.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+    @if (['tracing-store', 'metrics-store', 'archive', 'classifier'].includes(feature())) {
+      @if (isAdmin()) {
+        <section class="panel">
+          <h2>{{ feature() === 'classifier' ? '자동 분류 설정' : '수집·보관 설정' }}</h2>
+          @if (feature() === 'classifier') {
+            <p class="disclosure">
+              자동 분류를 켜면 보낸 사람·제목·제한된 본문을 선택한 모델 제공자에게 전달합니다.
+              기본값은 꺼짐이며, 관찰 모드는 메일을 이동하지 않습니다.
+            </p>
+          }
+          @if (feature() === 'archive') {
+            <p class="disclosure">
+              원문은 암호화한 뒤 비공개 저장소에 보관합니다. 기본값은 설치 이후 수집·자동 삭제 안
+              함입니다. 주기 사이에 삭제된 메일은 보관하지 못할 수 있습니다.
+            </p>
+          }
+          <div class="form-grid">
+            @for (field of fields(); track field['key']) {
+              <label [class.check]="field['type'] === 'checkbox'">
+                @if (field['type'] === 'checkbox') {
+                  <input
+                    type="checkbox"
+                    [(ngModel)]="configDraft[field['key']]"
+                    (ngModelChange)="dirty.set(true)"
+                  />{{ field['label'] }}
+                } @else {
+                  <span>{{ field['label'] }}</span
+                  ><input
+                    [type]="field['type']"
+                    [min]="field['min']"
+                    [max]="field['max']"
+                    [step]="field['step'] || 1"
+                    [(ngModel)]="configDraft[field['key']]"
+                    (ngModelChange)="dirty.set(true)"
+                  />
+                }
+              </label>
+            }
+            @if (feature() === 'classifier') {
+              <label
+                >분류 모델<select
+                  [(ngModel)]="configDraft['modelId']"
+                  (ngModelChange)="dirty.set(true)"
+                >
+                  <option value="">선택하세요</option>
+                  @for (model of data()['models'] || []; track model.id) {
+                    <option [value]="model.id">{{ model.name }}</option>
+                  }
+                </select></label
+              ><label
+                >처리 방식<select
+                  [(ngModel)]="configDraft['mode']"
+                  (ngModelChange)="dirty.set(true)"
+                >
+                  <option value="observe">관찰 — 결과만 기록</option>
+                  <option value="quarantine">격리 — 임계값 이상이면 스팸함으로 이동</option>
+                </select></label
+              >
+            }
+          </div>
+          <button (click)="planConfig()" [disabled]="writing() || !dirty()">설정 저장</button>
+        </section>
+      }
+    }
+    @if (feature() === 'metrics-store') {
+      <section class="panel">
+        <h2>지표 이력</h2>
+        <div class="toolbar">
+          <label>지표 이름<input [(ngModel)]="metricName" list="mail-metric-names" /></label
+          ><datalist id="mail-metric-names">
+            @for (name of metric()['names'] || []; track name) {
+              <option [value]="name"></option>
+            }
+            <option value="mail.queue.pending"></option>
+            <option value="mail.server.healthy"></option>
+            <option value="mail.metrics.healthy"></option>
+            <option value="mail.archive.healthy"></option>
+            <option value="mail.quota.usedBytes"></option></datalist
+          ><label
+            >기간<select [(ngModel)]="hours">
+              <option [ngValue]="1">최근 1시간</option>
+              <option [ngValue]="24">최근 24시간</option>
+              <option [ngValue]="168">최근 7일</option>
+              <option [ngValue]="720">최근 30일</option>
+            </select></label
+          ><button (click)="loadMetric()">조회</button>
+        </div>
+        @if (metric()['items']?.length) {
+          <figure>
+            <svg viewBox="0 0 1000 220" role="img" [attr.aria-label]="metricName + ' 지표 이력'">
+              <path d="M20 10V190H980" fill="none" stroke="#cbd5e1" />
+              <polyline [attr.points]="chart()" fill="none" stroke="#4b5ee2" stroke-width="2" />
+            </svg>
+            <figcaption>
+              {{ date(metric()['items'][0].created) }} ~
+              {{ date(metric()['items'].at(-1).created) }} · {{ metric()['items'].length }}개 관측값
+              · 최신 {{ metric()['items'].at(-1).value }}
+            </figcaption>
+          </figure>
+        } @else {
+          <p>이 기간에 수집된 값이 없습니다. 수집 상태와 지표 이름을 확인하세요.</p>
+        }
+      </section>
+    }
+    @if (feature() === 'models') {
+      <div class="section-heading">
+        <p>모델을 연결해도 자동 분류가 바로 켜지지는 않습니다.</p>
+        <div class="actions">
+          <a routerLink="/agent/llm">RCC 모델·인증 정보 관리</a
+          ><button (click)="select('new')">모델 연결 추가</button>
+        </div>
+      </div>
+      <div class="cards">
+        @for (model of rows(); track model['id']) {
+          <article>
+            <h2>{{ model['name'] }}</h2>
+            <p>
+              {{ model['enabled'] ? '사용 가능' : '중지' }} · {{ profileLabel(model['profileId']) }}
+            </p>
+            <div class="actions">
+              <button (click)="select(model['id'])">편집</button
+              ><button
+                (click)="
+                  planAction('/models/' + model['id'] + '/test', {}, '합성 예문으로 모델 연결 시험')
+                "
+              >
+                연결 시험
+              </button>
+            </div>
+          </article>
+        } @empty {
+          <p>모델 연결이 없습니다. RCC에 등록된 언어 모델 중 하나를 선택해 연결하세요.</p>
+        }
+      </div>
+      @if (!data()['profiles']?.length) {
+        <p class="notice">
+          사용 가능한 언어 모델이 없습니다. RCC의 모델 설정에서 연결을 등록하고 승인한 뒤 다시
+          확인하세요.
+        </p>
+      }
+    }
+    @if (feature() === 'classifier') {
+      <section class="panel">
+        <h2>예문 분류 시험</h2>
+        <p>아래에 입력한 예문만 선택한 모델로 전송합니다.</p>
+        <label
+          >모델<select [(ngModel)]="testModel">
+            <option value="">선택하세요</option>
+            @for (model of data()['models'] || []; track model.id) {
+              <option [value]="model.id">{{ model.name }}</option>
+            }
+          </select></label
+        ><label>제목<input [(ngModel)]="testSubject" maxlength="1000" /></label
+        ><label
+          >시험 본문<textarea [(ngModel)]="testText" rows="5" maxlength="20000"></textarea></label
+        ><button
+          [disabled]="!testModel || !testText"
+          (click)="
+            planAction(
+              '/classifier/test',
+              {
+                modelId: testModel,
+                subject: testSubject,
+                from: ['test@example.invalid'],
+                text: testText,
+              },
+              '입력한 예문을 선택한 모델에 보내 분류'
+            )
+          "
+        >
+          예문 분류
+        </button>
+      </section>
+      <h2>분류 기록</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>시각</th>
+              <th>계정</th>
+              <th>제목</th>
+              <th>판정 / 점수</th>
+              <th>처리</th>
+              <th>설명</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of rows(); track $index) {
+              <tr>
+                <td>{{ date(row['createdAt']) }}</td>
+                <td>{{ accountLabel(row['accountId']) }}</td>
+                <td>{{ row['subject'] }}</td>
+                <td>{{ row['label'] }} / {{ row['score'] }}</td>
+                <td>{{ row['applied'] ? '스팸함 이동' : '결과 기록' }}</td>
+                <td>{{ row['reason'] }}</td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6">
+                  분류 기록이 없습니다. 자동 분류는 설정을 저장해 켠 경우에만 동작합니다.
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+    @if (testResult()) {
+      <section class="panel result" role="status">
+        <h2>모델 시험 결과</h2>
+        <strong>{{ testResult()!['label'] }} · {{ testResult()!['score'] }}</strong>
+        <p>{{ testResult()!['reason'] }}</p>
+        <p class="muted">{{ testResult()!['model'] }}</p>
+        <button (click)="testResult.set(null)">닫기</button>
+      </section>
+    }
+    @if (feature() === 'alerts') {
+      <div class="section-heading">
+        <h2>경보 규칙</h2>
+        <button (click)="select('new')">규칙 추가</button>
+      </div>
+      <div class="cards">
+        @for (rule of data()['rules'] || []; track rule.id) {
+          <article>
+            <h3>{{ rule.name }}</h3>
+            <p>{{ rule.metric }} {{ rule.operator }} {{ rule.threshold }}</p>
+            <p>
+              {{ rule.forSeconds }}초 지속 · {{ rule.windowMinutes }}분
+              {{ rule.aggregation === 'average' ? '평균' : '최신값' }} ·
+              {{ rule.enabled ? '사용' : '중지' }}
+            </p>
+            <button (click)="select(rule.id)">규칙 편집</button>
+          </article>
+        } @empty {
+          <p>등록된 경보 규칙이 없습니다.</p>
+        }
+      </div>
+      <h2>경보 발생·복구 이력</h2>
+      <div class="event-list">
+        @for (row of rows(); track row['id']) {
+          <article>
+            <time>{{ date(row['createdAt']) }}</time
+            ><strong>{{ row['name'] }}</strong
+            ><span>{{ row['severity'] }} · {{ row['status'] }} · 관측값 {{ row['value'] }}</span>
+            @if (row['status'] === 'open') {
+              <button (click)="planAction('/alerts/' + row['id'] + '/ack', {}, '경보 확인 기록')">
+                확인
+              </button>
+            }
+          </article>
+        } @empty {
+          <p>발생한 경보가 없습니다. 관측값이 없는 상태를 정상으로 간주하지 않습니다.</p>
+        }
+      </div>
+    }
+    @if (feature() === 'masked') {
+      <div class="section-heading">
+        <p>만료된 주소는 자동으로 수신을 중지합니다. 기존 별칭은 변경하지 않습니다.</p>
+        <button (click)="select('new')">마스킹 주소 만들기</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>주소</th>
+              <th>소유 메일함</th>
+              <th>이름</th>
+              <th>만료</th>
+              <th>실제 서버 상태</th>
+              <th>관리</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of rows(); track row['id']) {
+              <tr>
+                <td>
+                  <code>{{ row['email'] }}</code>
+                </td>
+                <td>{{ accountLabel(row['accountId']) }}</td>
+                <td>{{ row['label'] }}</td>
+                <td>{{ date(row['expiresAt']) }}</td>
+                <td>
+                  {{
+                    row['confirmed']
+                      ? row['nativeEnabled']
+                        ? '수신 가능'
+                        : '수신 중지'
+                      : '서버 설정 확인 필요'
+                  }}
+                </td>
+                <td><button (click)="select(row['id'])">편집</button></td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6">생성한 마스킹 주소가 없습니다.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+    @if (feature() === 'archive') {
+      <form class="toolbar" (submit)="$event.preventDefault(); applySearch()">
+        <label
+          >보관 사본 검색<input
+            [(ngModel)]="query"
+            name="query"
+            placeholder="제목·보낸 사람·받는 사람" /></label
+        ><button>검색</button><span>원문 본문이 아닌 보관 메타데이터를 검색합니다.</span>
+      </form>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>수신 시각</th>
+              <th>메일함</th>
+              <th>제목</th>
+              <th>원문 크기</th>
+              <th>저장 상태</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of rows(); track row['id']) {
+              <tr>
+                <td>{{ date(row['metadata']?.['receivedAt']) }}</td>
+                <td>{{ accountLabel(row['account']) }}</td>
+                <td>
+                  <button class="text-button" (click)="select(row['id'])">
+                    {{ row['metadata']?.['subject'] || '(제목 없음)' }}
+                  </button>
+                </td>
+                <td>{{ bytes(row['size']) }}</td>
+                <td>
+                  {{ row['storage'] === 'local' ? '암호화 로컬 사본' : '암호화 비공개 저장소' }}
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="5">보관 사본이 없습니다. 수집 설정·수집기 상태를 확인하세요.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  }
+  @if (!loading() && ['inbound', 'outbound', 'archive'].includes(feature())) {
+    <div class="toolbar pagination">
+      <span>{{ data()['matched'] || 0 }}건 중 {{ listPage() }}페이지</span
+      ><button (click)="pageBy(-1)" [disabled]="listPage() <= 1 || dirty()">이전</button
+      ><button
+        (click)="pageBy(1)"
+        [disabled]="listPage() * 100 >= (data()['matched'] || 0) || dirty()"
+      >
+        다음
+      </button>
+    </div>
+  }
+  @if (detail() && !mfaOpen()) {
+    <div class="drawer-backdrop" (click)="closeDetail()"></div>
+    <aside
+      class="drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="mail-detail-title"
+      cdkTrapFocus
+      [cdkTrapFocusAutoCapture]="true"
+      (keydown.escape)="closeDetail()"
+    >
+      <div class="section-heading">
+        <h2 id="mail-detail-title">
+          {{ feature() === 'archive' ? '보관 메일' : '처리 기록' }} 상세
+        </h2>
+        <button (click)="closeDetail()">닫기</button>
+      </div>
+      @if (feature() === 'archive') {
+        <h3>{{ detail()!['metadata']?.['subject'] || '(제목 없음)' }}</h3>
+        <dl>
+          <dt>소유 메일함</dt>
+          <dd>{{ accountLabel(detail()!['account']) }}</dd>
+          <dt>수신</dt>
+          <dd>{{ date(detail()!['metadata']?.['receivedAt']) }}</dd>
+          <dt>무결성 지문</dt>
+          <dd>
+            <code>{{ detail()!['hash'] }}</code>
+          </dd>
+          <dt>크기</dt>
+          <dd>{{ bytes(detail()!['size']) }}</dd>
+        </dl>
+        <div class="actions">
+          <button (click)="preview()">원문 미리보기</button
+          ><button (click)="download()">원문 파일 받기</button>
+        </div>
+        @if (detail()!['source']) {
+          <pre>{{ detail()!['source'] }}</pre>
+          <p class="muted">앞부분 최대 32 KiB를 표시합니다. 전체 원문은 파일로 받을 수 있습니다.</p>
+        }
+        <h3>메일함으로 복원</h3>
+        <p>
+          기존 메일을 삭제하거나 발송하지 않습니다. 같은 사본을 같은 편지함에 다시 복원해도 중복
+          생성하지 않습니다.
+        </p>
+        <label
+          >대상 계정<select [(ngModel)]="targetAccount" (ngModelChange)="selectTarget()">
+            <option value="">선택하세요</option>
+            @for (account of inventory()['accounts']; track account.id) {
+              <option [value]="account.id">{{ account.email }}</option>
+            }
+          </select></label
+        ><label
+          >대상 편지함<select [(ngModel)]="targetMailbox">
+            <option value="">선택하세요</option>
+            @for (box of mailboxes(); track box['id']) {
+              <option [value]="box['id']">{{ box['name'] }}</option>
+            }
+          </select></label
+        ><button
+          [disabled]="!targetAccount || !targetMailbox || writing()"
+          (click)="
+            planAction(
+              '/archive/' + detail()!['id'] + '/restore',
+              { accountId: targetAccount, mailboxId: targetMailbox },
+              '선택한 계정·편지함에 원문 복원'
+            )
+          "
+        >
+          선택한 편지함에 복원
+        </button>
+      } @else {
+        <h3>{{ detail()!['item']?.['type'] }}</h3>
+        <pre>{{ detail()!['item'] | json }}</pre>
+        <h3>연관 처리 흐름</h3>
+        @for (event of detail()!['related'] || []; track event.id) {
+          <article class="trace-event">
+            <time>{{ date(event.createdAt) }}</time
+            ><strong>{{ event.type }}</strong>
+            <p>{{ event.status || event.reason || event.details || '처리 관측' }}</p>
+          </article>
+        }
+      }
+    </aside>
+  }
+  @if (editor() && !mfaOpen()) {
+    <div class="drawer-backdrop" (click)="!dirty() && closeDetail()"></div>
+    <aside
+      class="drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="mail-editor-title"
+      cdkTrapFocus
+      [cdkTrapFocusAutoCapture]="true"
+    >
+      <div class="section-heading">
+        <h2 id="mail-editor-title">
+          {{ editor() === 'account' ? '일반 메일 계정' : page().title }}
+          {{ draft['id'] ? '편집' : '추가' }}
+        </h2>
+        <button [disabled]="writing()" (click)="canLeave() && closeDetail()">닫기</button>
+      </div>
+      <form
+        (submit)="$event.preventDefault(); editor() === 'account' ? planAccount() : planEditor()"
+      >
+        @if (editor() === 'tenants') {
+          <label
+            >조직 이름<input
+              name="name"
+              [(ngModel)]="draft['name']"
+              (ngModelChange)="dirty.set(true)"
+              required
+              maxlength="150" /></label
+          ><label
+            >배정 가능 용량 (GiB)<input
+              type="number"
+              name="quota"
+              [(ngModel)]="draft['quotaGiB']"
+              [disabled]="!isAdmin()"
+              (ngModelChange)="dirty.set(true)"
+              min="1"
+              max="10000"
+              required
+          /></label>
+          <fieldset>
+            <legend>도메인 배정</legend>
+            @for (domain of inventory()['domains']; track domain.id) {
+              <label class="check"
+                ><input
+                  type="checkbox"
+                  [disabled]="!isAdmin()"
+                  [checked]="draft['domainIds'].includes(domain.id)"
+                  (change)="changeDomain(domain.id, $any($event.target).checked)"
+                />{{ domain.name }}</label
+              >
+            }
+          </fieldset>
+          <h3>구성원·역할</h3>
+          <p class="muted">
+            RCC 사용자 식별자는 사용자 관리에서 확인합니다. 다른 조직으로의 접근 권한은 부여되지
+            않습니다.
+          </p>
+          @for (member of draft['members']; track $index) {
+            <div class="member">
+              <label
+                >RCC 사용자 식별자<input
+                  [name]="'member' + $index"
+                  [(ngModel)]="member.subject"
+                  (ngModelChange)="dirty.set(true)"
+                  required
+                  placeholder="사용자 고유 식별자" /></label
+              ><label
+                >역할<select
+                  [name]="'role' + $index"
+                  [(ngModel)]="member.role"
+                  (ngModelChange)="dirty.set(true)"
+                >
+                  <option value="reader">조회</option>
+                  <option value="operator">운영</option>
+                  <option value="administrator">조직 관리</option>
+                </select></label
+              ><button type="button" (click)="removeMember($index)">제외</button>
+            </div>
+          }
+          <button type="button" (click)="addMember()">구성원 추가</button>
+        }
+        @if (editor() === 'account') {
+          <label
+            >전체 메일 주소<input
+              name="name"
+              [(ngModel)]="draft['name']"
+              [readOnly]="!!draft['id']"
+              (ngModelChange)="dirty.set(true)"
+              required /></label
+          ><label
+            >설명<input
+              name="description"
+              [(ngModel)]="draft['description']"
+              (ngModelChange)="dirty.set(true)" /></label
+          ><label
+            >용량 (GiB)<input
+              type="number"
+              name="quota"
+              [(ngModel)]="draft['quotaGiB']"
+              (ngModelChange)="dirty.set(true)"
+              min="1"
+              max="100"
+              required
+          /></label>
+          @if (!draft['id']) {
+            <label
+              >초기 비밀번호<input
+                type="password"
+                name="password"
+                [(ngModel)]="draft['password']"
+                (ngModelChange)="dirty.set(true)"
+                minlength="16"
+                maxlength="256"
+                autocomplete="new-password"
+                required
+            /></label>
+          }
+        }
+        @if (editor() === 'models') {
+          <label
+            >연결 이름<input
+              name="name"
+              [(ngModel)]="draft['name']"
+              (ngModelChange)="dirty.set(true)"
+              required
+              maxlength="100" /></label
+          ><label
+            >RCC 언어 모델<select
+              name="profile"
+              [(ngModel)]="draft['profileId']"
+              (ngModelChange)="dirty.set(true)"
+              required
+            >
+              <option value="">선택하세요</option>
+              @for (profile of data()['profiles'] || []; track profile.id) {
+                <option [value]="profile.id">
+                  {{ profile.label }} · {{ profile.model }} · {{ profile.endpoint }}
+                </option>
+              }
+            </select></label
+          >
+        }
+        @if (editor() === 'masked') {
+          <label
+            >소유 메일함<select
+              name="account"
+              [(ngModel)]="draft['accountId']"
+              (ngModelChange)="maskedAccount()"
+              [disabled]="!!draft['id']"
+              required
+            >
+              @for (account of inventory()['accounts']; track account.id) {
+                <option [value]="account.id">{{ account.email }}</option>
+              }
+            </select></label
+          ><label
+            >표시 이름<input
+              name="label"
+              [(ngModel)]="draft['label']"
+              (ngModelChange)="dirty.set(true)"
+              maxlength="200"
+          /></label>
+          @if (!draft['id']) {
+            <label
+              >주소 접두어<input
+                name="prefix"
+                [(ngModel)]="draft['prefix']"
+                (ngModelChange)="dirty.set(true)"
+                pattern="[a-z0-9_]{1,24}"
+                required
+            /></label>
+            <p class="muted">접두어 뒤에 무작위 문자열을 붙여 주소를 만듭니다.</p>
+          } @else {
+            <p>
+              <code>{{ draft['email'] }}</code>
+            </p>
+          }
+          <label
+            >만료 시각 (비우면 만료 없음)<input
+              type="datetime-local"
+              name="expires"
+              [(ngModel)]="draft['expiresAt']"
+              (ngModelChange)="dirty.set(true)"
+          /></label>
+        }
+        @if (editor() === 'alerts') {
+          <label
+            >경보 이름<input
+              name="name"
+              [(ngModel)]="draft['name']"
+              (ngModelChange)="dirty.set(true)"
+              required
+              maxlength="150" /></label
+          ><label
+            >관리 범위<select
+              name="organization"
+              [(ngModel)]="draft['organizationId']"
+              (ngModelChange)="dirty.set(true)"
+              [disabled]="!!draft['id']"
+            >
+              @if (isAdmin()) {
+                <option [ngValue]="null">전체 서버</option>
+              }
+              @for (org of manifest()['organizations']; track org.id) {
+                <option [value]="org.id">{{ org.name }}</option>
+              }
+            </select></label
+          ><label
+            >지표 이름<input
+              name="metric"
+              [(ngModel)]="draft['metric']"
+              (ngModelChange)="dirty.set(true)"
+              required
+          /></label>
+          <div class="form-grid">
+            <label
+              >조건<select
+                name="operator"
+                [(ngModel)]="draft['operator']"
+                (ngModelChange)="dirty.set(true)"
+              >
+                <option value="gt">초과</option>
+                <option value="gte">이상</option>
+                <option value="lt">미만</option>
+                <option value="lte">이하</option>
+              </select></label
+            ><label
+              >임계값<input
+                type="number"
+                name="threshold"
+                [(ngModel)]="draft['threshold']"
+                (ngModelChange)="dirty.set(true)"
+                required /></label
+            ><label
+              >조회 구간 (분)<input
+                type="number"
+                name="window"
+                [(ngModel)]="draft['windowMinutes']"
+                (ngModelChange)="dirty.set(true)"
+                min="1"
+                max="60"
+                required /></label
+            ><label
+              >지속 시간 (초)<input
+                type="number"
+                name="duration"
+                [(ngModel)]="draft['forSeconds']"
+                (ngModelChange)="dirty.set(true)"
+                min="0"
+                max="86400"
+                required /></label
+            ><label
+              >집계<select
+                name="aggregate"
+                [(ngModel)]="draft['aggregation']"
+                (ngModelChange)="dirty.set(true)"
+              >
+                <option value="latest">최신값</option>
+                <option value="average">구간 평균</option>
+              </select></label
+            ><label
+              >중요도<select
+                name="severity"
+                [(ngModel)]="draft['severity']"
+                (ngModelChange)="dirty.set(true)"
+              >
+                <option value="info">정보</option>
+                <option value="warning">주의</option>
+                <option value="critical">긴급</option>
+              </select></label
+            >
+          </div>
+        }
+        <label class="check"
+          ><input
+            type="checkbox"
+            name="enabled"
+            [(ngModel)]="draft['enabled']"
+            (ngModelChange)="dirty.set(true)"
+          />{{ editor() === 'account' ? '로그인 허용' : '사용' }}</label
+        >
+        <div class="actions">
+          <button type="submit" [disabled]="writing()">내용 확인 후 적용</button
+          ><button type="button" (click)="canLeave() && closeDetail()">취소</button>
+        </div>
+      </form>
+    </aside>
+  }
+  @if (confirmation() && !mfaOpen()) {
+    <div class="confirmation-backdrop"></div>
+    <section
+      class="confirmation"
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="mail-confirm-title"
+      cdkTrapFocus
+      [cdkTrapFocusAutoCapture]="true"
+    >
+      <h2 id="mail-confirm-title">{{ confirmation()!.label }}</h2>
+      <p>현재 입력한 내용으로 메일 관리 설정을 변경합니다.</p>
+      @if (confirmation()!.path.includes('/classifier') && confirmation()!.body['enabled']) {
+        <p class="disclosure">
+          선택한 모델 제공자에게 메일 내용 일부를 전송합니다. 격리 모드를 선택한 경우 실제
+          받은편지함에서 스팸함으로 이동할 수 있습니다.
+        </p>
+      }
+      @if (confirmation()!.path.includes('/restore')) {
+        <p>{{ accountLabel(targetAccount) }} · {{ targetMailbox }}</p>
+      }
+      <p class="muted">
+        응답을 확인하지 못한 경우 자동으로 반복하지 않습니다. 목록과 실제 처리 결과를 먼저
+        확인하십시오.
+      </p>
+      <div class="actions">
+        <button [disabled]="writing()" (click)="confirm()">
+          {{ writing() ? '처리 결과 확인 중…' : '적용' }}</button
+        ><button [disabled]="writing()" (click)="confirmation.set(null)">취소</button>
+      </div>
+    </section>
+  }
+</section>

@@ -72,6 +72,7 @@ function pluginHostMatcher(segments: UrlSegment[]): UrlMatchResult | null {
 export const routes: Routes = [
   { path: '', component: RccOverviewPage, canActivate: [authenticatedGuard] },
   {path:'mail',pathMatch:'full',redirectTo:'mail/manage'},
+  ...['dashboard','tenants','inbound','outbound','live','tracing-store','metrics-store','classifier','alerts','models','masked','archive'].map(feature=>({path:'mail/advanced/'+feature,data:{feature},loadComponent:()=>import('./pages/stalwart-advanced-page').then(m=>m.StalwartAdvancedPage),canActivate:[authenticatedGuard],canDeactivate:[(component:{canLeave:()=>boolean})=>component.canLeave()]})),
   {path:'mail/manage',loadComponent:()=>import('./pages/stalwart-console-page').then(m=>m.StalwartConsolePage),canActivate:[authenticatedGuard,consoleAdminGuard]},
   ...['mail/:section','mail/:section/:id'].map(path=>({path,loadComponent:()=>import('./pages/stalwart-page').then(m=>m.StalwartPage),canActivate:[authenticatedGuard,consoleAdminGuard]})),
   {

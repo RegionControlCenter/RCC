@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
+import {rccFeature} from './rccFeatures';
 import type { Layout, LayoutItem, LayoutSubItem, Schema } from '@/types/schema';
 import { resolveObject } from '@/lib/schemaResolver';
 
@@ -76,6 +77,7 @@ export function isLinkVisible(
   canGet: CanGet,
   hasPerm?: HasPermission,
 ): boolean {
+  if(rccFeature(viewName))return true; // Destination is a separately authorized PolyON service.
   const special = checkSpecialLink(viewName, edition, hasPerm, canGet);
   if (special !== null) return special.visible;
 
@@ -92,6 +94,7 @@ export function isLinkVisible(
 }
 
 export function isLinkEnterprise(schema: Schema, viewName: string, edition: string): boolean {
+  if(rccFeature(viewName))return false; // Never requests licensed Stalwart methods.
   const special = checkSpecialLink(viewName, edition);
   if (special !== null) return special.enterprise;
 

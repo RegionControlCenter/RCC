@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
  */
 
+import {rccFeature} from '@/lib/rccFeatures';
+import {openRccExtension} from '@/services/rccBridge';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import * as LucideIcons from 'lucide-react';
@@ -154,6 +156,8 @@ function SidebarSubItem({
         )}
         style={{ paddingLeft: `${(depth + 1) * 12 + 8}px` }}
         onClick={() => {
+          const feature=rccFeature(item.viewName);
+          if(feature){openRccExtension(feature);return;}
           if (isLocked) {
             onUpsell();
           } else {
@@ -243,6 +247,8 @@ function SidebarTopItem({
         ref={isActive ? activeItemRef : undefined}
         className={cn('w-full justify-start gap-2 font-normal', isActive && 'bg-accent text-accent-foreground')}
         onClick={() => {
+          const feature=rccFeature(viewName);
+          if(feature){openRccExtension(feature);return;}
           if (isLocked) {
             onUpsell();
           } else {

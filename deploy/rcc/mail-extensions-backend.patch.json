@@ -1,0 +1,45 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "polyon-rcc-backend",
+    "namespace": "polyon-rcc"
+  },
+  "spec": {
+    "template": {
+      "spec": {
+        "volumes": [
+          {
+            "name": "rcc-mail-extensions",
+            "secret": {
+              "secretName": "polyon-mail-extensions",
+              "defaultMode": 288
+            }
+          }
+        ],
+        "containers": [
+          {
+            "name": "api",
+            "env": [
+              {
+                "name": "RCC_MAIL_EXTENSIONS_TOKEN_FILE",
+                "value": "/var/run/rcc-mail-extensions/broker-token"
+              },
+              {
+                "name": "RCC_MAIL_EXTENSIONS_URL",
+                "value": "http://polyon-mail-extensions.polyon-mail.svc.cluster.local:8084"
+              }
+            ],
+            "volumeMounts": [
+              {
+                "name": "rcc-mail-extensions",
+                "mountPath": "/var/run/rcc-mail-extensions",
+                "readOnly": true
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

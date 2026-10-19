@@ -7,6 +7,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {RCC_EMBED} from '@/services/rccBridge';
+import {openRccExtension} from '@/services/rccBridge';
 import * as LucideIcons from 'lucide-react';
 const { Sun, Moon, User, LogOut, Check, Menu, Sparkles, Search } = LucideIcons;
 import { Button } from '@/components/ui/button';
@@ -180,9 +181,9 @@ export function TopBar() {
 
             {edition !== 'enterprise' && (
               <>
-                <DropdownMenuItem onClick={() => setUpsellOpen(true)}>
+                <DropdownMenuItem onClick={() => RCC_EMBED?openRccExtension('dashboard'):setUpsellOpen(true)}>
                   <Sparkles className="mr-2 h-4 w-4" />
-                  {t('tryEnterprise', 'Try Enterprise')}
+                  {RCC_EMBED?'PolyON 고급 관리':t('tryEnterprise', 'Try Enterprise')}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
               </>

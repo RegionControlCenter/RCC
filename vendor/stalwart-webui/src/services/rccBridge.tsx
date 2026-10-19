@@ -62,3 +62,5 @@ export function RccDisconnected() {
     <p><a href="/mail" target="_top">RCC 메일 관리로 이동</a></p>
   </main>;
 }
+
+export function openRccExtension(feature:string,q?:string){if(RCC_EMBED)post({type:"polyon.stalwart.extension",feature,...(typeof q==="string"?{q:q.slice(0,200)}:{})});}

@@ -1,3 +1,5 @@
+import {rccFeature} from '@/lib/rccFeatures';
+import {openRccExtension} from '@/services/rccBridge';
 /*
  * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
  *
@@ -1047,6 +1049,7 @@ export function DynamicList({ viewName }: DynamicListProps) {
       if (action.type === 'delete') return canDelete ? [{ action, locked: false }] : [];
       if (action.type === 'setProperty') return canUpdate ? [{ action, locked: false }] : [];
       if (action.type === 'view' || action.type === 'query') {
+        if(rccFeature(action.objectName))return [{action,locked:false}];
         const targetObj = resolveObject(schema!, action.objectName);
         if (!targetObj) return [];
         if (targetObj.enterprise) {
@@ -1082,6 +1085,7 @@ export function DynamicList({ viewName }: DynamicListProps) {
                 className={isDestructive ? 'text-destructive' : undefined}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if(action.type==='view'||action.type==='query'){const feature=rccFeature(action.objectName);if(feature){openRccExtension(feature,String(item.id||''));return;}}
                   if (locked) {
                     setUpsellOpen(true);
                   } else if (needsConfirmation) {
