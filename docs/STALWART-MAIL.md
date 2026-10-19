@@ -21,9 +21,15 @@ explicit confirmation dialogs, ordinary-mailbox protection and operational facts
 
 Both `cmars.kr` and `sigmadrive.net` use the same Stalwart instance. The former
 SigmaDrive mail destination is not used. The canonical mail host is
-`mail.cmars.kr`; both domains have matching mail, smtp and webmail entry points.
-Webmail is a separate JMAP application at `https://mail.cmars.kr/`; the
-SigmaDrive webmail hostname redirects there.
+`smtp.cmars.kr`. Mail exchange, authenticated submission, mailbox access and
+JMAP use `smtp.cmars.kr` / `smtp.sigmadrive.net` for the corresponding domain.
+Webmail is a separate JMAP application at `https://mail.cmars.kr/` and
+`https://mail.sigmadrive.net/`, with host-bound sessions. Each legacy `webmail`
+host redirects to its own domain's `mail` root, discarding old paths and queries.
+The shared public address, ordinary accounts, message data and existing delivery
+queue are preserved. The reverse-name target for future provider configuration
+is now `smtp.cmars.kr`; the earlier support follow-up mentioned `mail.cmars.kr`
+before this role change. No new provider comment has been sent by this update.
 
 ## Complete-management authentication and transport
 
