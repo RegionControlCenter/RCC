@@ -74,7 +74,7 @@ function createStalwartApi({verifyAdmin,call=createStalwartClient(),audit=async(
           let operations=null;try{operations=operational(JSON.parse(fs.readFileSync(operationsFile,'utf8')));}catch{}
           return send(200,{checkedAt:new Date().toISOString(),connected:true,hostname:text(settings.list?.[0]?.defaultHostname),version:operations?.server?.version||null,versionSource:'verified-image-digest-snapshot',domains:domains.map(domain),mailboxes:accounts.filter(managed).length,queue:queue.length,
             certificates:certificates.map(c=>({names:Object.keys(c.subjectAlternativeNames||{}),expiresAt:c.notValidAfter||null})),operations,
-            webmailUrl:'https://webmail.cmars.kr/',adminUrl:'https://mail.cmars.kr/admin',storage:{provider:'OCI Object Storage',blobBucket:'polyon-mail-blobs',backupBucket:'polyon-mail-backups'}});
+            webmailUrl:'https://mail.cmars.kr/',adminUrl:'https://smtp.cmars.kr/admin',storage:{provider:'OCI Object Storage',blobBucket:'polyon-mail-blobs',backupBucket:'polyon-mail-backups'}});
         }
         if(section==='domains')return send(200,id?domain(await one('x:Domain',DOMAIN_PROPS,id)):{items:(await list('x:Domain',DOMAIN_PROPS)).map(domain)});
         if(section==='accounts')return send(200,id?account(await one('x:Account',ACCOUNT_PROPS,id)):{items:(await list('x:Account',ACCOUNT_PROPS)).map(account)});

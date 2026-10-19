@@ -6,7 +6,7 @@ import {PerspectiveService} from '../core/perspective.service';
 import {AuthStepUpService} from '../core/auth-step-up.service';
 
 @Component({selector:'os-stalwart-console',imports:[RouterLink],changeDetection:ChangeDetectionStrategy.OnPush,
-  template:`<section class="console-workspace"><div class="workspace-heading"><div class="brand"><img src="/logos/products/stalwart.svg" alt="" aria-hidden="true" width="64" height="64"/><div><p>PolyON Mail</p><h1>Stalwart 메일 관리</h1></div></div><a class="btn btn-outline" href="https://webmail.cmars.kr/" target="_blank" rel="noopener noreferrer">웹메일 열기</a></div>
+  template:`<section class="console-workspace"><div class="workspace-heading"><div class="brand"><img src="/logos/products/stalwart.svg" alt="" aria-hidden="true" width="64" height="64"/><div><p>PolyON Mail</p><h1>Stalwart 메일 관리</h1></div></div><a class="btn btn-outline" href="https://mail.cmars.kr/" target="_blank" rel="noopener noreferrer">웹메일 열기</a></div>
   <nav aria-label="메일 관리 영역"><a routerLink="/mail" aria-current="page" class="active">전체 관리</a><a routerLink="/mail/overview">운영 요약</a><a routerLink="/mail/domains">빠른 도메인 관리</a><a routerLink="/mail/accounts">빠른 계정 관리</a><a routerLink="/mail/queue">빠른 대기열 관리</a></nav>
   @if(error()){<div class="error" role="alert">{{error()}} <button class="btn btn-sm btn-outline" (click)="reconnect()">다시 연결</button></div>}
   @if(!connected()){<p class="connection-state" role="status">전체 관리 연결을 확인하고 있습니다.</p>}
