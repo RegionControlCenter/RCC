@@ -176,6 +176,7 @@ interface NavBand {
         display: flex;
         align-items: center;
         height: var(--os-header-height);
+        flex-basis: var(--os-header-height);
         border-bottom: 2px solid var(--os-accent);
       }
 

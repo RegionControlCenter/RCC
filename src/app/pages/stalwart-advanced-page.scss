@@ -340,9 +340,12 @@ input[type='checkbox'] {
   background: #18263d55;
   z-index: calc(var(--os-z-header, 100) + 2);
 }
+.drawer-backdrop {
+  top: var(--os-header-height, 3rem);
+}
 .drawer {
   position: fixed;
-  inset: 0 0 0 auto;
+  inset: var(--os-header-height, 3rem) 0 0 auto;
   width: min(700px, 100vw);
   padding: 28px;
   box-sizing: border-box;
