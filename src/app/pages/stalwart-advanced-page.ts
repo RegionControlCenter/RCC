@@ -1,3 +1,4 @@
+import {formatMailTimestamp} from '../core/mail-date-format';
 import {
   Component,
   ChangeDetectionStrategy,
@@ -410,9 +411,7 @@ export class StalwartAdvancedPage implements OnDestroy {
     return this.inventory()['accounts'].find((a: Row) => a['id'] === id)?.['email'] || id;
   }
   date(value: any) {
-    return value && Number.isFinite(new Date(value).getTime())
-      ? new Date(value).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', hour12: false })
-      : '—';
+    return formatMailTimestamp(value);
   }
   bytes(n: number) {
     return n >= 1073741824

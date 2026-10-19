@@ -1,3 +1,4 @@
+import {formatMailTimestamp} from '../core/mail-date-format';
 import {Component,ChangeDetectionStrategy,inject,signal,effect,untracked,OnDestroy} from '@angular/core';
 import {FormsModule} from '@angular/forms';
 import {CdkTrapFocus} from '@angular/cdk/a11y';
@@ -46,7 +47,7 @@ export class StalwartPage implements OnDestroy {
   title(){return ({domains:'도메인',accounts:'메일 계정',queue:'발송 대기열'} as Record<string,string>)[this.section()]||'운영 개요';}
   filtered<T>(rows:T[]):T[]{const q=this.search().trim().toLocaleLowerCase();return rows.filter(x=>!q||JSON.stringify(x).toLocaleLowerCase().includes(q));}
   bytes(value:number|null|undefined){if(value===null||value===undefined)return '확인 안 됨';if(value<1024)return value+' B';if(value<1048576)return (value/1024).toFixed(1)+' KiB';if(value<1073741824)return (value/1048576).toFixed(1)+' MiB';return (value/1073741824).toFixed(1)+' GiB';}
-  date(value:string|null|undefined){return value&&Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false}):'—';}
+  date(value:string|null|undefined){return formatMailTimestamp(value);}
   operationStale(){const value=this.status()?.operations?.checkedAt;return !value||Date.now()-Date.parse(value)>900000;}
   planDomain(){const creating=this.id()==='new',d=this.currentDomain();if(!creating&&!d)return;this.pending.set({path:'/domains'+(creating?'':'/'+d!.id),body:creating?{name:this.domainDraft.name.trim().toLowerCase(),description:this.domainDraft.description}:{description:this.domainDraft.description,enabled:this.domainDraft.enabled},label:creating?'도메인 등록':'도메인 설정 저장',target:creating?this.domainDraft.name:d!.name,destination:'/mail/domains'});this.reason='';}
   planAccount(){const creating=this.id()==='new',a=this.currentAccount();if(!creating&&!a?.managed)return;this.pending.set({path:'/accounts'+(creating?'':'/'+a!.id),body:creating?{email:this.accountDraft.email.trim(),description:this.accountDraft.description,password:this.accountDraft.password,quotaGiB:this.accountDraft.quotaGiB}:{description:this.accountDraft.description,quotaGiB:this.accountDraft.quotaGiB,enabled:this.accountDraft.enabled},label:creating?'메일 계정 만들기':'메일 계정 설정 저장',target:creating?this.accountDraft.email:a!.email,destination:'/mail/accounts'});this.reason='';}

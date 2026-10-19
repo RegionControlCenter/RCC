@@ -14,8 +14,14 @@ directory = Path(__file__).resolve().parent
 kube = str(directory.parent / 'rcc/kubectl-cc1')
 payload = json.loads(Path(sys.argv[1]).read_text())
 authorization = payload.get('authorization', {})
-if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852', '47910', '47948', '47958', '47975', '48014', '48027', '48039', '48045', '48048', '48076', '48095', '48104', '48109', '48123', '48132', '48135', '48140', '48147', '48157', '48170', '48183', '48198', '48208', '48219', '48230', '48249', '48264', '48279', '48293', '48407', '48479', '48485', 'attachment-ded54423-2ddd-47a9-9015-441a62ff1979']:
+if authorization.get('sourceMessage') not in ['47581', '47598', '47612', '47623', '47837', '47849', '47852', '47910', '47948', '47958', '47975', '48014', '48027', '48039', '48045', '48048', '48076', '48095', '48104', '48109', '48123', '48132', '48135', '48140', '48147', '48157', '48170', '48183', '48198', '48208', '48219', '48230', '48249', '48264', '48279', '48293', '48407', '48479', '48485', '48497', 'attachment-ded54423-2ddd-47a9-9015-441a62ff1979']:
     raise SystemExit('Explicit bootstrap or read-only RCC status UI authorization is required')
+if authorization.get('sourceMessage') == '48497' and (
+        authorization.get('requester') != '7506104055' or
+        authorization.get('scope') != 'RCC mail dates use YYYY-MM-DD' or
+        any(file['path'] not in ['apps/rcc-web/base/deployment.yaml', 'MAIL-DATE-FORMAT.md']
+            for file in payload.get('files', []))):
+    raise SystemExit('Mail date formatting is bound to Telegram 48497; only the reviewed RCC web image and date guide may change, preserving timestamps, time zones, data, backend and delivery review')
 if authorization.get('sourceMessage') == '48485' and (
         authorization.get('requester') != '7506104055' or
         authorization.get('scope') != 'RCC right drawers start below the main page header' or
