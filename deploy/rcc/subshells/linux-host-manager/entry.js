@@ -132,11 +132,13 @@ const SECTION_GROUPS = [
   {
     id: 'summary',
     label: '요약',
+    description: '상태와 준비도',
     sections: [{ id: 'overview', label: '호스트 개요' }],
   },
   {
     id: 'observe',
     label: '관측',
+    description: '메트릭·서비스·로그',
     sections: [
       { id: 'metrics', label: '메트릭' },
       { id: 'services', label: '서비스' },
@@ -146,11 +148,13 @@ const SECTION_GROUPS = [
   {
     id: 'security',
     label: '보안',
+    description: 'SSH 보호와 사건',
     sections: [{ id: 'sshban', label: 'SSH 보호' }],
   },
   {
     id: 'maintenance',
     label: '유지보수',
+    description: '업데이트와 재부팅',
     sections: [
       { id: 'updates', label: '업데이트' },
       { id: 'reboot', label: '재부팅' },
@@ -160,6 +164,7 @@ const SECTION_GROUPS = [
   {
     id: 'configuration',
     label: '구성',
+    description: '네트워크와 스토리지',
     sections: [
       { id: 'network', label: '네트워크' },
       { id: 'storage', label: '스토리지' },
@@ -168,6 +173,7 @@ const SECTION_GROUPS = [
   {
     id: 'activity',
     label: '이력',
+    description: '요청·승인·수령증',
     sections: [{ id: 'operations', label: '작업 이력' }],
   },
 ];
@@ -501,20 +507,49 @@ function table(headers, rows, emptyMessage) {
 
 function styleText() {
   return `
-    ${ELEMENT_TAG} { display: block; }
-    ${ELEMENT_TAG} .os-host-layout { display: grid; grid-template-columns: minmax(18rem, 24rem) 1fr; gap: 1rem; align-items: start; }
-    ${ELEMENT_TAG} .os-host-card { border: 1px solid var(--clr-color-neutral-400, #cccccc); border-radius: 0.15rem; padding: 0.75rem; background: var(--clr-global-app-background, #fafafa); }
-    ${ELEMENT_TAG} .os-host-row { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.4rem 0.25rem; border-bottom: 1px solid var(--clr-color-neutral-300, #e8e8e8); cursor: pointer; }
+    ${ELEMENT_TAG} { display: block; min-width: 0; color: var(--os-ink, #161616); }
+    ${ELEMENT_TAG}.os-host-manage-page { max-width: 92rem; }
+    ${ELEMENT_TAG} .os-host-page-header { margin: 0 0 1.25rem; }
+    ${ELEMENT_TAG} .os-host-page-title { margin: 0; color: var(--os-ink, #161616); font-size: 1.75rem; font-weight: 400; line-height: 1.2; letter-spacing: -0.01em; }
+    ${ELEMENT_TAG} .os-host-page-tag { margin-left: 0.55rem; color: var(--os-ink-subtle, #6f6f6f); font-size: 0.8rem; font-weight: 400; }
+    ${ELEMENT_TAG} .os-host-page-lead { max-width: 62rem; margin: 0.5rem 0 0; color: var(--os-ink-muted, #525252); font-size: 0.9rem; line-height: 1.5; }
+    ${ELEMENT_TAG} .os-host-status-rail { display: grid; grid-template-columns: repeat(5, minmax(8rem, 1fr)); margin: 0.7rem 0 0.85rem; border: 1px solid var(--os-hairline, #d8d8d8); background: var(--os-canvas, #ffffff); }
+    ${ELEMENT_TAG} .os-host-status-rail > div { display: grid; align-content: center; gap: 0.12rem; min-width: 0; min-height: 4.2rem; padding: 0.62rem 0.72rem; border-right: 1px solid var(--os-hairline, #d8d8d8); }
+    ${ELEMENT_TAG} .os-host-status-rail > div:last-child { border-right: 0; }
+    ${ELEMENT_TAG} .os-host-status-rail span, ${ELEMENT_TAG} .os-host-status-rail small { overflow: hidden; color: var(--os-ink-muted, #525252); font-size: 0.56rem; text-overflow: ellipsis; white-space: nowrap; }
+    ${ELEMENT_TAG} .os-host-status-rail strong { overflow: hidden; color: var(--os-ink, #161616); font-size: 0.78rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+    ${ELEMENT_TAG} .os-host-status-rail strong.ok { color: var(--os-success, #198038); }
+    ${ELEMENT_TAG} .os-host-status-rail strong.warn { color: #8a4b00; }
+    ${ELEMENT_TAG} .os-host-status-rail strong.danger { color: var(--os-danger, #da1e28); }
+    ${ELEMENT_TAG} .os-host-toolbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 0.75rem; min-height: 2.75rem; margin: 0 0 0.65rem; padding: 0.45rem 0; border-bottom: 1px solid var(--os-hairline, #d8d8d8); }
+    ${ELEMENT_TAG} .os-host-toolbar-copy { display: grid; gap: 0.08rem; }
+    ${ELEMENT_TAG} .os-host-toolbar-copy strong { font-size: 0.72rem; }
+    ${ELEMENT_TAG} .os-host-toolbar-copy small { color: var(--os-ink-muted, #525252); font-size: 0.57rem; }
+    ${ELEMENT_TAG} .os-host-layout { display: grid; grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr); gap: 0.75rem; align-items: start; }
+    ${ELEMENT_TAG} .os-host-card { min-width: 0; border: 1px solid var(--os-hairline, #d8d8d8); border-radius: 0; padding: 0.75rem; background: var(--os-canvas, #ffffff); }
+    ${ELEMENT_TAG} .os-host-card-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; margin: 0 0 0.55rem; }
+    ${ELEMENT_TAG} .os-host-card-heading h2, ${ELEMENT_TAG} .os-host-card-heading h3 { margin: 0; color: var(--os-ink, #161616); font-size: 0.9rem; font-weight: 600; }
+    ${ELEMENT_TAG} .os-host-card-heading small { color: var(--os-ink-muted, #525252); font-size: 0.58rem; }
+    ${ELEMENT_TAG} .os-host-row { display: flex; justify-content: space-between; gap: 0.5rem; margin: 0 -0.25rem; padding: 0.5rem 0.45rem; border-bottom: 1px solid var(--clr-color-neutral-300, #e8e8e8); border-left: 3px solid transparent; cursor: pointer; }
     ${ELEMENT_TAG} .os-host-row:last-child { border-bottom: none; }
-    ${ELEMENT_TAG} .os-host-row[aria-selected='true'] { background: var(--clr-color-action-100, #e1f1f6); }
+    ${ELEMENT_TAG} .os-host-row:hover { background: var(--os-surface-1, #f4f4f4); }
+    ${ELEMENT_TAG} .os-host-row[aria-selected='true'] { border-left-color: var(--os-accent, #0f62fe); background: var(--os-accent-subtle, #edf5ff); }
+    ${ELEMENT_TAG} .os-host-row strong { display: block; color: var(--os-ink, #161616); font-size: 0.7rem; font-weight: 600; }
     ${ELEMENT_TAG} .os-host-dl { display: grid; grid-template-columns: minmax(9rem, 14rem) 1fr; gap: 0.2rem 1rem; margin: 0; }
     ${ELEMENT_TAG} .os-host-dl dt { font-weight: 600; }
     ${ELEMENT_TAG} .os-host-dl dd { margin: 0; }
     ${ELEMENT_TAG} .os-host-empty { color: var(--clr-color-neutral-600, #666666); }
-    ${ELEMENT_TAG} .os-host-domains { display: flex; flex-wrap: wrap; gap: 0.25rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--clr-color-neutral-300, #e8e8e8); }
-    ${ELEMENT_TAG} .os-host-domains button { border: 0; border-radius: 1rem; padding: 0.3rem 0.75rem; background: transparent; color: var(--clr-color-neutral-700, #565656); cursor: pointer; font-weight: 600; }
-    ${ELEMENT_TAG} .os-host-domains button[aria-current='page'] { background: var(--clr-color-action-100, #e1f1f6); color: var(--clr-color-action-700, #006080); }
-    ${ELEMENT_TAG} .os-host-sections { display: flex; flex-wrap: wrap; gap: 0.25rem; margin: 0.55rem 0 0.9rem; }
+    ${ELEMENT_TAG} .os-host-workspace-tabs { display: grid; grid-template-columns: repeat(6, minmax(8.5rem, 1fr)); overflow-x: auto; margin: 0.75rem 0 0; border-bottom: 1px solid var(--os-hairline, #d8d8d8); scrollbar-width: thin; }
+    ${ELEMENT_TAG} .os-host-workspace-tabs button { display: grid; grid-template-columns: auto 1fr; gap: 0.05rem 0.45rem; min-width: 8.5rem; padding: 0.55rem 0.65rem; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--os-ink-muted, #525252); text-align: left; cursor: pointer; }
+    ${ELEMENT_TAG} .os-host-workspace-tabs button > span { grid-row: 1 / 3; color: var(--os-ink-subtle, #6f6f6f); font-family: var(--os-font-mono, monospace); font-size: 0.6rem; }
+    ${ELEMENT_TAG} .os-host-workspace-tabs button strong { color: inherit; font-size: 0.7rem; font-weight: 600; }
+    ${ELEMENT_TAG} .os-host-workspace-tabs button small { overflow: hidden; color: var(--os-ink-subtle, #6f6f6f); font-size: 0.55rem; text-overflow: ellipsis; white-space: nowrap; }
+    ${ELEMENT_TAG} .os-host-workspace-tabs button.active { border-bottom-color: var(--os-accent, #0f62fe); background: var(--os-canvas, #ffffff); color: var(--os-ink, #161616); }
+    ${ELEMENT_TAG} .os-host-workspace-tabs button:focus-visible { outline: 2px solid var(--os-accent, #0f62fe); outline-offset: -2px; }
+    ${ELEMENT_TAG} .os-host-section-tabs { display: flex; gap: 0; overflow-x: auto; margin: 0 0 0.9rem; border-bottom: 1px solid var(--os-hairline, #d8d8d8); scrollbar-width: thin; }
+    ${ELEMENT_TAG} .os-host-section-tabs button { flex: 0 0 auto; min-height: 2rem; padding: 0.35rem 0.7rem; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--os-ink-muted, #525252); font-size: 0.64rem; cursor: pointer; }
+    ${ELEMENT_TAG} .os-host-section-tabs button.active { border-bottom-color: var(--os-accent, #0f62fe); color: var(--os-ink, #161616); font-weight: 600; }
+    ${ELEMENT_TAG} .os-host-section-tabs button:focus-visible { outline: 2px solid var(--os-accent, #0f62fe); outline-offset: -2px; }
     ${ELEMENT_TAG} .os-security-summary { display: grid; grid-template-columns: repeat(4, minmax(9rem, 1fr)); gap: 0.5rem; margin: 0.75rem 0; }
     ${ELEMENT_TAG} .os-security-card { border: 1px solid var(--clr-color-neutral-300, #e8e8e8); border-radius: 0.2rem; padding: 0.7rem; background: var(--clr-color-neutral-0, #ffffff); }
     ${ELEMENT_TAG} .os-security-card span, ${ELEMENT_TAG} .os-security-card small { display: block; color: var(--clr-color-neutral-600, #666666); }
@@ -546,10 +581,24 @@ function styleText() {
     ${ELEMENT_TAG} .os-op-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.5rem 0; }
     ${ELEMENT_TAG} .os-op-timeline { list-style: none; padding-left: 0; margin: 0.5rem 0; }
     ${ELEMENT_TAG} .os-op-timeline li { padding: 0.2rem 0; border-bottom: 1px solid var(--clr-color-neutral-300, #e8e8e8); }
+    @media (max-width: 72rem) {
+      ${ELEMENT_TAG} .os-host-status-rail { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      ${ELEMENT_TAG} .os-host-status-rail > div:nth-child(3) { border-right: 0; }
+      ${ELEMENT_TAG} .os-host-status-rail > div:nth-child(-n + 3) { border-bottom: 1px solid var(--os-hairline, #d8d8d8); }
+    }
     @media (max-width: 48rem) {
+      ${ELEMENT_TAG} .os-host-page-title { font-size: 1.45rem; }
+      ${ELEMENT_TAG} .os-host-page-tag { display: block; margin: 0.3rem 0 0; }
+      ${ELEMENT_TAG} .os-host-status-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      ${ELEMENT_TAG} .os-host-status-rail > div { border-bottom: 1px solid var(--os-hairline, #d8d8d8); }
+      ${ELEMENT_TAG} .os-host-status-rail > div:nth-child(2n) { border-right: 0; }
+      ${ELEMENT_TAG} .os-host-status-rail > div:nth-child(3) { border-right: 1px solid var(--os-hairline, #d8d8d8); }
+      ${ELEMENT_TAG} .os-host-toolbar { display: grid; align-items: start; }
       ${ELEMENT_TAG} .os-op-form { padding: 0.5rem; }
       ${ELEMENT_TAG} .os-op-actions button { flex: 1 1 auto; }
       ${ELEMENT_TAG} .os-host-layout { grid-template-columns: 1fr; }
+      ${ELEMENT_TAG} .os-host-workspace-tabs { display: flex; }
+      ${ELEMENT_TAG} .os-host-workspace-tabs button { flex: 0 0 8.5rem; }
       ${ELEMENT_TAG} .os-security-summary { grid-template-columns: repeat(2, minmax(8rem, 1fr)); }
       ${ELEMENT_TAG} .os-security-actions { grid-template-columns: 1fr; }
       ${ELEMENT_TAG} .os-metric-summary { grid-template-columns: repeat(2, minmax(8rem, 1fr)); }
@@ -580,6 +629,7 @@ function createElementClass(ctx) {
       // reads as the number of hosts in the region.
       this._fleetTruncated = false;
       this._fleetLimit = 0;
+      this._manageSurface = false;
       this._disposed = false;
       this._timer = null;
       // Bumped on every disconnect and every user-initiated load. A response
@@ -666,6 +716,8 @@ function createElementClass(ctx) {
       // The same element instance can be detached and reattached; without
       // clearing this the view would stay permanently frozen after remount.
       this._disposed = false;
+      this._manageSurface = this.getAttribute('surface') === 'manage';
+      this.className = this._manageSurface ? 'os-host-manage-page' : '';
       this._controlCenterId = this._resolveControlCenterId();
       this.render();
       void this.refresh();
@@ -697,9 +749,10 @@ function createElementClass(ctx) {
     }
 
     _resolveControlCenterId() {
-      // Main Shell의 사용자 메뉴는 /cc/<region>/hosts 안정 별칭을 사용한다.
-      // 오래된 /p/linux-host-manager 북마크처럼 지역이 없는 경로에서는
-      // 권한이 있는 지역을 추측하지 않는다.
+      // /manage/linux-hosts에서는 Main Shell이 검증한 제어센터를
+      // control-center 속성으로 전달하고, /cc/<region>/hosts는 지역
+      // 딥링크 호환 별칭으로 유지한다. 오래된 /p/linux-host-manager
+      // 북마크처럼 두 문맥이 모두 없는 경로에서는 지역을 추측하지 않는다.
       const match = /^\/cc\/([a-z0-9-]+)(?:\/|$)/.exec(window.location.pathname);
       if (match) return match[1];
       const declared = this.getAttribute('control-center');
@@ -734,7 +787,7 @@ function createElementClass(ctx) {
         // nobody chose. On a deployment with more than one that is silently the
         // wrong answer, and there is a URL that says which region is meant.
         this._loading = false;
-        this._error = 'Open this view from a region: /cc/<region>/hosts';
+        this._error = '제어센터 문맥이 없습니다. /manage/linux-hosts 또는 /cc/<region>/hosts에서 여세요.';
         this._hosts = [];
         this._detail = null;
         this._metrics = null;
@@ -964,16 +1017,15 @@ function createElementClass(ctx) {
       if (this._disposed) return;
       this.replaceChildren();
 
-      const header = el('div', 'clr-row');
-      const headerCol = el('div', 'clr-col-12');
-      headerCol.appendChild(el('h2', null, 'Linux 호스트'));
-      headerCol.appendChild(el('p', 'os-host-empty',
-        `Host state, Beszel time-series metrics and governed operations for control center ${
-          this._controlCenterId
-        }. `
-        + 'Observation is read-only; every change is a reviewed request carried out by the RCC host agent.'
-        + (this._generatedAt ? ` Generated ${this._generatedAt}.` : '')));
-      header.appendChild(headerCol);
+      const header = el('div', 'os-host-page-header');
+      const title = el('h1', 'os-host-page-title');
+      title.appendChild(document.createTextNode('Linux 호스트'));
+      title.appendChild(el('span', 'os-host-page-tag',
+        `${text(this._controlCenterId, '제어센터 미선택').toUpperCase()} · Host authority · Beszel`));
+      header.appendChild(title);
+      header.appendChild(el('p', 'os-host-page-lead',
+        'RCC가 수신한 서명 호스트 상태와 Beszel 시계열을 확인하고, 허용된 변경만 승인형 작업으로 요청합니다. '
+        + '조회와 작업은 분리되며 실제 실행은 RCC 호스트 에이전트가 담당합니다.'));
       this.appendChild(header);
 
       if (this._featureMissing) {
@@ -997,39 +1049,87 @@ function createElementClass(ctx) {
       }
 
       if (this._loading) {
-        const loading = el('div', 'clr-row');
+        const loading = el('div', 'os-host-empty');
         loading.appendChild(el('span', 'spinner spinner-inline'));
-        loading.appendChild(el('span', null, ' Loading host inventory…'));
+        loading.appendChild(el('span', null, ' 호스트 인벤토리를 조회하고 있습니다.'));
         this.appendChild(loading);
         return;
       }
 
+      this.appendChild(this.renderStatusRail());
+      this.appendChild(this.renderToolbar());
       const layout = el('div', 'os-host-layout');
       layout.appendChild(this.renderFleet());
       layout.appendChild(this.renderDetail());
       this.appendChild(layout);
     }
 
+    renderStatusRail() {
+      const hosts = this._hosts;
+      const offline = hosts.filter((host) =>
+        host.reportState === 'offline' || host.reportState === 'never-reported').length;
+      const healthy = hosts.filter((host) =>
+        host.reportState === 'fresh' && Number(host.degradedCount || 0) === 0).length;
+      const attention = Math.max(0, hosts.length - healthy - offline);
+      const rail = el('section', 'os-host-status-rail');
+      rail.setAttribute('aria-label', 'Linux 호스트 상태 요약');
+      const cell = (label, value, detail, tone = '') => {
+        const item = el('div');
+        item.appendChild(el('span', null, label));
+        item.appendChild(el('strong', tone, value));
+        item.appendChild(el('small', null, detail));
+        rail.appendChild(item);
+      };
+      cell('Control center', text(this._controlCenterId, '—').toUpperCase(), '현재 관리 문맥');
+      cell('Observed hosts', this._fleetTruncated ? `${hosts.length}+` : hosts.length, '서명 권위 등록 대상');
+      cell('Healthy', healthy, 'Fresh · 수집 저하 없음', 'ok');
+      cell('Attention', attention, 'Stale · 수집 저하', attention ? 'warn' : '');
+      cell('Offline', offline, '미보고 포함', offline ? 'danger' : '');
+      return rail;
+    }
+
+    renderToolbar() {
+      const toolbar = el('div', 'os-host-toolbar');
+      const copy = el('div', 'os-host-toolbar-copy');
+      copy.appendChild(el('strong', null, '호스트 인벤토리'));
+      copy.appendChild(el('small', null, this._generatedAt
+        ? `마지막 확인 ${this._generatedAt} · 자동 갱신 60초`
+        : '호스트 권위 원천 · 자동 갱신 60초'));
+      toolbar.appendChild(copy);
+      const refresh = el('button', 'btn btn-sm btn-outline',
+        this._refreshing ? '조회 중…' : '새로고침');
+      refresh.type = 'button';
+      refresh.disabled = this._refreshing;
+      refresh.addEventListener('click', () => {
+        if (!this._refreshing) void this.refresh();
+      });
+      toolbar.appendChild(refresh);
+      return toolbar;
+    }
+
     renderFleet() {
-      const card = el('div', 'os-host-card');
+      const card = el('section', 'os-host-card os-host-fleet');
       const shown = this._hosts.length;
       // The heading is a count of what is on screen, and it must not be read as
       // a count of the region. When the list stopped at the API's page bound it
       // says "first N" and the notice below says the rest exist, because a bare
       // "Fleet (200)" is indistinguishable from a region that has exactly 200.
-      card.appendChild(el('h3', null, this._fleetTruncated ? `Fleet (first ${shown})` : `Fleet (${shown})`));
+      const heading = el('div', 'os-host-card-heading');
+      heading.appendChild(el('h2', null, '호스트'));
+      heading.appendChild(el('small', null,
+        this._fleetTruncated ? `앞의 ${shown}대 표시` : `${shown}대 관측`));
+      card.appendChild(heading);
       if (this._fleetTruncated) {
         const alert = el('div', 'alert alert-warning');
         const item = el('div', 'alert-item static');
         item.appendChild(el('span', 'alert-text',
-          `Only the first ${this._fleetLimit || shown} hosts are shown. This control center has more `
-          + 'enrolled than one page holds, so this list is cut off, not complete. A host you are '
-          + 'looking for may be enrolled and reporting without appearing here.'));
+          `한 페이지 상한인 ${this._fleetLimit || shown}대까지만 표시합니다. `
+          + '이 목록은 전체 인벤토리가 아니며, 표시되지 않은 등록 호스트가 있을 수 있습니다.'));
         alert.appendChild(item);
         card.appendChild(alert);
       }
       if (!shown) {
-        card.appendChild(el('p', 'os-host-empty', 'No hosts are enrolled in this control center.'));
+        card.appendChild(el('p', 'os-host-empty', '이 제어센터에 등록된 호스트가 없습니다.'));
         return card;
       }
       for (const host of this._hosts) {
@@ -1038,8 +1138,8 @@ function createElementClass(ctx) {
         row.setAttribute('tabindex', '0');
         row.setAttribute('aria-selected', String(host.hostId === this._selected));
         const left = el('div');
-        left.appendChild(el('div', null, text(host.displayName || host.hostId)));
-        left.appendChild(el('div', 'os-host-empty', text(host.hostname, host.hostId)));
+        left.appendChild(el('strong', null, text(host.displayName || host.hostId)));
+        left.appendChild(el('small', 'os-host-empty', text(host.hostname, host.hostId)));
         row.appendChild(left);
         const badge = REPORT_STATE_LABEL[host.reportState] || REPORT_STATE_LABEL.unknown;
         row.appendChild(el('span', `label ${badge.cls}`, badge.text));
@@ -1054,13 +1154,16 @@ function createElementClass(ctx) {
     }
 
     renderDetail() {
-      const card = el('div', 'os-host-card');
+      const card = el('section', 'os-host-card os-host-detail');
       if (!this._detail) {
-        card.appendChild(el('p', 'os-host-empty', 'Select a host to inspect its reported state.'));
+        card.appendChild(el('p', 'os-host-empty', '상태를 확인할 호스트를 선택하세요.'));
         return card;
       }
       const host = this._detail;
-      card.appendChild(el('h3', null, text(host.displayName || host.hostId)));
+      const heading = el('div', 'os-host-card-heading');
+      heading.appendChild(el('h2', null, text(host.displayName || host.hostId)));
+      heading.appendChild(el('small', null, text(host.hostname, host.hostId)));
+      card.appendChild(heading);
 
       const badge = REPORT_STATE_LABEL[host.reportState] || REPORT_STATE_LABEL.unknown;
       const status = el('p');
@@ -1079,27 +1182,51 @@ function createElementClass(ctx) {
       // strip of unrelated buttons. Domains are stable; the smaller tablist
       // beneath a domain contains only the workflows that belong together.
       const activeGroup = groupForSection(this._section);
-      const domains = el('nav', 'os-host-domains');
-      domains.setAttribute('aria-label', '호스트 기능 영역');
-      for (const group of SECTION_GROUPS) {
+      const domains = el('div', 'os-host-workspace-tabs');
+      domains.setAttribute('role', 'tablist');
+      domains.setAttribute('aria-label', '호스트 운영 도메인');
+      SECTION_GROUPS.forEach((group, groupIndex) => {
         const current = group.id === activeGroup.id;
-        const button = el('button', null, group.label);
+        const button = el('button', current ? 'active' : '');
         button.type = 'button';
-        if (current) button.setAttribute('aria-current', 'page');
+        button.setAttribute('role', 'tab');
+        button.setAttribute('aria-selected', String(current));
+        button.setAttribute('tabindex', current ? '0' : '-1');
+        button.setAttribute('data-domain-id', group.id);
+        button.setAttribute('id', `os-host-domain-${group.id}`);
+        button.appendChild(el('span', null, String(groupIndex + 1).padStart(2, '0')));
+        button.appendChild(el('strong', null, group.label));
+        button.appendChild(el('small', null, group.description));
         button.addEventListener('click', () => {
           this._section = group.sections[0].id;
           this.render();
         });
+        button.addEventListener('keydown', (event) => {
+          const index = SECTION_GROUPS.findIndex((entry) => entry.id === activeGroup.id);
+          let next = null;
+          if (event.key === 'ArrowRight') {
+            next = SECTION_GROUPS[(index + 1) % SECTION_GROUPS.length];
+          } else if (event.key === 'ArrowLeft') {
+            next = SECTION_GROUPS[
+              (index - 1 + SECTION_GROUPS.length) % SECTION_GROUPS.length
+            ];
+          } else if (event.key === 'Home') next = SECTION_GROUPS[0];
+          else if (event.key === 'End') next = SECTION_GROUPS[SECTION_GROUPS.length - 1];
+          if (!next) return;
+          event.preventDefault?.();
+          this._section = next.sections[0].id;
+          this.render();
+        });
         domains.appendChild(button);
-      }
+      });
       card.appendChild(domains);
 
-      const nav = el('div', 'os-host-sections');
+      const nav = el('div', 'os-host-section-tabs');
       nav.setAttribute('role', 'tablist');
       nav.setAttribute('aria-label', `${activeGroup.label} 기능`);
       for (const section of activeGroup.sections) {
         const current = section.id === this._section;
-        const button = el('button', `btn btn-sm ${current ? 'btn-primary' : 'btn-outline'}`, section.label);
+        const button = el('button', current ? 'active' : '', section.label);
         button.type = 'button';
         button.setAttribute('role', 'tab');
         button.setAttribute('aria-selected', String(current));

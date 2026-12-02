@@ -517,10 +517,10 @@ test('a fleet cut off at the page bound says so instead of counting up to it', a
   const rendered = await renderFleetList({
     items: fleetOf(200), truncated: true, limit: 200, generatedAt: '2026-08-01T12:00:00.000Z',
   });
-  assert.match(rendered, /Fleet \(first 200\)/, 'the heading must not read as a count of the region');
-  assert.doesNotMatch(rendered, /Fleet \(200\)/, 'the bare count is the claim being corrected');
-  assert.match(rendered, /Only the first 200 hosts are shown/);
-  assert.match(rendered, /cut off, not complete/);
+  assert.match(rendered, /호스트앞의 200대 표시/, 'the heading must not read as a count of the region');
+  assert.doesNotMatch(rendered, /호스트200대 관측/, 'the bare count is the claim being corrected');
+  assert.match(rendered, /한 페이지 상한인 200대까지만 표시합니다/);
+  assert.match(rendered, /전체 인벤토리가 아니며/);
 });
 
 test('a fleet that exactly fills the page is shown as complete', async () => {
@@ -530,18 +530,18 @@ test('a fleet that exactly fills the page is shown as complete', async () => {
   const rendered = await renderFleetList({
     items: fleetOf(200), truncated: false, limit: 200, generatedAt: '2026-08-01T12:00:00.000Z',
   });
-  assert.match(rendered, /Fleet \(200\)/);
-  assert.doesNotMatch(rendered, /Only the first/);
-  assert.doesNotMatch(rendered, /cut off/);
+  assert.match(rendered, /호스트200대 관측/);
+  assert.doesNotMatch(rendered, /앞의 200대 표시/);
+  assert.doesNotMatch(rendered, /전체 인벤토리가 아니며/);
 });
 
 test('an empty fleet still says it is empty rather than cut off', async () => {
   const rendered = await renderFleetList({
     items: [], truncated: false, limit: 200, generatedAt: '2026-08-01T12:00:00.000Z',
   });
-  assert.match(rendered, /Fleet \(0\)/);
-  assert.match(rendered, /No hosts are enrolled in this control center/);
-  assert.doesNotMatch(rendered, /Only the first/);
+  assert.match(rendered, /호스트0대 관측/);
+  assert.match(rendered, /이 제어센터에 등록된 호스트가 없습니다/);
+  assert.doesNotMatch(rendered, /앞의 0대 표시/);
 });
 
 test('a list response that omits the truncation fields is treated as complete', async () => {
@@ -550,8 +550,8 @@ test('a list response that omits the truncation fields is treated as complete', 
   const rendered = await renderFleetList({
     items: fleetOf(3), generatedAt: '2026-08-01T12:00:00.000Z',
   });
-  assert.match(rendered, /Fleet \(3\)/);
-  assert.doesNotMatch(rendered, /Only the first/);
+  assert.match(rendered, /호스트3대 관측/);
+  assert.doesNotMatch(rendered, /앞의 3대 표시/);
 });
 
 test('the collectors that failed are named on the screen, through the real projection', async () => {
@@ -990,18 +990,42 @@ test('domain navigation keeps one small, navigable tab strip current', async () 
     node.connectedCallback();
     await node.refresh();
     await node.select('node-a');
-    const domains = buttons(node).filter((button) =>
-      ['요약', '관측', '보안', '유지보수', '구성', '이력'].includes(button.textContent));
+    const domains = buttons(node).filter((button) => button.getAttribute('data-domain-id'));
     assert.equal(domains.length, 6, 'the host workflows must be grouped into six stable domains');
-    assert.equal(domains.filter((button) => button.getAttribute('aria-current') === 'page').length, 1);
+    assert.equal(domains.filter((button) => button.getAttribute('aria-selected') === 'true').length, 1);
+    assert.deepEqual(
+      domains.map((button) => button.getAttribute('data-domain-id')),
+      ['summary', 'observe', 'security', 'maintenance', 'configuration', 'activity'],
+    );
 
     node._section = 'metrics';
     node.render();
-    const tabs = buttons(node).filter((button) => button.attributes.role === 'tab');
+    const tabs = buttons(node).filter(
+      (button) => button.attributes.role === 'tab' && !button.getAttribute('data-domain-id'),
+    );
     assert.equal(tabs.length, 3, 'the observation domain contains only its three related workflows');
     const selected = tabs.filter((tab) => tab.getAttribute('aria-selected') === 'true');
     assert.equal(selected.length, 1, 'exactly one tab is current');
     assert.equal(selected[0].textContent, '메트릭');
+  } finally {
+    dom.restore();
+  }
+});
+
+test('management surface uses the shared page hierarchy and live status rail', async () => {
+  const { dom, node } = await mount();
+  try {
+    node.setAttribute('surface', 'manage');
+    node.setAttribute('control-center', 'cc2');
+    node.connectedCallback();
+    await node.refresh();
+
+    assert.equal(node.className, 'os-host-manage-page');
+    assert.match(node.textContent, /Linux 호스트CC2 · Host authority · Beszel/);
+    assert.match(node.textContent, /Control centerCC2현재 관리 문맥/);
+    assert.match(node.textContent, /Observed hosts1서명 권위 등록 대상/);
+    assert.match(node.textContent, /호스트 인벤토리/);
+    assert.ok(findButton(node, '새로고침'), 'the management toolbar must expose refresh');
   } finally {
     dom.restore();
   }
@@ -3227,6 +3251,6 @@ test('the region is taken from the URL and never guessed', () => {
   const resolver = entrySource.slice(entrySource.indexOf('_resolveControlCenterId'));
   assert.match(resolver, /\^\\\/cc\\\//,
     'the path match must be anchored so a /cc/ segment elsewhere cannot be read as the region');
-  assert.match(entrySource, /Open this view from a region/,
+  assert.match(entrySource, /제어센터 문맥이 없습니다/,
     'an unknown region must be stated, not substituted');
 });

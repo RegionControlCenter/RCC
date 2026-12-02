@@ -11,6 +11,7 @@ import Activity16 from '@carbon/icons/es/activity/16';
 import Application16 from '@carbon/icons/es/application/16';
 import Dashboard16 from '@carbon/icons/es/dashboard/16';
 import HybridNetworking16 from '@carbon/icons/es/hybrid-networking/16';
+import BareMetalServer16 from '@carbon/icons/es/bare-metal-server/16';
 import { ManageCapabilityService, ManageFeature } from '../core/manage-capability.service';
 
 interface AdminItem {
@@ -231,6 +232,12 @@ export class AdminLayout {
         { label: 'Gitea', route: '/manage/bbss/gitea' },
         { label: 'Beszel', route: '/manage/bbss/beszel' },
       ],
+    },
+    {
+      id: 'infrastructure-operations',
+      label: '인프라 운영',
+      icon: BareMetalServer16,
+      items: [{ label: 'Linux 호스트', route: '/manage/linux-hosts' }],
     },
     {
       id: 'developer-tools',

@@ -305,7 +305,7 @@ interface AdminOverviewStatus {
               <h2 id="node-status-title">주의가 필요한 노드</h2>
               <p>오프라인·수집 저하·systemd 실패·자원 임계치의 실제 근거</p>
             </div>
-            <a class="btn btn-sm btn-link" routerLink="/cc/cc2/hosts">Linux 호스트 열기</a>
+            <a class="btn btn-sm btn-link" routerLink="/manage/linux-hosts">Linux 호스트 열기</a>
           </div>
           @if (attentionNodes().length) {
             <div class="table-wrap">

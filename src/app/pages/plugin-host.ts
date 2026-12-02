@@ -13,6 +13,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
 import { ClarityModule } from '@clr/angular';
 import { combineLatest, map } from 'rxjs';
+import { ControlCenterContextService } from '../core/control-center-context.service';
 import { ExtensionHostService } from '../core/extension-host.service';
 
 /**
@@ -30,6 +31,9 @@ import { ExtensionHostService } from '../core/extension-host.service';
   selector: 'os-plugin-host',
   imports: [ClarityModule],
   changeDetection: ChangeDetectionStrategy.Eager,
+  host: {
+    '[class.manage-surface]': 'manageSurface()',
+  },
   template: `
     @if (page(); as p) {
       @if (runtimeError()) {
@@ -78,6 +82,11 @@ import { ExtensionHostService } from '../core/extension-host.service';
         width: calc(100% + 3rem);
         min-height: calc(100% + 3rem);
       }
+      :host(.manage-surface) {
+        width: 100%;
+        min-height: 0;
+        margin: 0;
+      }
       .alert-actions { margin-top: 0.4rem; }
     `,
   ],
@@ -86,6 +95,7 @@ export class PluginHost {
   private ext = inject(ExtensionHostService);
   private route = inject(ActivatedRoute);
   private destroyRef = inject(DestroyRef);
+  private controlCenter = inject(ControlCenterContextService);
 
   // 클린 라우트(`/user`)는 data.pluginId로 슬러그를 넘기고, 폴백 `/p/:id`는 라우트 파라미터로 받는다.
   readonly id = toSignal(
@@ -93,6 +103,14 @@ export class PluginHost {
       map(([data, m]) => (data['pluginId'] as string | undefined) ?? m.get('id') ?? ''),
     ),
     { initialValue: '' },
+  );
+  readonly manageSurface = toSignal(
+    this.route.data.pipe(map((data) => data['manageSurface'] === true)),
+    { initialValue: false },
+  );
+  readonly controlCenterContext = toSignal(
+    this.route.data.pipe(map((data) => data['controlCenterContext'] === true)),
+    { initialValue: false },
   );
   readonly page = computed(() => this.ext.pages().find((p) => p.id === this.id()) ?? null);
   readonly failure = computed(() => this.ext.failures().find((f) => f.id === this.id()) ?? null);
@@ -125,11 +143,14 @@ export class PluginHost {
       const h = this.host();
       const p = this.page();
       this.id(); // 라우트 변경 시 에러 상태 초기화 트리거
+      this.manageSurface();
+      this.controlCenterContext();
+      this.controlCenter.id();
       this.runtimeError.set('');
       if (h && p) {
         this.assertApiBase(p.id);
         try {
-          h.nativeElement.replaceChildren(document.createElement(p.elementTag));
+          h.nativeElement.replaceChildren(this.createPageElement(p.elementTag));
         } catch (err) {
           // mount 동기 오류 격리 — 셸은 무사, 이 pane만 복구 배너.
           this.runtimeError.set(String((err as Error)?.message || err));
@@ -148,6 +169,15 @@ export class PluginHost {
     if (base) (window as unknown as Record<string, string>)['__OSP_NG_API_BASE__'] = base;
   }
 
+  private createPageElement(elementTag: string): HTMLElement {
+    const element = document.createElement(elementTag);
+    if (this.manageSurface()) element.setAttribute('surface', 'manage');
+    if (this.controlCenterContext()) {
+      element.setAttribute('control-center', this.controlCenter.id());
+    }
+    return element;
+  }
+
   reload(): void {
     this.runtimeError.set('');
     const h = this.host();
@@ -155,7 +185,7 @@ export class PluginHost {
     if (h && p) {
       this.assertApiBase(p.id);
       try {
-        h.nativeElement.replaceChildren(document.createElement(p.elementTag));
+        h.nativeElement.replaceChildren(this.createPageElement(p.elementTag));
       } catch (err) {
         this.runtimeError.set(String((err as Error)?.message || err));
       }

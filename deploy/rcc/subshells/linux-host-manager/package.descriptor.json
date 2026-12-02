@@ -59,7 +59,7 @@
   },
   "manifest": {
     "path": "/plugins/ui-shell.manifest.json",
-    "sha256": "3ec022580e96785a58490fbad3e164b922df39629b1aaaf20623b02dc74eae72",
+    "sha256": "1590172d7fe1d52fbf591df580086e85538bd5a003dfd04d6f775838b61a1143",
     "signaturePath": "/plugins/ui-shell.manifest.json.sig"
   },
   "trust": {
@@ -72,7 +72,7 @@
     "navigation": {
       "enabled": false,
       "mode": "none",
-      "reason": "the Main Shell owns the RCC control-center navigation band"
+      "reason": "the Console management hierarchy owns the Linux host navigation entry"
     },
     "api": {
       "enabled": true,

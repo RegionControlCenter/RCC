@@ -26,7 +26,7 @@ import { ClarityModule } from '@clr/angular';
               <p>CC2 Kubernetes와 Linux 호스트 상태를 한 지역 문맥에서 조회합니다.</p>
               <div class="card-actions">
                 <a class="btn btn-sm btn-primary" routerLink="/cc/cc2/kubernetes">Kubernetes</a>
-                <a class="btn btn-sm btn-outline" routerLink="/cc/cc2/hosts">Linux 호스트</a>
+                <a class="btn btn-sm btn-outline" routerLink="/manage/linux-hosts">Linux 호스트</a>
               </div>
             </div>
           </article>

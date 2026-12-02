@@ -101,6 +101,15 @@ export const routes: Routes = [
         data: { bbssService: 'beszel' },
       },
       {
+        path: 'linux-hosts',
+        component: PluginHost,
+        data: {
+          pluginId: 'linux-host-manager',
+          manageSurface: true,
+          controlCenterContext: true,
+        },
+      },
+      {
         path: 'catalog',
         loadComponent: () => import('./pages/catalog').then((module) => module.Catalog),
       },

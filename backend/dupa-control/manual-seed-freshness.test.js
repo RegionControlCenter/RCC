@@ -79,7 +79,13 @@ test('the RCC Linux host document is published through the seed', () => {
   assert.equal(doc.sourcePath, 'OpenSphere-console/docs/manual/OS-LEVEL-LINUX-HOST-CONTROL.md');
   assert.ok(doc.perspective.includes('os-level'));
   // Content the operator must be able to reach through /manual.
-  for (const claim of ['rcc-node-agent', 'RCC_AGENT_KEYS_FILE', 'linux-host-manager', '/cc/:ccId/hosts']) {
+  for (const claim of [
+    'rcc-node-agent',
+    'RCC_AGENT_KEYS_FILE',
+    'linux-host-manager',
+    '/manage/linux-hosts',
+    '/cc/:ccId/hosts',
+  ]) {
     assert.ok(doc.content.includes(claim), `the published manual must document ${claim}`);
   }
 });

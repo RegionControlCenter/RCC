@@ -50,19 +50,23 @@ export function navigationTitleForPlugin(id: string, title: string): string {
   return title;
 }
 
+/** Pages whose navigation is curated by the authenticated `/manage` hierarchy. */
+export function isManageOwnedPlugin(id: string): boolean {
+  return id === 'linux-host-manager';
+}
+
 /**
  * 플러그인 사용자 진입 경로 계약.
  *
- * 대부분의 확장은 `/p/<id>` 동적 호스트로 진입한다. 지역 자원을 다루는
- * linux-host-manager는 제어센터 문맥이 없으면 올바른 데이터를 선택할 수 없으므로,
- * Main Shell이 소유하는 안정 별칭 `/cc/<ccId>/hosts`로만 메뉴를 만든다.
+ * 대부분의 확장은 `/p/<id>` 동적 호스트로 진입한다. Linux 호스트 관리는
+ * Console 관리 hierarchy가 소유하므로 `/manage/linux-hosts`로 진입한다.
+ * 선택한 제어센터는 ControlCenterContextService가 보존하고 PluginHost가
+ * 검증된 `control-center` 속성으로 subShell에 전달한다. 기존
+ * `/cc/<ccId>/hosts`는 지역 딥링크 호환 경로로 계속 유지한다.
  */
-export function routeForPlugin(id: string, controlCenterId = DEFAULT_CONTROL_CENTER_ID): string {
+export function routeForPlugin(id: string, _controlCenterId = DEFAULT_CONTROL_CENTER_ID): string {
   if (id === 'linux-host-manager') {
-    const ccId = CONTROL_CENTER_ID_RE.test(controlCenterId)
-      ? controlCenterId
-      : DEFAULT_CONTROL_CENTER_ID;
-    return `/cc/${ccId}/hosts`;
+    return '/manage/linux-hosts';
   }
   return `/p/${id}`;
 }

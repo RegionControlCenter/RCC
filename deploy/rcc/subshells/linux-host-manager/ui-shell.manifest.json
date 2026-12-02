@@ -12,7 +12,7 @@
   "designSystem": "clarity",
   "renderMode": "esm",
   "entry": "entry.js",
-  "entrySha256": "b326df8054ef90c631dfe8aeaef0abb3edcabd150f3aff67e776828c97468732",
+  "entrySha256": "af6ec9e00ada1220417efa84f120bcd50be5b0b92a15a1582036564ef1ca7d88",
   "permissions": [
     "page:register",
     "api:proxy"
@@ -25,7 +25,7 @@
     "navigation": {
       "enabled": false,
       "mode": "none",
-      "reason": "the Main Shell owns the RCC control-center navigation band"
+      "reason": "the Console management hierarchy owns the Linux host navigation entry"
     },
     "api": {
       "enabled": true,

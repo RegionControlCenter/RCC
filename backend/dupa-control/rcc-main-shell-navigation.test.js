@@ -17,7 +17,7 @@ async function navigationContract() {
   return import(`${url}?navigation-contract=${Date.now()}`);
 }
 
-test('Linux Host Manager menu keeps the selected control-center context', async () => {
+test('Linux Host Manager enters the management hierarchy and keeps the regional alias', async () => {
   const { controlCenterIdFromUrl, navigationForPlugin, routeForPlugin } =
     await navigationContract();
 
@@ -26,8 +26,8 @@ test('Linux Host Manager menu keeps the selected control-center context', async 
   assert.equal(controlCenterIdFromUrl('/p/linux-host-manager'), null);
   assert.equal(controlCenterIdFromUrl('/cc/CC2/hosts'), null);
 
-  assert.equal(routeForPlugin('linux-host-manager', 'region-7'), '/cc/region-7/hosts');
-  assert.equal(routeForPlugin('linux-host-manager', '../unsafe'), '/cc/cc2/hosts');
+  assert.equal(routeForPlugin('linux-host-manager', 'region-7'), '/manage/linux-hosts');
+  assert.equal(routeForPlugin('linux-host-manager', '../unsafe'), '/manage/linux-hosts');
   assert.equal(routeForPlugin('ordinary-plugin', 'region-7'), '/p/ordinary-plugin');
 
   assert.deepEqual(
@@ -37,7 +37,7 @@ test('Linux Host Manager menu keeps the selected control-center context', async 
     ),
     {
       pluginId: 'linux-host-manager',
-      path: '/cc/region-7/hosts',
+      path: '/manage/linux-hosts',
       label: 'Linux 호스트',
       band: '운영',
     },
@@ -50,20 +50,31 @@ test('Main Shell, search, home, and Extension status use one regional navigation
   const landing = read('src/app/pages/landing.ts');
   const overview = read('src/app/pages/rcc-overview.ts');
   const extensions = read('src/app/pages/admin-plugins.ts');
+  const admin = read('src/app/pages/admin-layout.ts');
+  const pluginHost = read('src/app/pages/plugin-host.ts');
   const routes = read('src/app/app.routes.ts');
   const entry = read('deploy/rcc/subshells/linux-host-manager/entry.js');
 
   assert.match(shell, /navigationForPlugin\(p, controlCenterId\)/);
+  assert.match(shell, /if \(isManageOwnedPlugin\(p\.id\)\) continue/);
   assert.match(shell, /`\/cc\/\$\{controlCenterId\}\/kubernetes`/);
   assert.match(shell, /private controlCenter = inject\(ControlCenterContextService\)/);
   assert.doesNotMatch(shell, /os-plugin-badge/);
 
   assert.match(search, /navigationForPlugin\(p, this\.controlCenter\.id\(\)\)/);
   assert.match(landing, /navigationForPlugin\(p, this\.controlCenter\.id\(\)\)/);
-  assert.match(overview, /routerLink="\/cc\/cc2\/hosts"/);
+  assert.match(overview, /routerLink="\/manage\/linux-hosts"/);
   assert.match(extensions, /this\.controlCenter\.pluginRoute\(r\.name\)/);
 
   assert.match(routes, /data: \{ pluginId: 'linux-host-manager' \}/);
+  assert.match(
+    routes,
+    /path: 'linux-hosts'[\s\S]*?pluginId: 'linux-host-manager'[\s\S]*?manageSurface: true[\s\S]*?controlCenterContext: true/,
+  );
+  assert.match(admin, /label: '인프라 운영'/);
+  assert.match(admin, /label: 'Linux 호스트', route: '\/manage\/linux-hosts'/);
+  assert.match(pluginHost, /element\.setAttribute\('surface', 'manage'\)/);
+  assert.match(pluginHost, /element\.setAttribute\('control-center', this\.controlCenter\.id\(\)\)/);
   assert.match(entry, /title: 'Linux 호스트'/);
   assert.match(entry, /navBand: '운영'/);
 });
@@ -77,7 +88,7 @@ test('operator-facing navigation labels use one language and hide implementation
   for (const label of ["'운영'", "'구축'", "'전달'", "'지능'"]) {
     assert.ok(shell.includes(label), `${label} canonical band is required`);
   }
-  for (const label of ['개발 도구', '콘솔 및 접근', '플랫폼 제어', '운영 및 증거']) {
+  for (const label of ['인프라 운영', '개발 도구', '콘솔 및 접근', '플랫폼 제어', '운영 및 증거']) {
     assert.ok(admin.includes(label), `${label} admin group is required`);
   }
   assert.match(kubernetes, />\s*개요\s*</);
@@ -107,6 +118,7 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   assert.match(admin, /queryParams: 'ignored'/);
   assert.match(admin, /fragment: 'ignored'/);
   assert.match(admin, /expandGroupForUrl\(event\.urlAfterRedirects\)/);
+  assert.match(admin, /route: '\/manage\/linux-hosts'/);
   assert.doesNotMatch(admin, /cm-tree-(?:group|label|item)/);
 
   assert.match(
@@ -125,6 +137,10 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
       new RegExp(`path: 'bbss/${id}'[\\s\\S]*?data: \\{ bbssService: '${id}' \\}`),
     );
   }
+  assert.match(
+    routes,
+    /path: 'linux-hosts'[\s\S]*?component: PluginHost[\s\S]*?manageSurface: true/,
+  );
   assert.equal(
     (routes.match(/loadComponent: \(\) => import\('\.\/pages\/admin-bbss-service'\)/g) || [])
       .length,
@@ -187,6 +203,7 @@ test('manage navigation uses the native Clarity hierarchy contract', () => {
   const groupIds = [...admin.matchAll(/\bid: '([^']+)'/g)].map((match) => match[1]);
   assert.deepEqual(groupIds, [
     'bbss',
+    'infrastructure-operations',
     'developer-tools',
     'console-access',
     'platform-control',

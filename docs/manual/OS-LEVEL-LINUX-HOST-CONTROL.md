@@ -26,7 +26,7 @@ Stage 1은 **읽기 전용 보고**입니다. Stage 2는 **선언된 세 가지 
 - **호스트는 인바운드 포트를 열지 않습니다.** 에이전트가 RCC로 나가는 연결만 만듭니다. 방화벽에 노드용 인바운드 규칙을 추가하지 않습니다.
 - **OKD, MCO, Cockpit, Rancher, Fleet, Elemental, Salt, Perses, Thanos를 설치하거나 내장하지 않습니다.** RCC 안에 두 번째 제어면·데이터베이스·메트릭 서버를 만들지 않고, HIS가 운영하는 Beszel의 호스트 시계열을 읽기 전용으로 소비합니다.
 - **권한과 감사의 정본은 기존 Supabase입니다.** 선언적 변경 권위는 기존 Gitea 체계를 그대로 따릅니다.
-- **기능 UI는 등록된 실행 표면에만 존재합니다.** `/cc/:ccId/hosts`는 얇은 별칭이며 화면은 subShell이 그립니다.
+- **기능 UI는 등록된 실행 표면에만 존재합니다.** 정식 관리 경로는 `/manage/linux-hosts`이고, `/cc/:ccId/hosts`는 지역 딥링크를 보존하는 얇은 호환 별칭입니다. 두 경로 모두 같은 subShell이 화면을 그립니다.
 - `backend/os-cli`는 Console 관리 CLI로 남으며 호스트 제어와 분리됩니다.
 
 ## 2. 에이전트
@@ -147,7 +147,8 @@ GET /api/plugins/linux-host-manager/control-centers/{ccId}/hosts/{hostId}/metric
 
 화면은 `linux-host-manager` subShell이 전적으로 소유합니다.
 
-- 사용자 메뉴와 검색의 진입 경로: `/cc/:ccId/hosts`. 지역 문맥이 없는 `/p/linux-host-manager`는 오래된 호환 경로이며 호스트를 임의 선택하지 않습니다.
+- 사용자 메뉴와 검색의 정식 진입 경로: `/manage/linux-hosts`. Console 관리 hierarchy의 `인프라 운영 → Linux 호스트`에서 진입하며, Main Shell이 보존한 검증된 제어센터 문맥을 subShell에 전달합니다.
+- `/cc/:ccId/hosts`는 지역을 명시한 기존 딥링크 호환 경로입니다. 지역 문맥이 없는 `/p/linux-host-manager`는 오래된 호환 경로이며 호스트를 임의 선택하지 않습니다.
 - 별칭은 얇은 위임입니다. subShell이 Registry에 없거나 DUPA 검증에 실패하면 "등록되지 않음"으로 표시됩니다. **URL이 존재한다는 사실이 기능이 설치되었다는 뜻이 아닙니다.**
 - 목록에는 신선도, 저하/오프라인 상태, 실패한 유닛 수가 표시됩니다.
 - 화면은 60초마다 스스로 갱신합니다. 신선도는 수집 시각을 기준으로 계산되므로, 갱신하지 않으면 정지된 화면이 시간이 지나면서 잘못된 답으로 변합니다. 배경 갱신은 화면을 비우지 않으며, 화면에서 벗어나면 타이머가 정리됩니다.
@@ -356,7 +357,7 @@ descriptor의 `trust.keyId`는 **라벨일 뿐**입니다. 어떤 P-256 키든 �
 | 서명 검증·재생 방지·바인딩 검사 | 구현 |
 | Supabase 호스트 권위와 스냅샷 저장 | 구현 |
 | 운영자 목록·상세 조회 | 구현 |
-| subShell 화면과 `/cc/:ccId/hosts` 별칭 | 구현 |
+| subShell 화면, `/manage/linux-hosts` 정식 관리 경로와 `/cc/:ccId/hosts` 별칭 | 구현 |
 | 패키지 인벤토리·커널 상태 보고 | 구현 (Stage 3) |
 | 패키지 인덱스 갱신(`package.refresh`) | 구현 (Stage 3) |
 | 허용 목록 기반 패키지 업데이트(`package.update`) | 구현 (Stage 3) |
@@ -1621,7 +1622,7 @@ Cockpit이 이 일을 한 화면에서 하는 이유가 정확히 이것입니�
 
 메뉴 경로는 다음과 같습니다.
 
-`운영 → Linux 호스트 → 호스트 선택 → 보안 → SSH 보호`
+`콘솔 관리 → 인프라 운영 → Linux 호스트 → 호스트 선택 → 보안 → SSH 보호`
 
 동등한 기능 버튼 11개를 한 줄에 늘어놓던 구조는 요약·관측·보안·유지보수·구성·이력의 여섯 도메인으로 재구성했습니다. SSH 보호 화면은 5.2의 준비 점검·활성화·상태·정책·최근 사건·차단 목록·보호 주소·차단/해제·작업 이력을 한 구획에 표시합니다.
 

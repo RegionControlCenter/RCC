@@ -253,7 +253,7 @@ const PRODUCT = {
     title: 'BBSS · Beszel',
     tag: 'Host Time-series backbone',
     description: '호스트 상태와 CPU·메모리·디스크·네트워크 시계열의 수집 신선도입니다.',
-    ownerRoute: '/cc/cc2/hosts',
+    ownerRoute: '/manage/linux-hosts',
     ownerLabel: 'Linux Host Metrics 화면',
     logo: 'https://cdn.statically.io/gh/openplatform-labs/images@main/logos/beszel-light.svg',
     logoAlt: 'Beszel',

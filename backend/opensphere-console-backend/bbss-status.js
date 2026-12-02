@@ -356,7 +356,7 @@ function projectBeszel(result, runtime) {
     state,
     observedAt: owner?.observedAt || runtime?.observedAt || null,
     version: runtime?.components?.find((component) => component.version)?.version || null,
-    route: '/cc/cc2/hosts',
+    route: '/manage/linux-hosts',
     checks: systems.map((system) => ({
       id: safeText(system?.binding, 128),
       name: safeText(system?.name, 128),

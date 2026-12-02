@@ -20,7 +20,11 @@ import { AuthService } from '../core/auth.service';
 import { ControlCenterContextService } from '../core/control-center-context.service';
 import { ExtensionHostService, NavNode } from '../core/extension-host.service';
 import { PerspectiveService } from '../core/perspective.service';
-import { canonicalNavBand, navigationForPlugin } from '../core/perspectives';
+import {
+  canonicalNavBand,
+  isManageOwnedPlugin,
+  navigationForPlugin,
+} from '../core/perspectives';
 import { OsNavNode } from './os-nav-node';
 import { OsSearch } from './os-search';
 import { OsNotifications } from './os-notifications';
@@ -416,6 +420,10 @@ export class OsShell {
       ['운영', [{ path: `/cc/${controlCenterId}/kubernetes`, label: 'Kubernetes' }]],
     ]);
     for (const p of this.ext.pages()) {
+      // Management-owned subShells keep their runtime page registration but
+      // appear only in AdminLayout's curated hierarchy, never as a duplicate
+      // top-level operations item.
+      if (isManageOwnedPlugin(p.id)) continue;
       const target = navigationForPlugin(p, controlCenterId);
       if (trees[p.id]) {
         if (!byBand.has(target.band)) byBand.set(target.band, []); // 트리만 기여하는 밴드도 등장
