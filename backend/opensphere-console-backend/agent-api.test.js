@@ -367,6 +367,7 @@ test('chat goes to the caller own gateway with trusted-proxy identity and is sto
   assert.equal(init.headers['x-openclaw-scopes'], 'operator.write');
   assert.equal(init.headers.authorization, undefined, 'no shared gateway token on the user path');
   const sent = JSON.parse(init.body);
+  assert.equal(sent.instructions, require('./agent-openclaw').RESPONSE_CHAT_INSTRUCTIONS, 'every chat turn sends the composed language and control instructions');
   assert.match(sent.instructions, /사용자가 쓴 언어로 답하고, 기본값과 판단이 어려운 경우는 한국어/, 'language rule rides on every turn');
   assert.equal(sent.model, 'openclaw/default');
   assert.equal(gatewayCalls.at(-1).init.headers['x-openclaw-agent-id'], 'default');

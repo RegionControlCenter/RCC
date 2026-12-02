@@ -45,6 +45,7 @@ const {
   SYSTEM_SUBJECT,
   runtimeName,
   RESPONSE_LANGUAGE_INSTRUCTIONS,
+  RESPONSE_CHAT_INSTRUCTIONS,
 } = require('./agent-openclaw');
 const { createVerifier } = require('./agent-internal-signature');
 const { createConsoleProxy, parseConsolePath } = require('./agent-console');
@@ -697,7 +698,7 @@ function createAgentApi({
           'x-openclaw-scopes': 'operator.write',
           'x-openclaw-session-key': `agent:default:polyon:${session.id}`,
         },
-        body: JSON.stringify({ user: `polyon:${actor.sub}:${session.id}`, model: 'openclaw/default', stream: true, instructions: RESPONSE_LANGUAGE_INSTRUCTIONS, input }),
+        body: JSON.stringify({ user: `polyon:${actor.sub}:${session.id}`, model: 'openclaw/default', stream: true, instructions: RESPONSE_CHAT_INSTRUCTIONS, input }),
       });
       if (!upstream.ok || !upstream.body) {
         if (!upstream.ok && !session.native_started) await restRequest('agent_session', { method: 'PATCH', query: `id=eq.${session.id}&user_id=eq.${encodeURIComponent(actor.sub)}`, body: { native_started: false }, prefer: 'return=minimal' });

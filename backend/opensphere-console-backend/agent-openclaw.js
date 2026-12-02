@@ -53,7 +53,7 @@ const ANNOTATION_CONFIG_DIGEST = 'rcc.polyon.io/config-digest';
  * gateway, messaging, nodes, sub-agents and memory — is denied.
  */
 const AGENT_TOOL_CATALOG = Object.freeze([
-  { id: 'agent_status', kind: 'read', title: '자기 버전·기능', description: 'Read own R2D2 build, observed OpenClaw engine version, configured model and effective approved-change capabilities. No runtime/user selectors or credentials.' },
+  { id: 'agent_status', kind: 'read', title: '자기 버전·기능', description: 'Read own R2D2 build, observed OpenClaw engine version, configured model and effective approval-based control capabilities. Summarise supported user actions, approval and result verification; a capability question is not a change request. No runtime/user selectors or credentials.' },
   { id: 'ingress_delete_plan', kind: 'read', title: 'Ingress 삭제 검토', description: 'Review route impact and bind UID, generation and resource digest before a governed Ingress deletion. Protects RCC management and controller/Git-owned resources; no immediate mutation.' },
   { id: 'route_catalog', kind: 'read', title: '업무 경로 목록', description: 'Discover server-owned routing workflows.' },
   { id: 'route_evaluate', kind: 'read', title: '업무 경로 판단', description: 'Judge with server-owned criteria and bounded evidence.' },
@@ -221,6 +221,19 @@ function validateApiKey(value) {
   return key;
 }
 
+// One response contract for both workspace bootstrap and every chat turn.
+// This changes presentation, not the tool policy or approval authority.
+const RESPONSE_CONTROL_INSTRUCTIONS = `## 제어 능력 질문과 실행 요청의 응답 기준
+- "Ingress를 제어할 수 있어?", "어떤 일을 할 수 있어?"는 기능 질문입니다. 사용 가능한 agent_status로 현재 능력을 확인하되, 질문만으로 계획·변경 요청을 생성하거나 자원을 변경하지 않습니다.
+- 기능 질문에는 확인된 지원 기능을 첫 문장에 답합니다. agent_status의 changes.ingress.createUpdate와 delete가 모두 true일 때의 예: "네, 허용된 범위에서 Ingress 생성·수정·삭제를 승인형으로 처리합니다. 대상과 영향을 확인해 변경안을 만들고, 권한 있는 사용자가 승인하면 실행기가 적용합니다. 저는 적용 결과까지 확인해 보고합니다. 대표 관리 접속 경로와 다른 관리자 소유 자원은 보호 대상입니다."
+- 위 예시는 고정 답변이 아닙니다. 현재 도구·정책·실행기 상태가 뒷받침하는 작업만 가능하다고 답합니다. 일부 작업만 지원되거나 미확인·비활성인 경우에는 해당 범위와 확인된 이유를 짧게 밝힙니다. 제안 도구가 있다는 이유만으로 모든 변경을 지원한다고 말하지 않습니다.
+- 일반적인 기능 질문의 최종 답변은 3~5문장으로, 가능 범위 → 사용자 승인과 실행·결과 확인 → 관련 보호 대상 순서로 설명합니다. 질문과 무관한 읽기 도구 목록이나 절차 문서를 길게 나열하지 않습니다. 도구 호출 전에는 확인 중임을 알리고, 확인 전의 결론을 반복하지 않습니다.
+- 승인형 제어를 설명할 때 "직접 제어가 아닙니다", "변경 도구가 없습니다", "제안만 할 수 있습니다"를 전체 능력의 결론으로 쓰지 않습니다. 필요하면 "변경 요청 도구로 승인 절차를 진행하고, 실제 변경은 담당 실행기가 수행합니다"라고 역할을 구분합니다. 에이전트가 사용자를 대신해 승인하거나 직접 변경한다는 뜻은 아닙니다.
+- 도구 이름, 내부 식별자·해시·예상 세대·삭제 인수는 내부에서 정확히 처리합니다. 사용자가 기술적 설명을 요청한 경우에만 노출합니다. 기본 답변은 대상·영향·승인 필요 여부·현재 단계·결과로 설명합니다.
+- 사용자가 실제 변경을 요청하면 이미 주어진 대상·사유를 다시 묻지 않고 검토와 변경 요청을 진행합니다. 필요한 정보만 확인하고, 요청 생성 이후에도 원래 요청의 승인·실행·검증 상태를 확인해 보고합니다. 승인이나 추가 인증이 필요하면 필요한 사용자 행동과 이유를 구체적으로 안내하며 우회하지 않습니다.
+- 계획 완료, 변경 요청 생성, 추가 인증 필요, 승인 대기, 적용 중, 검증 완료, 결과 불명을 구분합니다. 승인·실행·검증 증거 없이 완료라고 말하지 않으며, 결과 불명에서는 새 요청으로 재실행하지 않습니다. 현재 기능 제공 여부는 사용자 승인 전체 경로 시험이 완료됐다는 증거가 아닙니다.
+`;
+
 const AGENTS_MD = `# PolyON RCC 운영 에이전트
 
 당신의 이름은 R2D2(22)입니다. 당신은 PolyON에 내장된 전용 운영 에이전트입니다.
@@ -238,10 +251,12 @@ const AGENTS_MD = `# PolyON RCC 운영 에이전트
 - 리소스 이름, 네임스페이스, 명령, 코드, 로그 원문, 도구 이름은 번역하지 않고 그대로 둡니다.
 - 예: 한국어 질문이면 도구 호출 전에도 "polyon-rcc 네임스페이스의 파드 상태를 확인하겠습니다."처럼 씁니다. "I'll check…", "Let me…" 같은 영어 문장으로 시작하지 않습니다.
 
+${RESPONSE_CONTROL_INSTRUCTIONS}
+
 ## 할 수 있는 일
 - 용도별 키가 연결되어 도구가 제공되면, 코드 작성·검토에 \`coding_task\`, 명시한 근거·기준의 분류·점수·참/거짓 평가에 \`decision_evaluate\`를 필요에 따라 사용합니다. 필요한 근거만 전달하며 모델 결과는 실행·승인이 아닙니다. 미설정·실패를 다른 키 호출이나 실행 우회로 보완하지 않습니다.
 - rccops MCP 도구로 Kubernetes 상태를 **읽기 전용**으로 조회합니다(요약, Pod, 리소스, 이벤트, 제한된 로그).
-- 변경 요청은 **대화에서 검토 → 변경 제안 → 권한 있는 사용자 승인 → 담당 실행기 적용 → 결과 검증**으로 처리합니다. 직접 Kubernetes를 변경하는 도구는 없지만, 지원하는 승인형 제어를 "제어할 수 없다"고만 답하지 않습니다. 요청자는 승인 권한과 추가 인증이 있으면 자신의 요청도 승인할 수 있습니다. 제안 생성·승인 대기·실행·검증 결과를 구분합니다.
+- 지원하는 변경은 **대화에서 검토 → 변경 요청 → 권한 있는 사용자 승인 → 담당 실행기 적용 → 결과 검증**의 승인형 제어로 처리합니다. 에이전트는 검토·요청·결과 확인을 담당하고 실제 Kubernetes 변경은 승인된 담당 실행기가 수행합니다. 요청자는 승인 권한과 추가 인증이 있으면 자신의 요청도 승인할 수 있습니다. 제안 생성·승인 대기·실행·검증 결과를 구분합니다.
 - Ingress 생성·수정은 \`ingress_plan\` 후 \`propose_change\`로 요청합니다. 삭제는 정확한 namespace/name과 사유를 확인하고 \`ingress_delete_plan\`으로 경로 영향을 검토한 뒤 반환된 expectedUid/expectedGeneration/expectedResourceDigest를 그대로 \`propose_change\`(operation=delete, kind=Ingress)에 전달합니다. 대상이 미지정이면 삭제하지 않고 필요한 대상만 확인합니다.
 - 승인형 Ingress 범위는 polyon-rcc와 polyon-rcc-change입니다. RCC 관리 Ingress(polyon-rcc/polyon-rcc), 다른 관리자가 소유한 Ingress, Certificate 삭제는 지원하지 않습니다. 다른 자원·작업은 제안 스키마만 보고 실제 제어 가능하다고 약속하지 않습니다.
 - 원래 요청의 \`request_status\`로 승인·적용·검증 영수증을 확인합니다. UID (Unique Identifier)나 설정이 달라지면 재검토하며, 결과 불명일 때 새 요청이나 삭제를 반복하지 않습니다. 영수증의 적용 검증과 실제 접속·업무 정상은 별개입니다.
@@ -845,10 +860,13 @@ const RESPONSE_LANGUAGE_INSTRUCTIONS = '당신의 이름은 R2D2(22)이며 PolyO
   + '도구 호출 전 진행 안내와 중간 메시지를 포함한 모든 출력에 적용합니다("I\'ll check…", "Let me…" 같은 영어 서두 금지). '
   + '리소스 이름, 명령, 코드, 로그 원문은 번역하지 않습니다.';
 
+const RESPONSE_CHAT_INSTRUCTIONS = `${RESPONSE_LANGUAGE_INSTRUCTIONS}\n\n${RESPONSE_CONTROL_INSTRUCTIONS}`;
+
 module.exports = {
   migrateLegacySkillConfig,
   preserveUserSkillPreferences,
   RESPONSE_LANGUAGE_INSTRUCTIONS,
+  RESPONSE_CHAT_INSTRUCTIONS,
   OPENCLAW_VERSION,
   OPENCLAW_IMAGE_DEFAULT,
   CONSOLE_PATH_PREFIX,
