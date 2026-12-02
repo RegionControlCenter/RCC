@@ -140,7 +140,7 @@ interface AuditEvent {
                 <h2>기능</h2>
                 <dl class="kv-list compact">
                   <div><dt>콘솔 로그인</dt><dd>사용 가능</dd></div>
-                  @if (capabilities.isNavigable('cli')) {
+                  @if (capabilities.state('cliCredentials').phase === 'available') {
                     <div><dt>CLI 장치 키</dt><dd>{{ activeDeviceCount() ? '사용 가능' : '등록 필요' }}</dd></div>
                     <div><dt>자동화 API 토큰</dt><dd>사용 가능</dd></div>
                   }
@@ -220,7 +220,7 @@ interface AuditEvent {
           </clr-tab-content>
         </clr-tab>
 
-        @if (capabilities.isNavigable('cli')) {
+        @if (capabilities.state('cliCredentials').phase === 'available') {
         <clr-tab>
           <button clrTabLink (click)="selectTab('credentials')">자격 증명</button>
           <clr-tab-content *clrIfActive="tab() === 'credentials'">
@@ -719,7 +719,7 @@ export class MyInfo {
 
   constructor() {
     void this.capabilities.load().then(() => {
-      if (this.capabilities.isNavigable('cli')) {
+      if (this.capabilities.state('cliCredentials').phase === 'available') {
         if (this.tab() === 'credentials') void this.loadCredentials();
       } else if (this.tab() === 'credentials') {
         this.tab.set('details');
@@ -727,7 +727,13 @@ export class MyInfo {
     });
     this.route.queryParamMap.subscribe((params) => {
       const requested = params.get('tab') as ProfileTab | null;
-      if (requested && this.validTab(requested)) this.tab.set(requested);
+      if (requested && this.validTab(requested)) {
+        const phase = this.capabilities.state('cliCredentials').phase;
+        if (requested !== 'credentials' || phase === 'available' || phase === 'checking') {
+          this.tab.set(requested);
+          if (requested === 'credentials' && phase === 'available') void this.loadCredentials();
+        }
+      }
 		const enrollmentId = params.get('cli_enrollment');
       const code = params.get('code');
       if (enrollmentId && code) {
@@ -742,7 +748,7 @@ export class MyInfo {
   }
 
   selectTab(tab: ProfileTab): void {
-    if (tab === 'credentials' && !this.capabilities.isNavigable('cli')) return;
+    if (tab === 'credentials' && this.capabilities.state('cliCredentials').phase !== 'available') return;
     this.tab.set(tab);
     void this.router.navigate([], { relativeTo: this.route, queryParams: { tab }, queryParamsHandling: 'merge', replaceUrl: true });
     if (tab === 'credentials') void this.loadCredentials();
@@ -778,7 +784,7 @@ export class MyInfo {
   async refresh(): Promise<void> {
     await Promise.all([
       this.loadIdentity(),
-      this.capabilities.isNavigable('cli') ? this.loadCredentials() : Promise.resolve(),
+      this.capabilities.state('cliCredentials').phase === 'available' ? this.loadCredentials() : Promise.resolve(),
       this.loadAuthPolicy(), this.loadMfaState(), this.loadActivity(),
     ]);
   }
@@ -796,7 +802,7 @@ export class MyInfo {
   }
 
   async loadCredentials(): Promise<void> {
-    if (!this.capabilities.isNavigable('cli')) return;
+    if (this.capabilities.state('cliCredentials').phase !== 'available') return;
     this.credentialsLoading.set(true);
     this.credentialError.set('');
     try {
