@@ -1,7 +1,7 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { HttpService } from './http.service';
 
-export type ManageFeature = 'extensions' | 'cli' | 'agent' | 'observability'
+export type ManageFeature = 'extensions' | 'cli' | 'cliCredentials' | 'agent' | 'observability'
   | 'catalog' | 'apis' | 'beszel' | 'giteaChange' | 'externalChannels';
 export type ManageFeaturePhase =
   | 'checking'
@@ -25,6 +25,7 @@ interface FeatureProbe {
 const PROBES: readonly FeatureProbe[] = [
   { feature: 'extensions', path: '/api/admin/plugins/catalog' },
   { feature: 'cli', path: '/api/cli/index.json' },
+  { feature: 'cliCredentials', path: '/api/identity/cli/tokens' },
   { feature: 'agent', path: '/api/agent/health' },
   { feature: 'observability', path: '/api/admin/observability/status' },
   { feature: 'catalog', path: '/api/catalog/entities?limit=1' },
@@ -47,6 +48,7 @@ const INITIAL_STATE: Readonly<Record<ManageFeature, ManageFeatureState>> = Objec
     detail: 'CLI 배포 인덱스를 확인하고 있습니다.',
     observedAt: '',
   },
+  cliCredentials: { phase: 'checking', label: '확인 중', detail: 'API 토큰 관리 권한을 확인하고 있습니다.', observedAt: '' },
   agent: {
     phase: 'checking',
     label: '확인 중',
@@ -140,6 +142,14 @@ export class ManageCapabilityService {
             observedAt,
           },
         ];
+      }
+
+      if (probe.feature === 'cliCredentials') {
+        const body = await response.json().catch(() => null);
+        if (!Array.isArray(body?.pats)) {
+          return [probe.feature, { phase: 'degraded', label: '확인 불가',
+            detail: 'API 토큰 관리 응답을 확인할 수 없습니다.', observedAt }];
+        }
       }
 
       if (probe.feature === 'catalog' || probe.feature === 'apis') {
