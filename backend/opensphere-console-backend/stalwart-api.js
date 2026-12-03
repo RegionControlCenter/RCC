@@ -34,7 +34,7 @@ function createStalwartClient({url=process.env.RCC_STALWART_URL||'http://stalwar
   return async(method,args)=>{
     let credential;try{credential=JSON.parse(fs.readFileSync(credentialFile,'utf8'));}catch{throw failure(503,'Stalwart 관리 연결이 아직 구성되지 않았습니다.');}
     if(!credential.username||!credential.password)throw failure(503,'Stalwart 관리 연결을 확인하십시오.');
-    let r;try{r=await fetchImpl(target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Content-Type':'application/json','X-Forwarded-For':'127.0.0.1',Authorization:'Basic '+Buffer.from(credential.username+':'+credential.password).toString('base64')},body:JSON.stringify({using:['urn:ietf:params:jmap:core','urn:stalwart:jmap'],methodCalls:[[method,args,'r']]})});}catch{throw failure(502,'메일 서버의 응답을 확인하지 못했습니다. 변경 요청은 다시 보내기 전에 목록에서 결과를 확인하십시오.');}
+    let r;try{r=await fetchImpl(target,{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),headers:{'Content-Type':'application/json',Authorization:'Basic '+Buffer.from(credential.username+':'+credential.password).toString('base64')},body:JSON.stringify({using:['urn:ietf:params:jmap:core','urn:stalwart:jmap'],methodCalls:[[method,args,'r']]})});}catch{throw failure(502,'메일 서버의 응답을 확인하지 못했습니다. 변경 요청은 다시 보내기 전에 목록에서 결과를 확인하십시오.');}
     if(!r.ok)throw failure(502,'메일 서버 관리 연결을 확인하십시오.');
     let data;try{data=await r.json();}catch{throw failure(502,'메일 서버 응답 형식이 올바르지 않습니다.');}
     const result=data.methodResponses?.find(x=>x[2]==='r');

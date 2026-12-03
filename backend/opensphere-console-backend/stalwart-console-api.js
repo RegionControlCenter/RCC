@@ -71,7 +71,7 @@ function createStalwartUpstream({url='http://stalwart-primary.polyon-mail.svc.cl
     if(typeof credential.username!=='string'||typeof credential.password!=='string')throw error(503,'Private administrator identity is unavailable');
     const target=new URL(url);target.pathname=r.path.split('?')[0];target.search=r.path.includes('?')?r.path.slice(r.path.indexOf('?')):'';
     if(r.stream)target.searchParams.set('token',req.headers['x-stalwart-stream-token']);
-    const headers={Authorization:'Basic '+Buffer.from(credential.username+':'+credential.password).toString('base64'),'X-Forwarded-For':'127.0.0.1','Content-Type':'application/json'};
+    const headers={Authorization:'Basic '+Buffer.from(credential.username+':'+credential.password).toString('base64'),'Content-Type':'application/json'};
     const init={method:req.method,redirect:'manual',headers,signal,...(payload?{body:JSON.stringify(payload)}:{})};
     let response=await fetchImpl(target,init);
     if(response.status>=300&&response.status<400){
